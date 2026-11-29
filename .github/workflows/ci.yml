@@ -11,9 +11,8 @@ concurrency:
 
 jobs:
   build-test:
-    # Assumption: macos-26 (Apple silicon) is the newest hosted runner with Xcode 26+.
-    # The project targets Xcode 27.2 locally; the step below selects the newest Xcode
-    # installed on the runner, so bump the label when a newer image appears.
+    # The code needs the 27 SDKs, so every job runs on the hosted xcode-27 image (Apple silicon). The step below
+    # selects the newest Xcode installed there; bump the label when a newer major image appears.
     runs-on: macos-26
     timeout-minutes: 30
     steps:
