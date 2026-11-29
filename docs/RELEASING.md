@@ -156,7 +156,8 @@ Tick each line in the release notes (copy this list into the tag's PR).
 
 **Gate**
 
-The `v0.1.0` tag needs **both apps green in CI** (the Mac and iOS jobs, the sanitizers) **and** this checklist done.
+Releases are Mac only for now and the iOS jobs in `ci.yml` are switched off. The first release that ships the iOS app
+needs them back on and **both apps green in CI** (the Mac and iOS jobs, the sanitizers) **and** this checklist done.
 The performance checks above (Mac) and in `PERFORMANCE.md` (iOS, `scripts/ios-ui-tests.sh --perf`) are also run first.
 
 ## Each release

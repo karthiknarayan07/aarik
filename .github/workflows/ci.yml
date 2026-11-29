@@ -34,6 +34,8 @@ jobs:
         run: scripts/verify.sh --only mac
 
   build-test-ios:
+    # Off while only the Mac app ships. Remove this line to bring it back.
+    if: false
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -57,6 +59,8 @@ jobs:
     # The iOS unit tests and XCUITests on one iPhone Simulator (picked by UDID: iPhone 17 Pro if present, else the newest
     # iPhone). Fixtures are generated clips added to the Simulator's own Photos library; nobody's media is involved.
     # The performance tests are not run here (they need a quiet machine; see PERFORMANCE.md).
+    # Off while only the Mac app ships. Remove this line to bring it back.
+    if: false
     runs-on: macos-26
     timeout-minutes: 60
     steps:
