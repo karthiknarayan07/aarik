@@ -1,7 +1,9 @@
 name: Release
 
-# Pushing a tag vX.Y.Z builds the DMG, signs it for Sparkle, uploads it to the GitHub Release and publishes the
-# updated appcast.xml on the gh-pages branch. Owner setup: docs/RELEASING.md.
+# Pushing a tag vX.Y.Z builds the ad-hoc signed (not notarized) Mac DMG and uploads it to the GitHub Release. When the
+# secret SPARKLE_ED_PRIVATE_KEY and APP_UPDATE_PUBLIC_KEY are set, it also signs the DMG for Sparkle and publishes the
+# updated appcast.xml on the gh-pages branch; without them the release ships with no update feed.
+# Owner setup: docs/RELEASING.md. The iOS build will be added as a second job in this workflow.
 
 on:
   push:
@@ -52,14 +54,15 @@ jobs:
             exit 1
           fi
 
-          if [[ "$SPARKLE_KEY_PRESENT" != "true" ]]; then
-            echo "::error::The repository secret SPARKLE_ED_PRIVATE_KEY is not set. See docs/RELEASING.md."
+          public_key=$(xcconfig_value Config/macOS.xcconfig APP_UPDATE_PUBLIC_KEY)
+          if [[ "$SPARKLE_KEY_PRESENT" == "true" && -n "$public_key" ]]; then
+            echo "SPARKLE=1" >> "$GITHUB_ENV"
+          elif [[ "$SPARKLE_KEY_PRESENT" == "true" || -n "$public_key" ]]; then
+            echo "::error::Set both SPARKLE_ED_PRIVATE_KEY (secret) and APP_UPDATE_PUBLIC_KEY (Config/macOS.xcconfig), or neither. See docs/RELEASING.md."
             exit 1
-          fi
-
-          if [[ -z "$(xcconfig_value Config/macOS.xcconfig APP_UPDATE_PUBLIC_KEY)" ]]; then
-            echo "::error::APP_UPDATE_PUBLIC_KEY is empty in Config/macOS.xcconfig, so this build could never update itself. See docs/RELEASING.md."
-            exit 1
+          else
+            echo "::warning::No Sparkle keys: publishing the DMG without an update feed."
+            echo "SPARKLE=0" >> "$GITHUB_ENV"
           fi
 
           resolved=Apps/macOS/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
@@ -96,6 +99,7 @@ jobs:
           echo "DMG=$PWD/${dmgs[0]}" >> "$GITHUB_ENV"
 
       - name: Download Sparkle tools
+        if: env.SPARKLE == '1'
         run: |
           dir="$RUNNER_TEMP/sparkle"
           mkdir -p "$dir"
@@ -129,10 +133,17 @@ jobs:
             text="Version $VERSION."
           fi
           printf '%s\n' "$text" > "$notes"
+          # The app is ad-hoc signed, not notarized: tell people how to get past Gatekeeper the first time.
+          printf '%s\n' "" "### Installing" "" \
+            "Requires macOS 26 on Apple silicon. Open the DMG and drag the app to Applications." \
+            "This build isn't signed with an Apple Developer ID or notarized, so macOS blocks it the first time." \
+            "Open the app once, then go to System Settings > Privacy & Security and click Open Anyway. Or run:" "" \
+            '```' 'xattr -dr com.apple.quarantine /Applications/Aarik.app' '```' >> "$notes"
           echo "NOTES=$notes" >> "$GITHUB_ENV"
           cat "$notes"
 
       - name: Check out gh-pages
+        if: env.SPARKLE == '1'
         run: |
           pages="$RUNNER_TEMP/pages"
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
@@ -147,6 +158,7 @@ jobs:
           echo "PAGES=$pages" >> "$GITHUB_ENV"
 
       - name: Sign the DMG and update appcast.xml
+        if: env.SPARKLE == '1'
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
@@ -201,6 +213,7 @@ jobs:
           fi
 
       - name: Publish appcast.xml to gh-pages
+        if: env.SPARKLE == '1'
         run: |
           cd "$PAGES"
           touch .nojekyll

@@ -3,12 +3,13 @@
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 The release workflow uses the section for a version as its release notes when the tag message adds nothing.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-11-29
 
-First public release.
+First public release: the Mac app, as an unsigned (ad-hoc) DMG. The iPhone app will follow.
 
 ### Added
 
+- **Mac dark app icon and window title:** The app icon now uses the dark sail background, and the Mac window title always shows `Aarik` across all pages.
 - **Instant Photos browsing (Mac & iPhone):** The Photos list shows at once, file sizes fill in behind it (and are
   remembered for the next launch), and thumbnails appear blurry first and then sharp, with images prepared ahead of
   the tiles that scroll in.

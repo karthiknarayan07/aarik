@@ -2,18 +2,21 @@
 
 Releases are built by `.github/workflows/release.yml` when a tag `vX.Y.Z` is pushed. The workflow:
 
-1. Fails before building if the tag doesn't match `MARKETING_VERSION` in `Config/macOS.xcconfig`, if the secret
-   `SPARKLE_ED_PRIVATE_KEY` is missing, or if `APP_UPDATE_PUBLIC_KEY` is empty.
+1. Fails before building if the tag doesn't match `MARKETING_VERSION` in `Config/macOS.xcconfig`, or if only one of
+   the secret `SPARKLE_ED_PRIVATE_KEY` and the setting `APP_UPDATE_PUBLIC_KEY` is set.
 2. Builds the DMG with `scripts/make-dmg.sh` (ad-hoc signed), using the workflow run number as the build number
    (`CFBundleVersion`), so every release counts up.
 3. Downloads Sparkle's tools for the same version the app links (checksum-verified), signs the DMG with EdDSA and
    adds an item to `appcast.xml` with the version, size, signature, release notes and minimum macOS.
 4. Uploads the DMG to the GitHub Release, then publishes `appcast.xml` on the `gh-pages` branch.
 
+Without the Sparkle keys the release has only the DMG: step 3 and the appcast are skipped, and installed copies
+don't update themselves. No Apple Developer account is needed either way; the app is ad-hoc signed and not notarized.
+
 The app reads its update feed from `https://<APP_GITHUB_OWNER>.github.io/<APP_GITHUB_REPO>/appcast.xml` (values in
 `Config/Brand.xcconfig`). Debug builds have no feed and never check for updates.
 
-## One-time setup (owner)
+## One-time setup for in-app updates (owner, optional)
 
 Do these once, on your own Mac. The private key never goes into the repository, a chat, an issue or a log.
 
@@ -182,7 +185,8 @@ The performance checks above (Mac) and in `PERFORMANCE.md` (iOS, `scripts/ios-ui
 
 - **Tag does not match MARKETING_VERSION:** delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`),
   run `scripts/bump-version.sh`, commit, and tag again.
-- **SPARKLE_ED_PRIVATE_KEY is not set / APP_UPDATE_PUBLIC_KEY is empty:** finish the one-time setup above.
+- **Set both SPARKLE_ED_PRIVATE_KEY and APP_UPDATE_PUBLIC_KEY, or neither:** finish the one-time setup above, or
+  remove the one that is set.
 - **No matching signature in appcast.xml:** the public key in `Config/macOS.xcconfig` is not the one that belongs to the
   secret. Fix whichever is wrong; never generate new keys once a release is out, because installed copies only trust
   the key they shipped with.
