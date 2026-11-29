@@ -1,25 +1,67 @@
 # Releasing
 
-Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, the only workflow. It:
+Releases are Mac only for now. Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, the only workflow: it
+builds the DMG and publishes it as a GitHub Release, in about 4 minutes. It runs **no tests**; run them on your Mac
+first. No Apple Developer account is needed: the app is ad-hoc signed and not notarized.
+
+## Release a new version
+
+Run these from the repository root, with everything for the release already committed. `X.Y.Z` is the new version.
+
+1. Run the tests:
+
+   ```sh
+   scripts/verify.sh --only mac
+   ```
+
+2. In `CHANGELOG.md`, add a section `## [X.Y.Z] - YYYY-MM-DD`.
+
+3. Bump the version, commit and push to `main`:
+
+   ```sh
+   scripts/bump-version.sh X.Y.Z
+   git commit -am "chore: release X.Y.Z"
+   git push origin HEAD HEAD:main
+   ```
+
+4. Tag and push. This publishes the release; the tag message becomes its notes.
+
+   ```sh
+   git tag -a vX.Y.Z -m "What changed, in a few lines"
+   git push origin vX.Y.Z
+   ```
+
+5. Watch it finish. The DMG is then on the repository's Releases page.
+
+   ```sh
+   gh run watch
+   ```
+
+## What the workflow does
 
 1. Fails before building if the tag doesn't match `MARKETING_VERSION` in `Config/macOS.xcconfig`.
-2. Builds the DMG with `scripts/make-dmg.sh`, using the workflow run number as the build number (`CFBundleVersion`),
-   so every release counts up.
-3. Publishes the GitHub Release with the DMG. The tag message and the install steps are the release notes.
-
-It runs no tests, so run them here first. No Apple Developer account is needed: the app is ad-hoc signed and not
-notarized.
+2. Builds the DMG with `scripts/make-dmg.sh` on the `xcode-27` runner, using the workflow run number as the build number
+   (`CFBundleVersion`), so every release counts up.
+3. Publishes the GitHub Release with the DMG. The notes are the tag message followed by the install steps.
 
 There is no update feed: people download new versions from the Releases page. Leave `APP_UPDATE_PUBLIC_KEY` empty in
 `Config/macOS.xcconfig`, which keeps the app's updater off.
 
-## Before each release: tests (on your Mac)
+## When something fails
 
-```sh
-scripts/verify.sh --only mac
-```
+- **Tag does not match MARKETING_VERSION:** delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`),
+  run `scripts/bump-version.sh`, commit, and tag again.
+- **The build fails:** fix it and push to `main`. If nothing was published, delete the tag as above and tag again; if a
+  release exists, release the next version instead.
+- **"Account is locked due to a billing issue":** check the payment information in your GitHub billing settings, then
+  rerun the workflow (`gh run rerun <run-id>`).
+- Re-running a failed workflow is safe: if the release already exists, only its DMG is replaced.
+- `vide input not ready for 30.0 seconds` in a compression test: the test fixture writer stalls now and then. Run
+  `swift test --filter CompressionFixtureTests` in `Packages/Tools/Convert` again.
 
-Then both sanitizers, for each package:
+## Deeper checks (before a release that changes the engine, the queue or file handling)
+
+Both sanitizers, for each package:
 
 ```sh
 cd Packages/Core && swift test --sanitize=thread && swift test --sanitize=address
@@ -29,7 +71,7 @@ cd Packages/Core && swift test --sanitize=thread && swift test --sanitize=addres
 cd Packages/Tools/Convert && swift test --sanitize=thread && swift test --sanitize=address
 ```
 
-## Before each release: performance checks (on the release Mac)
+## Performance checks (on the release Mac)
 
 The 20 % rule is checked on the Mac the baselines were recorded on, with nothing else running:
 
@@ -54,7 +96,7 @@ The 20 % rule is checked on the Mac the baselines were recorded on, with nothing
    it finishes, the audio and metadata are kept (the report shows nothing lost) and the sound stays in sync. Use a
    test clip you made for this and keep it out of the repository; never commit personal media.
 
-## Before each release: the iOS app (owner, on a real iPhone)
+## The iOS app (later: owner, on a real iPhone)
 
 Scrolling and large-library checks, with `scripts/device-perf.sh`, are in `docs/testing/performance-and-device.md`.
 
@@ -130,29 +172,3 @@ Tick each line in the release notes (copy this list into the tag's PR).
 
 The first release that ships the iOS app needs the Mac and iOS tests passing locally **and** this checklist done. The
 performance checks above (Mac) and in `PERFORMANCE.md` (iOS, `scripts/ios-ui-tests.sh --perf`) are also run first.
-
-## Each release
-
-1. Update `CHANGELOG.md`: give the version a section `## [X.Y.Z] - YYYY-MM-DD`.
-2. Bump the version and commit:
-
-   ```sh
-   scripts/bump-version.sh X.Y.Z
-   git commit -am "chore: release X.Y.Z"
-   git push
-   ```
-
-3. Tag and push. The tag message becomes the release notes on the Release page.
-
-   ```sh
-   git tag -a vX.Y.Z -m "What changed, in a few lines"
-   git push origin vX.Y.Z
-   ```
-
-4. Watch the Release workflow (a few minutes). When it finishes, the DMG is on the Release page.
-
-## When something fails
-
-- **Tag does not match MARKETING_VERSION:** delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`),
-  run `scripts/bump-version.sh`, commit, and tag again.
-- Re-running a failed workflow is safe: if the release already exists, only its DMG is replaced.

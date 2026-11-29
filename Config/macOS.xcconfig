@@ -7,7 +7,7 @@
 PRODUCT_NAME = $(APP_PRODUCT_NAME)
 PRODUCT_MODULE_NAME = AppShell
 PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_ID_PREFIX).app
-MARKETING_VERSION = 0.1.0
+MARKETING_VERSION = 0.1.1
 CURRENT_PROJECT_VERSION = 1
 
 // Info.plist: generated keys plus Apps/macOS/Info.plist, which carries the keys Xcode has no INFOPLIST_KEY_ setting for

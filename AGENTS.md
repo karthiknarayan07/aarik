@@ -25,7 +25,7 @@ Dependencies point one way: Apps -> Tools -> Core. Core never imports a tool, a 
   `App.xcworkspace` at the root holds both projects and the packages; the Mac scheme is `App`.
 - `Config/*.xcconfig` (`macOS.xcconfig`, `iOS.xcconfig`, `Brand.xcconfig`): build settings and brand values.
   `.github/workflows`: the release build only (no CI tests).
-- `docs/`: ADRs, specs, plans (`docs/superpowers/plans`), `RELEASING.md`.
+- `docs/`: ADRs, specs, plans (`docs/superpowers/plans`), `RELEASING.md` (how to publish a release).
 
 ## Commands
 

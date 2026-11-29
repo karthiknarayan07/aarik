@@ -1,7 +1,10 @@
 # Changelog
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
-The release workflow uses the section for a version as its release notes when the tag message adds nothing.
+
+## [0.1.1] - 2026-11-29
+
+No changes to the app since 0.1.0. This release is built by the new, smaller release workflow.
 
 ## [0.1.0] - 2026-11-29
 
