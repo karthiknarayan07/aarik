@@ -24,13 +24,7 @@
                     content(browser: browser, sections: sections)
                 }
             }
-            .navigationTitle(model.selection?.title ?? "Local Files")
             .navigationSubtitle(subtitle)
-            .toolbar { LocalFilesToolbar(model: model) }
-            .assistantSearchable(
-                search: model.assistant.localSearch, browser: browser, sidebarBadge: model.badgeFilter,
-                shrunkIDs: { model.shrunkIDs(in: model.browser) }
-            )
             .quickLookPreview($model.quickLookURL, in: model.quickLookURLs)
         }
 

@@ -85,7 +85,6 @@
                     ProgressView()
                 }
             }
-            .navigationTitle(VideoPage.overview.title)
             // Reads the list of videos when access is already allowed; never shows the access prompt.
             .task { await model.photos.start() }
             .task { await cache.load() }

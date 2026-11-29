@@ -36,8 +36,8 @@ struct LibraryTile: View {
     var body: some View {
         MediaTile(
             image: shownImage, badges: MediaBadge.ordered(item.badges).map(\.tileLabel),
-            sizeLabel: item.isSizePending ? "–" : ByteFormat.string(item.byteSize), isAvailable: item.isAvailable, state: state,
-            note: presetOverride, savingsBadge: savingsBadge
+            sizeLabel: item.isSizePending ? "–" : ByteFormat.string(item.byteSize), isAvailable: item.isAvailable,
+            state: state, note: presetOverride, savingsBadge: savingsBadge
         )
         // A re-read in place (same path, new file), a move or an edit loads the new poster. The blurry first image
         // is shown at once and replaced by the sharp one.

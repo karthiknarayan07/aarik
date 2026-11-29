@@ -1,7 +1,9 @@
 #if os(macOS)
     import AppCore
     import AppUI
+    import Assistant
     import Convert
+    import LocalLibrary
     import SwiftUI
     import UniformTypeIdentifiers
 
@@ -69,25 +71,10 @@
         }
 
         /// Only asked for on the tool's own pages; the shell's items keep the title bar's height the same elsewhere.
+        /// All Convert toolbar items live here rather than inside child pages so the window owns one flat toolbar.
         @ToolbarContentBuilder public func toolbar(for destination: VideoPage?) -> some ToolbarContent {
-            let model = model
-            ToolbarItem(placement: .primaryAction) {
-                Button("Compress…", systemImage: "rectangle.compress.vertical") {
-                    model.presentCompress()
-                }
-                .disabled(!model.canAddSelectionToQueue)
-                .help("Compress the selected videos without changing resolution")
-            }
-            // The inspector's main action sits in the toolbar, as Xcode and Photos put theirs. ⌘⏎ belongs to the
-            // Queue menu's item of the same name.
-            ToolbarItem(placement: .primaryAction) {
-                Button(model.toolbarAddToQueueTitle, systemImage: "plus") {
-                    model.requestAddSelectionToQueue()
-                }
-                .buttonStyle(.glassProminent)
-                .disabled(!model.canAddSelectionToQueue)
-                .help("Add the selected videos to the queue (⌘⏎)")
-            }
+            ConvertPrimaryToolbar(model: model)
+            ConvertPageToolbar(model: model, destination: destination)
         }
 
         /// Every page has the inspector column, so the detail area keeps its width when the page changes.
@@ -161,13 +148,45 @@
                     EmptyView()
                 case .some(let page):
                     page.emptyState
-                        .navigationTitle(page.title)
                 case nil:
                     EmptyState(
                         "Nothing Selected", systemImage: "sidebar.left", message: "Choose a section in the sidebar."
                     )
-                    .navigationTitle(AppInfo.displayName)
                 }
+            }
+            .modifier(SearchModifier(model: model, destination: destination))
+        }
+    }
+
+    private struct SearchModifier: ViewModifier {
+        @Bindable var model: ConvertModel
+        let destination: VideoPage?
+
+        private var activeSearch:
+            (
+                search: AssistantSearch, browser: LibraryBrowser, badge: MediaBadge?,
+                shrunk: (@MainActor () -> Set<UUID>)?
+            )?
+        {
+            if destination == .photosVideos, model.photos.authorization.allowsReading {
+                return (model.assistant.photosSearch, model.photosBrowser, nil, nil)
+            }
+            if destination?.showsLibrary == true {
+                return (
+                    model.assistant.localSearch, model.browser, model.badgeFilter,
+                    { model.shrunkIDs(in: model.browser) }
+                )
+            }
+            return nil
+        }
+
+        func body(content: Content) -> some View {
+            if let active = activeSearch {
+                content.assistantSearchable(
+                    search: active.search, browser: active.browser, sidebarBadge: active.badge,
+                    shrunkIDs: active.shrunk)
+            } else {
+                content
             }
         }
     }
@@ -219,6 +238,12 @@
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
+                }
+                .confirmationDialog("Cancel All Conversions?", isPresented: $model.isConfirmingCancelAll) {
+                    Button("Cancel All Conversions", role: .destructive) { model.cancelAll() }
+                    Button("Keep Converting", role: .cancel) {}
+                } message: {
+                    Text("Waiting videos leave the queue and the current conversion stops. Originals aren't touched.")
                 }
                 .alert("Replace the Original?", isPresented: $model.isConfirmingReplace) {
                     Button("Cancel", role: .cancel) {}

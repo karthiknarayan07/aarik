@@ -84,6 +84,7 @@ public final class ConvertModel {
     public var photosSaveLocation = PhotosSaveLocation()
 
     // MARK: Replace, loss review and messages
+    public var isConfirmingCancelAll = false
     public var isConfirmingReplace = false
     /// Which job kind triggered the Replace confirmation, so confirming starts the same operation.
     @ObservationIgnored var pendingReplaceKind: ConvertJobKind = .shrink

@@ -2,6 +2,106 @@ import Convert
 import LocalLibrary
 import SwiftUI
 
+/// Primary conversion actions shown on every Convert page.
+struct ConvertPrimaryToolbar: ToolbarContent {
+    let model: ConvertModel
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button("Compress…", systemImage: "rectangle.compress.vertical") {
+                model.presentCompress()
+            }
+            .disabled(!model.canAddSelectionToQueue)
+            .help("Compress the selected videos without changing resolution")
+        }
+        // The inspector's main action sits in the toolbar, as Xcode and Photos put theirs. ⌘⏎ belongs to the
+        // Queue menu's item of the same name.
+        ToolbarItem(placement: .primaryAction) {
+            Button(model.toolbarAddToQueueTitle, systemImage: "plus") {
+                model.requestAddSelectionToQueue()
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(!model.canAddSelectionToQueue)
+            .help("Add the selected videos to the queue (⌘⏎)")
+        }
+    }
+}
+
+/// Page-specific Convert toolbar items, kept in one flat builder under the root window toolbar.
+struct ConvertPageToolbar: ToolbarContent {
+    let model: ConvertModel
+    let destination: VideoPage?
+
+    var body: some ToolbarContent {
+        if destination == .photosVideos {
+            PhotosPageToolbar(model: model)
+        } else if destination?.showsLibrary == true {
+            LocalFilesPageToolbar(model: model)
+        } else if destination == .queue {
+            QueuePageToolbar(model: model)
+        } else if destination == .failed {
+            FailedPageToolbar(model: model)
+        }
+    }
+}
+
+private struct PhotosPageToolbar: ToolbarContent {
+    let model: ConvertModel
+
+    var body: some ToolbarContent {
+        if model.photos.authorization.allowsReading {
+            GridToolbar(browser: model.photosBrowser)
+            if model.assistant.photosSearch.isVisible {
+                ToolbarItem(placement: .primaryAction) {
+                    AskInPlainWordsButton(
+                        search: model.assistant.photosSearch, browser: model.photosBrowser,
+                        sidebarBadge: nil, shrunkIDs: nil)
+                }
+            }
+        }
+    }
+}
+
+private struct LocalFilesPageToolbar: ToolbarContent {
+    let model: ConvertModel
+
+    var body: some ToolbarContent {
+        LocalFilesToolbar(model: model)
+        if model.assistant.localSearch.isVisible {
+            ToolbarItem(placement: .primaryAction) {
+                AskInPlainWordsButton(
+                    search: model.assistant.localSearch, browser: model.browser,
+                    sidebarBadge: model.badgeFilter, shrunkIDs: { model.shrunkIDs(in: model.browser) })
+            }
+        }
+    }
+}
+
+private struct QueuePageToolbar: ToolbarContent {
+    let model: ConvertModel
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) { PauseResumeButton(model: model) }
+        ToolbarItem(placement: .primaryAction) {
+            Button("Cancel All…", systemImage: "xmark.circle") { model.isConfirmingCancelAll = true }
+                .disabled(model.queuedJobs.isEmpty)
+                .help("Empty the queue and stop the current conversion")
+        }
+    }
+}
+
+private struct FailedPageToolbar: ToolbarContent {
+    let model: ConvertModel
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button("Retry All", systemImage: "arrow.clockwise") { model.retryAllFailed() }
+                .disabled(model.failedJobs.isEmpty)
+                .help("Put every failed video back in the queue")
+        }
+    }
+}
+
 /// The Local Files toolbar: Group By, Share, Filter and Sort, then Add Files.
 struct LocalFilesToolbar: ToolbarContent {
     let model: ConvertModel
@@ -14,7 +114,6 @@ struct LocalFilesToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         GridToolbar(browser: browser, shareURLs: model.shareURLs)
-        ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             Button {
                 model.isImporterPresented = true
@@ -33,7 +132,7 @@ struct GridToolbar: ToolbarContent {
     var shareURLs: [URL]?
 
     var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+        ToolbarItem(placement: .primaryAction) {
             // A menu, like Finder's Group By, instead of a segmented bar in the middle of the title bar.
             Picker(selection: $browser.grouping) {
                 Text("Years").tag(Grouping.year)
@@ -44,14 +143,11 @@ struct GridToolbar: ToolbarContent {
             }
             .pickerStyle(.menu)
             .help("Group videos by year or month, or show them all")
-            if let shareURLs {
-                ShareLink(items: shareURLs) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                }
-                .disabled(shareURLs.isEmpty)
-                .help("Share the selected videos")
-            }
+        }
+        ToolbarItem(placement: .primaryAction) {
             LibraryFilterMenu(browser: browser)
+        }
+        ToolbarItem(placement: .primaryAction) {
             Picker(selection: $browser.sort) {
                 Text("Biggest First").tag(Sort.biggestFirst)
                 Text("Newest First").tag(Sort.newestFirst)
@@ -60,6 +156,15 @@ struct GridToolbar: ToolbarContent {
             }
             .pickerStyle(.menu)
             .help("Sort order")
+        }
+        if let shareURLs {
+            ToolbarItem(placement: .primaryAction) {
+                ShareLink(items: shareURLs) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .disabled(shareURLs.isEmpty)
+                .help("Share the selected videos")
+            }
         }
     }
 }

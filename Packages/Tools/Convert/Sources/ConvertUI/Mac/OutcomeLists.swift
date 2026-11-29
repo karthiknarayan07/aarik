@@ -58,7 +58,6 @@
                 }
             }
             .sheet(item: $compareTarget) { CompareSheet(target: $0) }
-            .navigationTitle("Completed")
             .navigationSubtitle(
                 JobListActions.subtitle(
                     kind: .completed, count: rows.count, savedBytes: model.activity.savedBytes, pauseText: nil))
@@ -260,7 +259,6 @@
                     .jobListActions(model: model, kind: .keptAsIs, selection: selection)
                 }
             }
-            .navigationTitle("Kept as Is")
             .navigationSubtitle(
                 JobListActions.subtitle(kind: .keptAsIs, count: rows.count, savedBytes: 0, pauseText: nil))
         }
@@ -292,17 +290,9 @@
                     .jobListActions(model: model, kind: .failed, selection: selection)
                 }
             }
-            .navigationTitle("Failed")
             .navigationSubtitle(
                 JobListActions.subtitle(kind: .failed, count: rows.count, savedBytes: 0, pauseText: nil)
             )
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Retry All", systemImage: "arrow.clockwise") { model.retryAllFailed() }
-                        .disabled(rows.isEmpty)
-                        .help("Put every failed video back in the queue")
-                }
-            }
         }
     }
 

@@ -29,7 +29,6 @@
     /// Videos waiting or converting, in order: a header with the time left and the speed, then a row per video.
     struct QueueView: View {
         let model: ConvertModel
-        @State private var isConfirmingCancelAll = false
         @State private var pendingRunningRemoval: Set<UUID>?
         @State private var selection = Set<UUID>()
         @State private var timeline = ProgressTimeline()
@@ -86,26 +85,11 @@
             }
             .onAppear { timeline.observe(jobs) }
             .onChange(of: jobs) { _, jobs in timeline.observe(jobs) }
-            .navigationTitle("Queue")
             // Kept while empty too: videos added later wait until Resume.
             .navigationSubtitle(
                 JobListActions.subtitle(
                     kind: .queue, count: jobs.count, savedBytes: 0, pauseText: model.queuePause.statusText)
             )
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) { PauseResumeButton(model: model) }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Cancel All…", systemImage: "xmark.circle") { isConfirmingCancelAll = true }
-                        .disabled(jobs.isEmpty)
-                        .help("Empty the queue and stop the current conversion")
-                }
-            }
-            .confirmationDialog("Cancel All Conversions?", isPresented: $isConfirmingCancelAll) {
-                Button("Cancel All Conversions", role: .destructive) { model.cancelAll() }
-                Button("Keep Converting", role: .cancel) {}
-            } message: {
-                Text("Waiting videos leave the queue and the current conversion stops. Originals aren't touched.")
-            }
             .confirmationDialog("Cancel Running Conversion?", isPresented: isConfirmingRunningRemoval) {
                 Button("Cancel Conversion", role: .destructive) {
                     if let ids = pendingRunningRemoval { model.performDelete(on: ids, in: .queue) }

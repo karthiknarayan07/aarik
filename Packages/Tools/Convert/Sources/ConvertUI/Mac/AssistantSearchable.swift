@@ -53,19 +53,16 @@ private struct AssistantSearchable: ViewModifier {
             .onSubmit(of: .search) {
                 if search.isVisible, AssistantSearch.looksLikeSentence(browser.search) { ask() }
             }
-            .toolbar {
-                if search.isVisible {
-                    ToolbarItem {
-                        Button("Ask in Plain Words", systemImage: "sparkles") { ask() }
-                            .disabled(browser.search.trimmingCharacters(in: .whitespaces).isEmpty || search.isWorking)
-                            .help("Turn what you typed into filters, on \(DeviceCopy.thisDevice)")
-                            .accessibilityLabel("Ask in Plain Words")
-                            .accessibilityHint(
-                                "Turns what you typed in the search field into filters. Runs on \(DeviceCopy.thisDevice)."
-                            )
+            #if !os(macOS)
+                .toolbar {
+                    if search.isVisible {
+                        ToolbarItem {
+                            AskInPlainWordsButton(
+                                search: search, browser: browser, sidebarBadge: sidebarBadge, shrunkIDs: shrunkIDs)
+                        }
                     }
                 }
-            }
+            #endif
             .safeAreaInset(edge: .top, spacing: 0) {
                 if search.showsFilters, !search.note.isEmpty {
                     Text(search.note)
@@ -87,5 +84,26 @@ private struct AssistantSearchable: ViewModifier {
         let sidebarBadge = sidebarBadge
         let shrunk = shrunkIDs?()
         Task { await search.submit(text, browser: browser, sidebarBadge: sidebarBadge, shrunkIDs: shrunk) }
+    }
+}
+
+struct AskInPlainWordsButton: View {
+    let search: AssistantSearch
+    @Bindable var browser: LibraryBrowser
+    let sidebarBadge: MediaBadge?
+    let shrunkIDs: (@MainActor () -> Set<UUID>)?
+
+    var body: some View {
+        Button("Ask in Plain Words", systemImage: "sparkles") {
+            let text = browser.search
+            let badge = sidebarBadge
+            let shrunk = shrunkIDs?()
+            Task { await search.submit(text, browser: browser, sidebarBadge: badge, shrunkIDs: shrunk) }
+        }
+        .disabled(browser.search.trimmingCharacters(in: .whitespaces).isEmpty || search.isWorking)
+        .help("Turn what you typed into filters, on \(DeviceCopy.thisDevice)")
+        .accessibilityLabel("Ask in Plain Words")
+        .accessibilityHint(
+            "Turns what you typed in the search field into filters. Runs on \(DeviceCopy.thisDevice).")
     }
 }

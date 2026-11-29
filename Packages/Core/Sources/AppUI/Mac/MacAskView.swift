@@ -19,7 +19,6 @@
         public var body: some View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle("Ask")
                 .safeAreaBar(edge: .bottom, spacing: 0) {
                     if chat.unavailableReason == nil { bottomBar }
                 }

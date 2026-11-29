@@ -42,7 +42,6 @@
                     }
                 }
             }
-            .navigationTitle(VideoPage.photosVideos.title)
             .task { await photos.start() }
             // Access or Full Disk Access may have been changed in System Settings while the app was in the background.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -165,10 +164,6 @@
                 }
             }
             .navigationSubtitle(subtitle)
-            .toolbar { GridToolbar(browser: browser) }
-            .assistantSearchable(
-                search: model.assistant.photosSearch, browser: browser, sidebarBadge: nil, shrunkIDs: nil
-            )
             .quickLookPreview($model.quickLookURL)
         }
 

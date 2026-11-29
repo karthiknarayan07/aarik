@@ -36,6 +36,7 @@
                 MacSidebarView(module: module, showsAsk: showsAsk)
             } detail: {
                 page
+                    .navigationTitle(AppInfo.displayName)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .safeAreaBar(edge: .bottom) { module.bottomBar() }
                     .inspector(isPresented: inspectorShown) {
@@ -79,7 +80,6 @@
                         .help("Start a new chat (⌘N)")
                 }
             }
-            ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
                 InspectorToggle(
                     isEnabled: true,
