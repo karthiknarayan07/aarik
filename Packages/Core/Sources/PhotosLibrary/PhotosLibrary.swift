@@ -1,3 +1,4 @@
+import AppCore
 import Foundation
 import LocalLibrary
 import Observation
@@ -49,6 +50,10 @@ public final class PhotosLibrary: MediaCollection {
     @ObservationIgnored private var fetchGeneration = 0
     /// The access level the last started fetch ran under; a different one needs a new fetch.
     @ObservationIgnored private var fetchedAuthorization: PhotoAuthorization?
+    /// Reads the resource fields (file size, name, paired video) after the list is showing.
+    @ObservationIgnored private var detailsTask: Task<Void, Never>?
+    /// Ids to read first (the ones on screen); consumed as they are read.
+    @ObservationIgnored private var priorityIDs: [String] = []
 
     /// Photos.sqlite is read on the Mac only (it needs Full Disk Access and isn't reachable on iOS). Elsewhere the frame
     /// rate, codec and range stay unknown until the video is local and inspected.
@@ -96,6 +101,8 @@ public final class PhotosLibrary: MediaCollection {
     public func stop() {
         observer?.cancel()
         observer = nil
+        detailsTask?.cancel()
+        detailsTask = nil
         fetchTask?.cancel()
         fetchTask = nil
         fetchAgain = false
@@ -155,9 +162,11 @@ public final class PhotosLibrary: MediaCollection {
         isScanning = !hasLoaded
         defer { if fetchGeneration == generation { isScanning = false } }
         fetchedAuthorization = authorization
+        let listTimer = hasLoaded ? nil : BrowseMetrics.beginList()
         do {
             let fetched = try await store.mediaAssets()
             guard !Task.isCancelled else { return }
+            detailsTask?.cancel()
             assets = fetched
             if shouldReadIndex(for: fetched) {
                 await readIndex()
@@ -166,10 +175,72 @@ public final class PhotosLibrary: MediaCollection {
             await rebuild()
             hasLoaded = true
             loadError = nil
+            if let listTimer { BrowseMetrics.endList(listTimer) }
+            startReadingDetails()
         } catch {
             guard !Task.isCancelled else { return }
             loadError = (error as? PhotoStoreError)?.errorDescription ?? "Couldn't read your Photos library."
         }
+    }
+
+    // MARK: - Resource details
+
+    /// Asks for these ids' file sizes and names ahead of the rest (the tiles on screen). Safe to call as often as
+    /// the visible range changes.
+    public func prioritizeDetails(_ ids: [String]) {
+        priorityIDs = ids
+    }
+
+    /// Reads the resource fields the listing left out, in batches and in the background: the visible ids first, then
+    /// the rest newest first. Each batch updates just its items, so browsing never waits and the grid isn't rebuilt
+    /// for every batch.
+    private func startReadingDetails() {
+        detailsTask?.cancel()
+        let pending = assets.filter(\.needsResourceDetails).map(\.id)
+        guard !pending.isEmpty else { return }
+        let store = store
+        detailsTask = Task { [weak self] in
+            var remaining = pending
+            var batchSize = 96
+            while !remaining.isEmpty, !Task.isCancelled {
+                guard let self else { return }
+                let batch = nextBatch(from: &remaining, size: batchSize)
+                batchSize = 400
+                let details = await store.resourceDetails(for: batch)
+                guard !Task.isCancelled else { return }
+                applyDetails(details)
+            }
+        }
+    }
+
+    /// Up to `size` ids, those the screen asked for first.
+    private func nextBatch(from remaining: inout [String], size: Int) -> [String] {
+        let wanted = Set(priorityIDs)
+        var batch: [String] = []
+        if !wanted.isEmpty {
+            batch = remaining.filter { wanted.contains($0) }.prefix(size).map { $0 }
+        }
+        if batch.count < size {
+            let have = Set(batch)
+            batch += remaining.lazy.filter { !have.contains($0) }.prefix(size - batch.count)
+        }
+        let taken = Set(batch)
+        remaining.removeAll { taken.contains($0) }
+        return batch
+    }
+
+    /// Fills the fields in for these assets and replaces only their items.
+    private func applyDetails(_ details: [String: PhotoResourceDetails]) {
+        guard !details.isEmpty, items.count == assets.count else { return }
+        var nextItems = items
+        for index in assets.indices {
+            guard let found = details[assets[index].id] else { continue }
+            assets[index] = assets[index].applying(found)
+            nextItems[index] = PhotoItemBuilder.build(
+                assets[index],
+                index: indexEntries[PhotoItemBuilder.assetUUID(fromLocalIdentifier: assets[index].id).uppercased()])
+        }
+        items = nextItems
     }
 
     /// The index is read once, then again only when it was readable and a video appeared that it may not know yet.

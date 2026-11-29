@@ -9,6 +9,9 @@ First public release.
 
 ### Added
 
+- **Instant Photos browsing (Mac & iPhone):** The Photos list shows at once, file sizes fill in behind it (and are
+  remembered for the next launch), and thumbnails appear blurry first and then sharp, with images prepared ahead of
+  the tiles that scroll in.
 - **Image & Live Photo conversion in Convert (Mac & iPhone):** Browse `All` / `Videos` / `Images` in Photos and
   Local Files, filter images by megapixels or traits (`Live Photo`, `Portrait`, `RAW`, `Animated`, `Transparent`),
   choose pixel/megapixel (`24 MP`, `12 MP`, `5 MP`, `2 MP`, `75%`, `50%`, `25%`, `Keep Original`, custom `W × H`) or

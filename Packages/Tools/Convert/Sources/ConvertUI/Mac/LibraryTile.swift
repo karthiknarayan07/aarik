@@ -23,19 +23,34 @@ struct LibraryTile: View {
     }
 
     /// The longer side asked of a poster: about 3x a phone's tile, 2x a Mac's.
-    static let posterPixels = 480
+    static let posterPixels = ThumbnailSource.posterPixels
+
+    /// What loads a tile's poster again: the source and the edit state, not the size or name (those arrive later for
+    /// Photos items and must not restart a poster that is half way in).
+    private struct PosterKey: Hashable {
+        let source: ItemSource
+        let modified: Date?
+        let isAvailable: Bool
+    }
 
     var body: some View {
         MediaTile(
             image: shownImage, badges: MediaBadge.ordered(item.badges).map(\.tileLabel),
-            sizeLabel: ByteFormat.string(item.byteSize), isAvailable: item.isAvailable, state: state,
+            sizeLabel: item.isSizePending ? "–" : ByteFormat.string(item.byteSize), isAvailable: item.isAvailable, state: state,
             note: presetOverride, savingsBadge: savingsBadge
         )
-        // Keyed on the whole item: a re-read in place (same path, new file) or a move loads the new poster.
-        .task(id: item) {
-            guard item.isAvailable, shownImage == nil else { return }
-            image = await thumbnails.image(for: item, maxPixel: Self.posterPixels)
+        // A re-read in place (same path, new file), a move or an edit loads the new poster. The blurry first image
+        // is shown at once and replaced by the sharp one.
+        .task(id: PosterKey(source: item.source, modified: item.modifiedDate, isAvailable: item.isAvailable)) {
+            guard item.isAvailable else { return }
+            if let cached = thumbnails.cachedImage(for: item, maxPixel: Self.posterPixels) {
+                image = cached
+                return
+            }
+            for await next in thumbnails.images(for: item, maxPixel: Self.posterPixels) { image = next }
         }
+        .onAppear { if let id = item.photosIdentifier { thumbnails.prefetcher.tileAppeared(id: id) } }
+        .onDisappear { if let id = item.photosIdentifier { thumbnails.prefetcher.tileDisappeared(id: id) } }
         .help(item.name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(

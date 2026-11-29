@@ -12,6 +12,13 @@ public final class FakePhotoStore: PhotoStore {
         var requestCount = 0
         var albums: [String: [String]] = [:]
         var thumbnails: [String: CGImage] = [:]
+        var degradedThumbnails: [String: CGImage] = [:]
+        var beforeFinalThumbnail: (@Sendable () async -> Void)?
+        var thumbnailRequests: [String] = []
+        var resourceDetails: [String: PhotoResourceDetails] = [:]
+        var beforeResourceDetails: (@Sendable ([String]) async -> Void)?
+        var resourceDetailRequests: [[String]] = []
+        var prefetchCalls: [[ThumbnailTarget]] = []
         var videosError: PhotoStoreError?
         var videosCalls = 0
         var beforeVideos: (@Sendable () async -> Void)?
@@ -109,6 +116,40 @@ public final class FakePhotoStore: PhotoStore {
         get { state.withLock { $0.thumbnails } }
         set { state.withLock { $0.thumbnails = newValue } }
     }
+
+    /// The quick low-quality image `thumbnails(for:size:)` yields first, by asset identifier.
+    public var degradedThumbnails: [String: CGImage] {
+        get { state.withLock { $0.degradedThumbnails } }
+        set { state.withLock { $0.degradedThumbnails = newValue } }
+    }
+
+    /// Runs before `thumbnails(for:size:)` yields the final image, so a test can see the first one on its own.
+    public var beforeFinalThumbnail: (@Sendable () async -> Void)? {
+        get { state.withLock { $0.beforeFinalThumbnail } }
+        set { state.withLock { $0.beforeFinalThumbnail = newValue } }
+    }
+
+    /// The asset identifiers thumbnails were asked for, in order.
+    public var thumbnailRequests: [String] { state.withLock { $0.thumbnailRequests } }
+
+    /// What `resourceDetails(for:)` answers, by asset identifier. List assets with an empty `originalFileName` to
+    /// play a listing whose resource fields arrive later.
+    public var resourceDetails: [String: PhotoResourceDetails] {
+        get { state.withLock { $0.resourceDetails } }
+        set { state.withLock { $0.resourceDetails = newValue } }
+    }
+
+    /// Runs at the start of every `resourceDetails(for:)` call, with the identifiers asked for.
+    public var beforeResourceDetails: (@Sendable ([String]) async -> Void)? {
+        get { state.withLock { $0.beforeResourceDetails } }
+        set { state.withLock { $0.beforeResourceDetails = newValue } }
+    }
+
+    /// The identifiers of each `resourceDetails(for:)` call, in order.
+    public var resourceDetailRequests: [[String]] { state.withLock { $0.resourceDetailRequests } }
+
+    /// Each set `prefetchThumbnails(_:)` was given, in order.
+    public var prefetchCalls: [[ThumbnailTarget]] { state.withLock { $0.prefetchCalls } }
 
     /// When set, `videos()` throws it.
     public var videosError: PhotoStoreError? {
@@ -291,6 +332,35 @@ public final class FakePhotoStore: PhotoStore {
 
     public func thumbnail(for id: String, size: CGSize) async -> CGImage? {
         state.withLock { $0.thumbnails[id] }
+    }
+
+    public func thumbnails(for id: String, size: CGSize) -> AsyncStream<CGImage> {
+        state.withLock { $0.thumbnailRequests.append(id) }
+        return AsyncStream { continuation in
+            let task = Task {
+                if let degraded = self.state.withLock({ $0.degradedThumbnails[id] }) { continuation.yield(degraded) }
+                await self.state.withLock({ $0.beforeFinalThumbnail })?()
+                if !Task.isCancelled, let final = self.state.withLock({ $0.thumbnails[id] }) {
+                    continuation.yield(final)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    public func resourceDetails(for ids: [String]) async -> [String: PhotoResourceDetails] {
+        let hook = state.withLock { state in
+            state.resourceDetailRequests.append(ids)
+            return state.beforeResourceDetails
+        }
+        await hook?(ids)
+        let known = state.withLock { $0.resourceDetails }
+        return known.filter { ids.contains($0.key) }
+    }
+
+    public func prefetchThumbnails(_ targets: [ThumbnailTarget]) {
+        state.withLock { $0.prefetchCalls.append(targets) }
     }
 
     public func asset(id: String) async throws -> PhotoAsset {

@@ -147,6 +147,11 @@ public actor ThumbnailCache {
         store.image(for: Key(path: key, modified: modified, maxPixel: maxPixel), touch: false)
     }
 
+    /// Keeps a finished thumbnail under a key (one a caller made itself, such as the last image of a stream).
+    public nonisolated func store(_ image: CGImage, forKey key: String, modified: Date? = nil, maxPixel: Int = 320) {
+        store.store(image, for: Key(path: key, modified: modified, maxPixel: maxPixel))
+    }
+
     private func image(for key: Key, produce: @escaping @Sendable () async -> CGImage?) async -> CGImage? {
         if let image = store.image(for: key, touch: true) { return image }
         var joined = inFlight[key].flatMap { flight in Waiter(joining: flight).map { (flight, $0) } }
