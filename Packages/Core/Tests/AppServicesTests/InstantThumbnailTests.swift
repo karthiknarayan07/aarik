@@ -97,8 +97,9 @@ private func firstImage(of stream: AsyncStream<CGImage>) async -> CGImage? {
         }
         for _ in 0..<200 where store.thumbnailRequests.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         task.cancel()
-        await latch.open()
         _ = await task.value
+        await latch.open()
+        try? await Task.sleep(for: .milliseconds(20))
 
         #expect(source.cachedImage(for: item, maxPixel: 480) == nil)
     }
