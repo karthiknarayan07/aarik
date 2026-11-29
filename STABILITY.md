@@ -132,11 +132,11 @@ The decisions are pure types in `AppCore/Pressure` (`PressureState`, `QueuePause
   line shows the user's pause first ("Paused"), otherwise the automatic reason.
 - **Speed** (Settings, Quiet / Balanced / Fastest): see PERFORMANCE.md.
 
-## Diagnostics and CI
+## Diagnostics and checks
 
 - Swift 6 strict concurrency, warnings are errors (`SWIFT_TREAT_WARNINGS_AS_ERRORS`, and
-  `-Xswiftc -warnings-as-errors` for the packages in CI).
-- CI runs `swift test --sanitize=thread` and `--sanitize=address` as separate jobs.
+  `-Xswiftc -warnings-as-errors` for the packages in `scripts/verify.sh`).
+- Run `swift test --sanitize=thread` and `--sanitize=address` locally before each release (`docs/RELEASING.md`).
 - The shared scheme enables Main Thread Checker and Thread Performance Checker for Run and Test.
 - Logging uses `os.Logger` (subsystem is the bundle id, category per area, e.g. `queue`). Don't put file names or
   paths in log lines that persist.

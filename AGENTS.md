@@ -24,7 +24,7 @@ Dependencies point one way: Apps -> Tools -> Core. Core never imports a tool, a 
   `Apps/iOS`: the iOS app (`App.xcodeproj`, scheme `App-iOS`, with the share and widget extensions, `UnitTests` and `UITests`).
   `App.xcworkspace` at the root holds both projects and the packages; the Mac scheme is `App`.
 - `Config/*.xcconfig` (`macOS.xcconfig`, `iOS.xcconfig`, `Brand.xcconfig`): build settings and brand values.
-  `.github/workflows`: CI and release.
+  `.github/workflows`: the release build only (no CI tests).
 - `docs/`: ADRs, specs, plans (`docs/superpowers/plans`), `RELEASING.md`.
 
 ## Commands
@@ -37,7 +37,7 @@ cd Packages/Core && swift test
 cd Packages/Tools/Convert && swift build -Xswiftc -warnings-as-errors --build-tests
 cd Packages/Tools/Convert && swift test
 cd Packages/Core && RUN_PERF_TESTS=1 swift test --filter PerformanceTests   # benchmark vs stored baseline
-cd Packages/Core && swift test --sanitize=thread     # CI runs this and the address one as separate jobs
+cd Packages/Core && swift test --sanitize=thread     # and the address one; run both before a release
 cd Packages/Core && swift test --sanitize=address    # same for Packages/Tools/Convert
 swift format lint --recursive --strict Packages/Core/Sources Packages/Core/Tests \
   Packages/Tools/Convert/Sources Packages/Tools/Convert/Tests Apps/macOS/Sources Apps/iOS
@@ -54,7 +54,7 @@ Format with `swift format -i <files>`. Do not open or launch the app from an aut
 
 ## Verifying
 
-`scripts/verify.sh` is the one command for the base gate and what CI calls. It runs, for every `Packages/**/Package.swift`,
+`scripts/verify.sh` is the one command for the base gate; run it locally, GitHub runs no tests. It runs, for every `Packages/**/Package.swift`,
 `swift test`, the warnings-as-errors build and the tests on an iOS Simulator (found by UDID, iPhone 17 Pro preferred), then
 `swift format lint --strict`, the Mac Debug and Release builds, the iOS app build and test, a brand-neutral check
 (no product name in source, plists, projects or schemes under `Apps/` and `Packages/`), a stale-path check, and two
@@ -62,12 +62,12 @@ text checks (`scripts/text-lint.py`): no `...` inside a Swift string literal (us
 ("Convert", "Shrink", "compress") in the app-level screens listed in `scripts/app-level-screens.txt`, with the legitimate
 exceptions in `scripts/app-level-text-allowlist.txt`. It prints a
 pass/fail table and exits non-zero on any failure; missing projects or packages are failures, not skips.
-`--only mac|ios|packages|lint|hygiene|text` runs a subset (CI uses `mac` and `ios`); `--repeat N` runs the whole suite N times
+`--only mac|ios|packages|lint|hygiene|text` runs a subset (`mac` is enough for a Mac release); `--repeat N` runs the whole suite N times
 (the gate uses 2). Logs and derived data go to `.build/verify`.
 
 ## Constraints
 
-- Swift 6, complete strict concurrency, **zero warnings** (warnings are errors in the app and in CI packages).
+- Swift 6, complete strict concurrency, **zero warnings** (warnings are errors in the app and in the package gate).
 - `swift format lint --strict` must be clean over every package's `Sources` and `Tests`, `Apps/macOS/Sources` and `Apps/iOS`.
 - Brand-neutral code: no product name in identifiers, module names, project or target names, or bundle ids; the name lives in
   `Config/Brand.xcconfig` and in prose only.
@@ -84,7 +84,7 @@ pass/fail table and exits non-zero on any failure; missing projects or packages 
 
 ## Status of the hardening work
 
-`docs/superpowers/plans/2026-11-25-plan-6-stability-performance.md`. Done: sanitizer CI jobs, warnings as errors,
+`docs/superpowers/plans/2026-11-25-plan-6-stability-performance.md`. Done: sanitizer runs, warnings as errors,
 scheme diagnostics, update relaunch held while work runs, disk-space preflight, signposts and performance tests,
 sleep prevention, thermal and battery pauses, the speed setting and the quit confirmation (`AppCore/Pressure`), and
 the engine stall watchdog.

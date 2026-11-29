@@ -98,8 +98,7 @@ The names are stable; `PipelineStage` is the list and a test pins it. Adding a s
     baseline on a quiet Mac by adding `RECORD_PERF_BASELINE=1`, and commit the file. A plain Debug `swift test` run
     also works but is slower to build and its numbers are not comparable.
   - **Who enforces it.** The 20 % rule is enforced locally, on the release Mac, as a step of the release checklist
-    (`docs/RELEASING.md`). The CI job `performance-report` only runs the benchmark in Release, prints the numbers
-    and uploads them as a JSON artifact (`PERF_REPORT_PATH`); hosted runners are too varied to hold a baseline.
+    (`docs/RELEASING.md`). Nothing runs on GitHub; `PERF_REPORT_PATH` writes the numbers to a JSON file if wanted.
 - Launch time (Mac): `Apps/macOS/UITests/LaunchPerformanceTests.swift` (`XCTApplicationLaunchMetric`, Xcode baselines; set "Max %
   Regression" to 20, Xcode's default is 10) belongs in the `AppUITests` target of the `ui-tests` branch; the target is
   not on this branch, so it doesn't build yet. Running UI tests needs automation permission.
@@ -122,7 +121,7 @@ The names are stable; `PipelineStage` is the list and a test pins it. Adding a s
 - **What the numbers mean.** The Simulator uses a software encoder on the Mac's CPU, so they catch regressions between
   builds; they say nothing about an iPhone's speed or heat. Real-device numbers come from Instruments (below) on the
   owner's iPhone.
-- **CI** builds the iOS app and runs the UI tests (not the performance tests) on one iPhone Simulator.
+- `scripts/ios-ui-tests.sh` without `--perf` runs the UI tests (not the performance tests) on one iPhone Simulator.
 
 ### Instruments on an iPhone
 
