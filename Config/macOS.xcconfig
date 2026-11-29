@@ -7,7 +7,7 @@
 PRODUCT_NAME = $(APP_PRODUCT_NAME)
 PRODUCT_MODULE_NAME = AppShell
 PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_ID_PREFIX).app
-MARKETING_VERSION = 0.1.1
+MARKETING_VERSION = 0.1.2
 CURRENT_PROJECT_VERSION = 1
 
 // Info.plist: generated keys plus Apps/macOS/Info.plist, which carries the keys Xcode has no INFOPLIST_KEY_ setting for
@@ -24,7 +24,7 @@ APP_UPDATE_FEED_URL[config=Debug] =
 // The release workflow attaches appcast.xml to every release; "latest" always points at the newest one.
 APP_UPDATE_FEED_URL[config=Release] = https:/$()/github.com/$(APP_GITHUB_OWNER)/$(APP_GITHUB_REPO)/releases/latest/download/appcast.xml
 // EdDSA public key for update signatures: set by the owner, see docs/RELEASING.md. Never put the private key here.
-APP_UPDATE_PUBLIC_KEY =
+APP_UPDATE_PUBLIC_KEY = tZ9z8+Kf6mafdjoeaMzvm8unzkEbcWfsUHR0wDR02lw=
 
 // Help menu: the project's page, whose README is the help. Apps/macOS/Info.plist turns this into AppHelpURL.
 APP_HELP_URL = https:/$()/github.com/$(APP_GITHUB_OWNER)/$(APP_GITHUB_REPO)

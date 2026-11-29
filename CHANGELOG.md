@@ -2,6 +2,10 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.2] - 2026-11-29
+
+First build that can update itself from inside the app.
+
 ## [0.1.1] - 2026-11-29
 
 No changes to the app since 0.1.0. This release is built by the new, smaller release workflow.
