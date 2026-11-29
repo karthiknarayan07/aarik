@@ -57,6 +57,11 @@ public final class ICloudOnlyPhotoStore: PhotoStore {
     public func changes() -> AsyncStream<Void> { base.changes() }
     public func albums(containing id: String) async throws -> [String] { try await base.albums(containing: id) }
     public func thumbnail(for id: String, size: CGSize) async -> CGImage? { await base.thumbnail(for: id, size: size) }
+    public func thumbnails(for id: String, size: CGSize) -> AsyncStream<CGImage> { base.thumbnails(for: id, size: size) }
+    public func resourceDetails(for ids: [String]) async -> [String: PhotoResourceDetails] {
+        await base.resourceDetails(for: ids)
+    }
+    public func prefetchThumbnails(_ targets: [ThumbnailTarget]) { base.prefetchThumbnails(targets) }
     public func asset(id: String) async throws -> PhotoAsset { reported(try await base.asset(id: id)) }
     public func saveVideo(_ request: PhotoSaveRequest) async throws -> String { try await base.saveVideo(request) }
     public func saveImage(_ request: PhotoSaveRequest) async throws -> String { try await base.saveImage(request) }

@@ -36,7 +36,8 @@ public enum PhotoItemBuilder {
             pixelSize: asset.pixelSize,
             frameRate: asset.mediaKind == .video ? (entry?.fps ?? 0) : 0,
             captureDate: asset.creationDate, badges: allBadges,
-            isAvailable: true, inventory: inventory, modifiedDate: asset.modificationDate)
+            isAvailable: true, inventory: inventory, modifiedDate: asset.modificationDate,
+            isSizePending: asset.needsResourceDetails)
     }
 
     /// The thumbnail cache key for a Photos item, or nil for a file. It includes the modification date, so a video

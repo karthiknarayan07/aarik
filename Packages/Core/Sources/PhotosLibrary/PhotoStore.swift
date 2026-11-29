@@ -215,6 +215,16 @@ public protocol PhotoStore: Sendable {
     func albums(containing id: String) async throws -> [String]
     /// A thumbnail from what is on this Mac, or nil. Never downloads from iCloud.
     func thumbnail(for id: String, size: CGSize) async -> CGImage?
+    /// The same thumbnail as a stream: the quick low-quality image as soon as Photos has one, then the final one,
+    /// then it ends (at once when there is nothing). Cancelling the consumer cancels the request. Never downloads.
+    func thumbnails(for id: String, size: CGSize) -> AsyncStream<CGImage>
+    /// Reads the fields only an asset's resources know (file name and size, paired video, RAW) for `ids`. A listing
+    /// leaves them out (`PhotoAsset.needsResourceDetails`) so it returns at once; the caller asks for them in the
+    /// background, visible assets first. Ids it can't read are left out of the answer.
+    func resourceDetails(for ids: [String]) async -> [String: PhotoResourceDetails]
+    /// Tells the store which thumbnails will be asked for soon, so it can have them ready. Each call replaces the
+    /// previous set.
+    func prefetchThumbnails(_ targets: [ThumbnailTarget])
     /// The asset's current metadata (including whether it was edited); throws `notInLibrary` when it is gone.
     func asset(id: String) async throws -> PhotoAsset
     /// Adds a new video asset made from `request.file` in one change (the file is copied, never moved).
@@ -238,6 +248,20 @@ public protocol PhotoStore: Sendable {
 }
 
 extension PhotoStore {
+    public func thumbnails(for id: String, size: CGSize) -> AsyncStream<CGImage> {
+        AsyncStream { continuation in
+            let task = Task {
+                if let image = await thumbnail(for: id, size: size) { continuation.yield(image) }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    public func resourceDetails(for ids: [String]) async -> [String: PhotoResourceDetails] { [:] }
+
+    public func prefetchThumbnails(_ targets: [ThumbnailTarget]) {}
+
     public func mediaAssets() async throws -> [PhotoAsset] {
         try await videos()
     }

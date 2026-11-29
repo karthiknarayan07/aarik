@@ -1,7 +1,9 @@
+import AppServices
 import AppUI
 import Foundation
 import LocalLibrary
 import MediaEngine
+import PhotosLibrary
 
 extension ConvertModel {
     /// The media-type filter when the sidebar points at one.
@@ -22,6 +24,27 @@ extension ConvertModel {
 
     /// The Videos page's sections.
     public var photoSections: [MediaSection<LibraryItem>] { Self.sections(of: photosBrowser) }
+
+    /// The Videos page's thumbnails in grid order with the size each tile asks for, built once per change of the
+    /// library or the query.
+    private var photoThumbnailOrder: [ThumbnailTarget] {
+        photosBrowser.cached("thumbnailOrder") { snapshot in
+            snapshot.items.compactMap { item in
+                item.photosIdentifier.map {
+                    ThumbnailTarget(
+                        id: $0, size: ThumbnailSource.size(for: item.pixelSize, maxPixel: ThumbnailSource.posterPixels))
+                }
+            }
+        }
+    }
+
+    /// Lets the Videos grid keep Photos' thumbnails ready around the visible tiles, and read the file sizes of the
+    /// tiles on screen first.
+    func wirePhotosBrowsing() {
+        let prefetcher = thumbnailSource.prefetcher
+        prefetcher.order = { [weak self] in self?.photoThumbnailOrder ?? [] }
+        prefetcher.onVisibleChange = { [photos] ids in photos.prioritizeDetails(ids) }
+    }
 
     private static func sections(of browser: LibraryBrowser) -> [MediaSection<LibraryItem>] {
         let grouping = browser.grouping
