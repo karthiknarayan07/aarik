@@ -21,7 +21,8 @@ INFOPLIST_KEY_NSPhotoLibraryUsageDescription = Lets the app list the videos in y
 // The updater starts only when both are set, so Debug builds never touch the network.
 // `/$()/` keeps the `//` of the URL from starting an xcconfig comment.
 APP_UPDATE_FEED_URL[config=Debug] =
-APP_UPDATE_FEED_URL[config=Release] = https:/$()/$(APP_GITHUB_OWNER).github.io/$(APP_GITHUB_REPO)/appcast.xml
+// The release workflow attaches appcast.xml to every release; "latest" always points at the newest one.
+APP_UPDATE_FEED_URL[config=Release] = https:/$()/github.com/$(APP_GITHUB_OWNER)/$(APP_GITHUB_REPO)/releases/latest/download/appcast.xml
 // EdDSA public key for update signatures: set by the owner, see docs/RELEASING.md. Never put the private key here.
 APP_UPDATE_PUBLIC_KEY =
 

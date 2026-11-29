@@ -42,13 +42,41 @@ Run these from the repository root, with everything for the release already comm
 1. Fails before building if the tag doesn't match `MARKETING_VERSION` in `Config/macOS.xcconfig`.
 2. Builds the DMG with `scripts/make-dmg.sh` on the `xcode-27` runner, using the workflow run number as the build number
    (`CFBundleVersion`), so every release counts up.
-3. Publishes the GitHub Release with the DMG. The notes are the tag message followed by the install steps.
+3. Signs the DMG with the update key and writes `appcast.xml`, the list the app's updater reads. Skipped, with a
+   warning, while `APP_UPDATE_PUBLIC_KEY` is empty.
+4. Publishes the GitHub Release with the DMG and `appcast.xml`. The notes are the tag message followed by the install
+   steps.
 
-There is no update feed: people download new versions from the Releases page. Leave `APP_UPDATE_PUBLIC_KEY` empty in
-`Config/macOS.xcconfig`, which keeps the app's updater off.
+## In-app updates (Sparkle)
+
+The app checks `https://github.com/<owner>/<repo>/releases/latest/download/appcast.xml`, which always points at the
+newest release's feed, so nothing besides the release itself is hosted anywhere. It offers an update when the feed's
+build number (`CFBundleVersion`, the workflow run number) is higher than the installed one, checks the signature against
+the public key built into the app, and replaces the app. Only builds made after the key was set can update themselves:
+older ones have no key.
+
+**One-time setup (on your Mac).** Run this once and follow its prompts. It creates the signing key in your login
+keychain (choose Always Allow when asked), stores it as the GitHub secret `SPARKLE_ED_PRIVATE_KEY`, and writes the
+public key into `Config/macOS.xcconfig`. The private key never goes into the repository, a chat or a log.
+
+```sh
+scripts/setup-update-keys.sh
+```
+
+Commit the changed `Config/macOS.xcconfig` and release as below. Keep the keychain item: it is your backup. If the key
+is lost or replaced, installed copies can no longer update and people must download the app again by hand. Never change
+the public key once a release with it is out.
+
+**Check it works.** Install a release made after the setup (move it to Applications and open it once). Then publish the
+next release and, in the installed app, choose Aarik ▸ Check for Updates… It should find the new version, download it,
+and offer Install and Relaunch. A release made before the key was set shows no updates: the app's updater is off.
+
+If macOS asks to let the app modify other apps (System Settings ▸ Privacy & Security ▸ App Management), allow it.
 
 ## When something fails
 
+- **"APP_UPDATE_PUBLIC_KEY is set but the secret is missing" / "no signature":** the one-time setup wasn't finished, or
+  the public key in `Config/macOS.xcconfig` isn't the one that belongs to the secret. Run the setup script again.
 - **Tag does not match MARKETING_VERSION:** delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`),
   run `scripts/bump-version.sh`, commit, and tag again.
 - **The build fails:** fix it and push to `main`. If nothing was published, delete the tag as above and tag again; if a

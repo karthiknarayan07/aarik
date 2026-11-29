@@ -1,6 +1,7 @@
 name: Release
 
-# Pushing a tag vX.Y.Z builds the unsigned (ad-hoc, not notarized) Mac DMG and publishes it as a GitHub Release.
+# Pushing a tag vX.Y.Z builds the unsigned (ad-hoc, not notarized) Mac DMG and publishes it as a GitHub Release, with
+# the signed appcast.xml the app's updater reads.
 # No tests run here: run them locally before tagging (docs/RELEASING.md).
 
 on:
@@ -36,14 +37,14 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
           scripts/make-dmg.sh
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Write release notes
         run: |
           # The tag message is the release notes. actions/checkout leaves a lightweight copy of the tag, so fetch it.
           git fetch --no-tags --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          changes="$RUNNER_TEMP/changes.md"
+          git for-each-ref --format='%(contents)' "refs/tags/$TAG" > "$changes"
           notes="$RUNNER_TEMP/notes.md"
-          git for-each-ref --format='%(contents)' "refs/tags/$TAG" > "$notes"
+          cp "$changes" "$notes"
           cat >> "$notes" <<'EOF'
           ### Installing
 
@@ -55,8 +56,57 @@ jobs:
           xattr -dr com.apple.quarantine /Applications/Aarik.app
           ```
           EOF
+          echo "CHANGES=$changes" >> "$GITHUB_ENV"
+          echo "NOTES=$notes" >> "$GITHUB_ENV"
+
+      # The app's updater reads appcast.xml from the latest release (Config/macOS.xcconfig). It is skipped until the
+      # update key is set: see docs/RELEASING.md.
+      - name: Sign the DMG and write appcast.xml
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          public_key=$(awk '$1 == "APP_UPDATE_PUBLIC_KEY" && $2 == "=" { print $3; exit }' Config/macOS.xcconfig)
+          if [[ -z "$public_key" ]]; then
+            echo "::warning::APP_UPDATE_PUBLIC_KEY is empty: publishing the DMG without an update feed."
+            exit 0
+          fi
+          if [[ -z "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+            echo "::error::APP_UPDATE_PUBLIC_KEY is set but the secret SPARKLE_ED_PRIVATE_KEY is missing. See docs/RELEASING.md."
+            exit 1
+          fi
+          # The key lives only in a private temp file in this step. Never echo it.
+          keyfile=$(mktemp "$RUNNER_TEMP/key.XXXXXX")
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$keyfile"
+          unset SPARKLE_ED_PRIVATE_KEY
+
+          # Sparkle's tools come with the package the build just resolved. A .md named like the DMG becomes the
+          # item's release notes.
+          feed="$RUNNER_TEMP/feed"
+          mkdir "$feed"
+          cp build/dist/*.dmg "$feed/"
+          dmg=$(ls build/dist/*.dmg)
+          cp "$CHANGES" "$feed/$(basename "$dmg" .dmg).md"
+          build/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast \
+            --ed-key-file "$keyfile" \
+            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
+            --link "https://github.com/$GITHUB_REPOSITORY" \
+            --embed-release-notes \
+            "$feed"
+          # generate_appcast signs only when the key belongs to the public key built into the app.
+          if ! grep -q 'sparkle:edSignature=' "$feed/appcast.xml"; then
+            echo "::error::appcast.xml has no signature: APP_UPDATE_PUBLIC_KEY is not the public half of SPARKLE_ED_PRIVATE_KEY."
+            exit 1
+          fi
+          cp "$feed/appcast.xml" build/dist/appcast.xml
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The appcast goes up with the DMG in one step, so "latest" never lacks a feed.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/dist/*.dmg --clobber
+            gh release upload "$TAG" build/dist/* --clobber
           else
-            gh release create "$TAG" build/dist/*.dmg --title "$TAG" --notes-file "$notes" --verify-tag
+            gh release create "$TAG" build/dist/* --title "$TAG" --notes-file "$NOTES" --verify-tag
           fi
