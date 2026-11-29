@@ -13,7 +13,7 @@ jobs:
   build-test:
     # The code needs the 27 SDKs, so every job runs on the hosted xcode-27 image (Apple silicon). The step below
     # selects the newest Xcode installed there; bump the label when a newer major image appears.
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +35,7 @@ jobs:
   build-test-ios:
     # Off while only the Mac app ships. Remove this line to bring it back.
     if: false
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +60,7 @@ jobs:
     # The performance tests are not run here (they need a quiet machine; see PERFORMANCE.md).
     # Off while only the Mac app ships. Remove this line to bring it back.
     if: false
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +88,7 @@ jobs:
 
   sanitizers:
     # Thread and address sanitizer runs of the package tests, one job each.
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -119,7 +119,7 @@ jobs:
     # a JSON artifact. It enforces nothing. The stored baselines are for the release Mac (keyed by hardware model),
     # and hosted runners vary too much to hold a 20 % rule; the check is done locally before each release
     # (docs/RELEASING.md).
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

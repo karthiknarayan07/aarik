@@ -25,8 +25,8 @@ env:
 
 jobs:
   dmg:
-    # Assumption: macos-26 is the newest hosted runner with Xcode 26+ (see ci.yml).
-    runs-on: macos-26
+    # The code needs the 27 SDKs (see ci.yml).
+    runs-on: xcode-27
     timeout-minutes: 60
     env:
       TAG: ${{ github.ref_name }}
