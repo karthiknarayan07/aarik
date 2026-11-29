@@ -50,6 +50,8 @@ class AppTestCase: XCTestCase {
         var arguments = [
             "-uiTesting", supportDirectory, "-uiTestingHandoff", handoffDirectory,
             "-queue.autoStart", autoStart ? "<true/>" : "<false/>",
+            // Test clips are 1080p; target 720p so they actually downscale instead of landing in Kept as Is.
+            "-downscale.defaultResolution", "p720",
         ]
         if let runActive { arguments += ["-queue.runActive", runActive ? "<true/>" : "<false/>"] }
         // The first-launch introduction would cover every test's first screen; only its own test shows it.
@@ -200,7 +202,9 @@ class AppTestCase: XCTestCase {
 
     /// The queue's progress text ("Converting… · 70%") of the running job; it only exists while a job is converting.
     var runningProgress: XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS '%'")).firstMatch
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Converting' AND label CONTAINS '%'"))
+            .firstMatch
     }
 
     var fixtureDirectory: String? { ProcessInfo.processInfo.environment["UI_FIXTURES"] }

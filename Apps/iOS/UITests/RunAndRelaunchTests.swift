@@ -29,9 +29,12 @@ final class RunAndRelaunchTests: AppTestCase {
     /// is back in the queue (not lost) and runs to the end, finishing as Completed rather than Failed.
     func testKillMidRunThenRelaunchContinuesTheRun() throws {
         launch()
-        queuePhotosFixture("clip-long.mov", convertNow: true)
+        queuePhotosFixture("clip-long.mov")
         open("Queue")
-        XCTAssertTrue(runningProgress.waitForExistence(timeout: 180), "the job never started converting")
+        let start = app.buttons["startQueue"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 15), "the Queue has no Start button")
+        start.tap()
+        XCTAssertTrue(runningProgress.waitForExistence(timeout: 60), "the job never started converting")
 
         app.terminate()
         launch(runActive: nil)

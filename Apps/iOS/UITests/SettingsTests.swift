@@ -16,10 +16,18 @@ final class SettingsTests: AppTestCase {
         speedPicker.label.replacingOccurrences(of: "Conversion Speed, ", with: "")
     }
 
+    /// Performance sits below video and image defaults, so on a phone screen the row isn't realized until scrolled in.
+    private func revealSpeedPicker(file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<6 where !speedPicker.exists { app.swipeUp(velocity: .slow) }
+        if !speedPicker.waitForExistence(timeout: 10) { dump("settings") }
+        XCTAssertTrue(speedPicker.exists, "Conversion Speed picker missing", file: file, line: line)
+        scrollToHittable(speedPicker)
+    }
+
     func testSettingsShowsTheIOSOptionsOnly() throws {
         launch()
         openSettings()
-        XCTAssertTrue(speedPicker.waitForExistence(timeout: 5))
+        revealSpeedPicker()
         // A run starts only from Convert Now or the Queue's Start, so there is no auto-start switch.
         XCTAssertFalse(
             app.switches.matching(NSPredicate(format: "label CONTAINS[c] 'Automatically'")).firstMatch.exists)
@@ -34,7 +42,7 @@ final class SettingsTests: AppTestCase {
     func testChangedSpeedIsKeptAcrossRelaunch() throws {
         launch(pinSpeed: false)
         openSettings()
-        XCTAssertTrue(speedPicker.waitForExistence(timeout: 10))
+        revealSpeedPicker()
         let original = currentSpeed == "Quiet" ? "Quiet" : "Balanced"
         let changed = original == "Quiet" ? "Balanced" : "Quiet"
         func choose(_ name: String) {
@@ -50,7 +58,7 @@ final class SettingsTests: AppTestCase {
 
         launch(pinSpeed: false, terminateFirst: true)
         openSettings()
-        XCTAssertTrue(speedPicker.waitForExistence(timeout: 10))
+        revealSpeedPicker()
         XCTAssertEqual(currentSpeed, changed, "the speed wasn't kept")
         choose(original)
         closeSettings()

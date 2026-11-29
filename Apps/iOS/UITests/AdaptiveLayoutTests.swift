@@ -49,9 +49,12 @@ final class AdaptiveLayoutTests: AppTestCase {
 
     func testRunningJobKeepsRunningThroughRotation() throws {
         launch()
-        queuePhotosFixture(convertNow: true)
+        queuePhotosFixture("clip-long.mov")
         open("Queue")
-        XCTAssertTrue(runningProgress.waitForExistence(timeout: 180), "the job never started converting")
+        let start = app.buttons["startQueue"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 15), "the Queue has no Start button")
+        start.tap()
+        XCTAssertTrue(runningProgress.waitForExistence(timeout: 60), "the job never started converting")
         let before = percent(in: runningProgress.label) ?? 0
 
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -62,6 +65,6 @@ final class AdaptiveLayoutTests: AppTestCase {
             XCTAssertGreaterThanOrEqual(
                 (percent(in: runningProgress.label) ?? 100) + 2, before, "the job restarted")
         }
-        waitForCompleted("clip-a")
+        waitForCompleted("clip-long")
     }
 }

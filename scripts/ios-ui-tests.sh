@@ -62,10 +62,12 @@ echo "ios-ui-tests: simulator $UDID"
 # Fixtures: generated once, never personal media. The Photos clips are heavy noisy clips, because the Simulator's
 # software encoder can't make a smooth clip 10 % smaller and the planner would keep it as is (clip-long runs long enough
 # to be killed mid-encode); the clips for Files and the hand-off are small camera-metadata clips from devtool.
-make_noisy() { [[ -f $FIXTURES/$1.mov ]] || swift scripts/make-ui-fixture.swift "$FIXTURES/$1.mov" "$2" 40 >/dev/null 2>&1; }
+make_noisy() {
+  [[ -f $FIXTURES/$1.mov ]] || swift scripts/make-ui-fixture.swift "$FIXTURES/$1.mov" "$2" "${3:-40}" >/dev/null 2>&1
+}
 make_noisy clip-b 3
 make_noisy clip-a 8
-make_noisy clip-long 15
+make_noisy clip-long 90 20
 if [[ ! -f $FIXTURES/files-fixture.mov || ! -f $FIXTURES/handoff-fixture.mov ]]; then
   (cd Packages/Core && swift build --product devtool >/dev/null)
   DEVTOOL=$(cd Packages/Core && swift build --product devtool --show-bin-path)/devtool

@@ -9,7 +9,7 @@
 #         performance test on the Simulator (opt-in, slow; a device run is scripts/device-perf.sh)
 # Env:    SIM_UDID (force a simulator), MAC_SCHEME (default App), IOS_SCHEME (default App-iOS),
 #         VERIFY_DIR (logs and derived data, default .build/verify),
-#         IOS_SKIP_TESTING (space-separated -skip-testing identifiers for "iOS app test", e.g. "AppUITests")
+#         IOS_SKIP_TESTING (space-separated -skip-testing identifiers for "iOS app test"; default: "UITests")
 # Compatible with the bash 3.2 that ships with macOS.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -166,7 +166,7 @@ ios_scroll_perf() { # the Photos grid scrolled on the Simulator with a 2,500-vid
 }
 ios_xcode() { # ACTION
   local skip=() t
-  if [[ $1 == test ]]; then for t in ${IOS_SKIP_TESTING:-}; do skip+=("-skip-testing:$t"); done; fi
+  if [[ $1 == test ]]; then for t in ${IOS_SKIP_TESTING-UITests}; do skip+=("-skip-testing:$t"); done; fi
   xcodebuild "$1" -workspace "$WORKSPACE" -scheme "$IOS_SCHEME" -derivedDataPath "$VERIFY_DIR/derived-ios" \
     -destination "id=$SIM" CODE_SIGNING_ALLOWED=NO ${skip[@]+"${skip[@]}"}
 }
