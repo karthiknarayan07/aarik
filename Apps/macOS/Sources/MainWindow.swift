@@ -14,7 +14,7 @@ private struct MainWindowContent: View {
         MacRootView(
             module: shell.scene, services: shell.services, sidebarVisibility: $shell.sidebarVisibility,
             extraTool: shell.tools.first(where: { $0.id == DocumentTool().id }),
-            extraToolView: AnyView(PDFToolView(coordinator: shell.pdfWork)))
+            extraToolView: AnyView(PDFToolView(model: shell.pdf)))
     }
 }
 

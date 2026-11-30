@@ -13,202 +13,147 @@ public struct DocumentTool: Tool {
     }
 }
 
-private enum Action: String, CaseIterable, Identifiable {
-    case protect = "Lock", unlock = "Unlock", merge = "Merge", extract = "Extract Pages", rotate = "Rotate Pages"
-    var id: String { rawValue }
-}
-
 enum PDFCopyPolicy {
     static func canStart(
-        inputCount: Int, isMerge: Bool, isWorking: Bool, acknowledged: Bool, hasResult: Bool
+        inputCount: Int, isMerge: Bool, isWorking: Bool, acknowledged: Bool, hasResult: Bool, pagesReady: Bool = true
     ) -> Bool {
-        inputCount >= (isMerge ? 2 : 1) && !isWorking && acknowledged && !hasResult
+        inputCount >= (isMerge ? 2 : 1) && !isWorking && acknowledged && !hasResult && pagesReady
+    }
+}
+
+/// A verified copy handed to the system's save panel or Files picker. The copy is read lazily from disk.
+struct PDFCopyDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.pdf]
+    let url: URL?
+
+    init(url: URL?) { self.url = url }
+    init(configuration: ReadConfiguration) throws { url = nil }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        guard let url else { throw CocoaError(.fileNoSuchFile) }
+        return try FileWrapper(url: url, options: [])
     }
 }
 
 public struct PDFToolView: View {
-    @State private var action: Action = .protect
-    @State private var files: [URL] = []
+    @Bindable private var model: PDFToolModel
     @State private var isImporting = false
-    @State private var password = ""
-    @State private var confirmation = ""
-    @State private var firstPage = 1
-    @State private var lastPage = 1
-    @State private var rotation = 90
-    @State private var isWorking = false
-    @State private var processingID: UUID?
-    @State private var coordinator: PDFWorkCoordinator
-    @State private var result: URL?
-    @State private var error: String?
-    @State private var acknowledged = false
+    @State private var isExporting = false
 
-    public init(coordinator: PDFWorkCoordinator? = nil) {
-        self._coordinator = State(initialValue: coordinator ?? PDFWorkCoordinator())
+    public init(model: PDFToolModel) { self.model = model }
+
+    private var actionBinding: Binding<PDFAction> {
+        Binding(get: { model.action }, set: { model.select($0) })
     }
 
     public var body: some View {
         Form {
             Section("Operation") {
-                Picker("Action", selection: $action) {
-                    ForEach(Action.allCases) { Text($0.rawValue).tag($0) }
+                Picker("Action", selection: actionBinding) {
+                    ForEach(PDFAction.allCases) { Text($0.rawValue).tag($0) }
                 }
-                Button(action == .merge ? "Choose PDFs" : "Choose PDF") { isImporting = true }
-                ForEach(Array(files.enumerated()), id: \.offset) { index, url in
+                Button(model.action == .merge ? "Choose PDFs" : "Choose PDF") { isImporting = true }
+                ForEach(Array(model.files.enumerated()), id: \.offset) { index, url in
                     HStack {
                         Text(url.lastPathComponent).lineLimit(1)
                         Spacer()
-                        if action == .merge {
-                            Button("Move up", systemImage: "arrow.up") { files.swapAt(index, index - 1) }
+                        if model.action == .merge {
+                            Button("Move up", systemImage: "arrow.up") { model.moveFile(at: index, by: -1) }
                                 .labelStyle(.iconOnly).disabled(index == 0)
-                            Button("Move down", systemImage: "arrow.down") { files.swapAt(index, index + 1) }
-                                .labelStyle(.iconOnly).disabled(index == files.count - 1)
+                            Button("Move down", systemImage: "arrow.down") { model.moveFile(at: index, by: 1) }
+                                .labelStyle(.iconOnly).disabled(index == model.files.count - 1)
                         }
                     }
                 }
-                if action == .protect || action == .unlock {
-                    SecureField(action == .protect ? "New password" : "Owner password", text: $password)
-                    if action == .protect {
-                        SecureField("Confirm password", text: $confirmation)
+                if model.action == .protect || model.action == .unlock {
+                    SecureField(model.action == .protect ? "New password" : "Owner password", text: $model.password)
+                    if model.action == .protect {
+                        SecureField("Confirm password", text: $model.confirmation)
                         Text("Use 1–32 printable ASCII characters.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if action == .extract || action == .rotate {
-                    Stepper("First page: \(firstPage)", value: $firstPage, in: 1...100_000)
-                    Stepper("Last page: \(lastPage)", value: $lastPage, in: 1...100_000)
+                if model.action.usesPageRange {
+                    if model.isReadingPages { ProgressView("Reading the PDF…") }
+                    if let count = model.pageCount {
+                        Text("^[\(count) page](inflect: true)").foregroundStyle(.secondary)
+                        Stepper(
+                            "First page: \(model.firstPage)",
+                            value: Binding(get: { model.firstPage }, set: { model.setFirstPage($0) }),
+                            in: 1...max(count, 1))
+                        Stepper(
+                            "Last page: \(model.lastPage)",
+                            value: Binding(get: { model.lastPage }, set: { model.setLastPage($0) }),
+                            in: 1...max(count, 1))
+                    }
                 }
-                if action == .merge {
+                if model.action == .merge {
                     Text("Choose at least two PDFs. The merged copy uses document details from the first file.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if action == .rotate {
-                    Picker("Rotate", selection: $rotation) {
+                if model.action == .rotate {
+                    Picker("Rotate", selection: $model.rotation) {
                         Text("90° clockwise").tag(90)
                         Text("90° counterclockwise").tag(-90)
                         Text("180°").tag(180)
                     }
                 }
             }
-            .disabled(isWorking)
+            .disabled(model.isWorking)
             Section {
-                Toggle("I understand the copy may change document features", isOn: $acknowledged)
-                    .disabled(isWorking)
+                Toggle("I understand the copy may change document features", isOn: $model.acknowledged)
+                    .disabled(model.isWorking)
                 Text(
-                    "The PDF creation date may be reset. Rewriting may also affect signatures, forms, links or "
-                        + "other metadata. Originals are kept."
+                    "PDFs with forms, signatures, comments, links, bookmarks, attachments or scripts are refused, so "
+                        + "nothing is lost silently. The creation date may be reset. Originals are kept."
                 )
                 .font(.caption).foregroundStyle(.secondary)
-                Button("Create Copy") { start() }
-                    .disabled(
-                        !PDFCopyPolicy.canStart(
-                            inputCount: files.count, isMerge: action == .merge, isWorking: isWorking,
-                            acknowledged: acknowledged, hasResult: result != nil))
-                if isWorking {
+                Button("Create Copy") { model.start() }
+                    .disabled(!model.canStart)
+                if model.isWorking {
                     ProgressView("Creating copy…")
-                    Button("Cancel") { cancelWork() }
+                    Button("Cancel") { model.cancel() }
                 }
-                if let result {
-                    ShareLink(item: result) { Label("Save or Share Copy", systemImage: "square.and.arrow.up") }
-                    Text("Save or share this temporary copy before leaving; discard it to make another.")
+                if let result = model.result {
+                    Button("Save…", systemImage: "square.and.arrow.down") { isExporting = true }
+                    ShareLink(item: result) { Label("Share Copy", systemImage: "square.and.arrow.up") }
+                    Text("Save or share this temporary copy, then discard it to make another. It is removed on quit.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Discard Copy", role: .destructive) { clearResult() }
+                    Button("Discard Copy", role: .destructive) { model.discardResult() }
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error = model.error { Text(error).foregroundStyle(.red) }
             }
         }
         .formStyle(.grouped)
         #if !os(macOS)
             .navigationTitle("PDF")
         #endif
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: action == .merge)
-        {
+        .fileImporter(
+            isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: model.action == .merge
+        ) {
             switch $0 {
-            case .success(let urls): files = urls; error = nil
-            case .failure(let failure): error = failure.localizedDescription
+            case .success(let urls): model.choose(urls)
+            case .failure(let failure): model.error = failure.localizedDescription
             }
         }
-        .onChange(of: action) {
-            files = []; error = nil; password = ""; confirmation = ""
-        }
-        .onDisappear { cancelWork() }
-    }
-
-    private func cancelWork() {
-        if let processingID { coordinator.cancel(processingID) }
-    }
-
-    private func clearResult() {
-        guard let old = result else { return }
-        result = nil
-        Task { await PDFOutputSession.shared.discard(old) }
-    }
-
-    private func start() {
-        let operation: PDFOperation
-        switch action {
-        case .protect:
-            guard password == confirmation else { error = "Passwords must match."; return }
-            guard PDFPasswordPolicy.isValid(password) else {
-                error = PDFError.passwordRequirements.localizedDescription
-                return
+        .fileExporter(
+            isPresented: $isExporting, document: PDFCopyDocument(url: model.result), contentType: .pdf,
+            defaultFilename: model.result?.deletingPathExtension().lastPathComponent
+        ) {
+            if case .failure(let failure) = $0, (failure as? CocoaError)?.code != .userCancelled {
+                model.error = "The copy could not be saved: \(failure.localizedDescription)"
             }
-            operation = .protect(password)
-        case .unlock: operation = .unlock(password)
-        case .merge: operation = .merge
-        case .extract, .rotate:
-            guard firstPage <= lastPage else { error = "Check the page range."; return }
-            operation = action == .extract ? .extract(firstPage...lastPage) : .rotate(firstPage...lastPage, rotation)
         }
-        let inputs = files
-        guard result == nil else { return }
-        isWorking = true
-        error = nil
-        guard
-            let id = coordinator.start({
-                var output: URL?
-                do {
-                    let destination = try await PDFOutputSession.shared.makeOutput()
-                    output = destination
-                    try Task.checkCancellation()
-                    let worker = Task.detached(priority: .userInitiated) {
-                        let space = DiskSpaceCheck()
-                        let owner = UUID()
-                        defer { space.release(owner: owner) }
-                        let staged = try PDFInputStager.stage(inputs, beside: destination, space: space, owner: owner)
-                        defer { for input in staged { try? FileManager.default.removeItem(at: input) } }
-                        try PDFProcessor.run(inputs: staged, output: destination, operation: operation)
-                    }
-                    try await withTaskCancellationHandler {
-                        try await worker.value
-                    } onCancel: {
-                        worker.cancel()
-                    }
-                    try Task.checkCancellation()
-                    result = destination
-                } catch {
-                    if let output { await PDFOutputSession.shared.discard(output) }
-                    self.error = error is CancellationError ? "Cancelled." : error.localizedDescription
-                }
-                password = ""
-                confirmation = ""
-                isWorking = false
-                processingID = nil
-            })
-        else {
-            isWorking = false
-            error = "The app is closing."
-            return
-        }
-        processingID = id
     }
 }
 
 #if os(iOS)
     @MainActor
     public final class PDFIOSScene: IOSToolScene {
+        private let model = PDFToolModel()
         public init() {}
         public var tool: any Tool { DocumentTool() }
-        public func destination(page: String?) -> some View { PDFToolView() }
+        public func destination(page: String?) -> some View { PDFToolView(model: model) }
         public func summary() -> some View { EmptyView() }
         public func search(query: String) -> some View { EmptyView() }
     }

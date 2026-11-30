@@ -3,17 +3,17 @@ import Foundation
 /// Short-lived copies awaiting export. Only directories created and marked by this store are removed.
 struct PDFTemporaryStore: Sendable {
     private let root: URL
-    private let marker = ".pdf-tool-owned"
-    private let outputName = "result.pdf"
+    private let marker = PDFOutputName.marker
 
-    public init(
+    init(
         root: URL = FileManager.default.temporaryDirectory.appending(
             path: "PDFTool-Copies", directoryHint: .isDirectory)
     ) {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    func makeOutput() throws -> URL {
+    func makeOutput(named name: String = "Copy.pdf") throws -> URL {
+        guard PDFOutputName.isValid(name) else { throw PDFError.write }
         let manager = FileManager.default
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
         let directory = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -24,12 +24,12 @@ struct PDFTemporaryStore: Sendable {
             try? manager.removeItem(at: directory)
             throw error
         }
-        return directory.appending(path: outputName)
+        return directory.appending(path: name)
     }
 
     func discard(_ output: URL) {
         let directory = output.deletingLastPathComponent().standardizedFileURL
-        guard output.lastPathComponent == outputName, isOwned(directory) else { return }
+        guard PDFOutputName.isValid(output.lastPathComponent), isOwned(directory) else { return }
         try? FileManager.default.removeItem(at: directory)
     }
 
@@ -55,8 +55,13 @@ struct PDFTemporaryStore: Sendable {
             markerData == Data("PDFTool".utf8),
             let children = try? manager.contentsOfDirectory(atPath: directory.path)
         else { return false }
+        var outputs = 0
         return children.allSatisfy { name in
-            if name == marker || name == outputName { return true }
+            if name == marker { return true }
+            if PDFOutputName.isValid(name) {
+                outputs += 1
+                return outputs == 1
+            }
             if name.hasPrefix(".input-"), name.hasSuffix(".pdf") {
                 return UUID(uuidString: String(name.dropFirst(".input-".count).dropLast(".pdf".count))) != nil
             }
@@ -74,12 +79,13 @@ actor PDFOutputSession {
 
     init(store: PDFTemporaryStore) { self.store = store }
 
-    func makeOutput() throws -> URL {
+    func makeOutput(named name: String = "Copy.pdf") throws -> URL {
+        guard PDFOutputName.isValid(name) else { throw PDFError.write }
         if !prepared {
             store.sweep()
             prepared = true
         }
-        return try store.makeOutput()
+        return try store.makeOutput(named: name)
     }
 
     func discard(_ output: URL) { store.discard(output) }
