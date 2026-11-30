@@ -26,6 +26,8 @@
         associatedtype ToolCommands: Commands = NoToolCommands
         /// Alerts, sheets, importers and drops the tool needs, applied around the whole window.
         associatedtype Dialogs: ViewModifier = EmptyModifier
+        /// Search bar modifier applied at the detail root so toolbar and search stay in sync.
+        associatedtype Search: ViewModifier = EmptyModifier
         /// A sidebar row's context menu.
         associatedtype RowMenu: View = EmptyView
 
@@ -60,6 +62,7 @@
         @ViewBuilder func inspector(for destination: Destination?) -> Inspector
 
         var dialogs: Dialogs { get }
+        func searchModifier(for destination: Destination?) -> Search
 
         /// Extra menu commands for the tool.
         @CommandsBuilder var commands: ToolCommands { get }
@@ -78,6 +81,10 @@
 
     extension MacToolScene where Dialogs == EmptyModifier {
         public var dialogs: EmptyModifier { EmptyModifier() }
+    }
+
+    extension MacToolScene where Search == EmptyModifier {
+        public func searchModifier(for destination: Destination?) -> EmptyModifier { EmptyModifier() }
     }
 
     extension MacToolScene where BottomBar == EmptyView {

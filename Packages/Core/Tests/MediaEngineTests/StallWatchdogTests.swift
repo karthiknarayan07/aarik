@@ -137,11 +137,20 @@ private func blockThread(seconds: Double) {
 
     @Test(.timeLimit(.minutes(1))) func aRunThatKeepsBeatingIsNotGivenUpOn() async throws {
         let heartbeat = Heartbeat()
+        // The Simulator can be descheduled for hundreds of milliseconds while the software encoder is busy.
+        // Keep the run longer than the watchdog limit, while allowing enough time for a scheduled beat to arrive.
+        #if targetEnvironment(simulator)
+            let blockedCall: Duration = .seconds(2)
+            let beatInterval: Duration = .milliseconds(150)
+        #else
+            let blockedCall: Duration = .milliseconds(300)
+            let beatInterval: Duration = .milliseconds(50)
+        #endif
         let limits = StallLimits(
-            noProgress: .seconds(30), finish: .seconds(30), blockedCall: .milliseconds(300), poll: .milliseconds(20))
+            noProgress: .seconds(30), finish: .seconds(30), blockedCall: blockedCall, poll: .milliseconds(20))
         let value = try await StallWatchdog.race(heartbeat: heartbeat, limits: limits) {
             for _ in 0..<20 {
-                try await Task.sleep(for: .milliseconds(50))
+                try await Task.sleep(for: beatInterval)
                 heartbeat.beat()
             }
             return 7

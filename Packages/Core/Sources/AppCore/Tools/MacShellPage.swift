@@ -15,6 +15,12 @@ public enum MacShellPage<Destination: Hashable & Sendable>: Hashable, Sendable {
     }
 }
 
+/// The selection of a sidebar that also hosts an independent tool.
+public enum MacSidebarSelection<Destination: Hashable & Sendable>: Hashable, Sendable {
+    case page(MacShellPage<Destination>)
+    case tool(String)
+}
+
 /// What the Mac sidebar lists: Home, Ask (when available) and the tool's pages as one group under Tools. The shell
 /// draws it and asks this type, so the decisions are testable without a window.
 public struct MacSidebarModel<Destination: Hashable & Sendable>: Equatable {
@@ -33,6 +39,14 @@ public struct MacSidebarModel<Destination: Hashable & Sendable>: Equatable {
     /// Every page the sidebar can select, top to bottom.
     public var selectablePages: [MacShellPage<Destination>] {
         [.home] + (showsAsk ? [.ask] : []) + tool.selectableDestinations.map(MacShellPage.page)
+    }
+
+    /// Accept only the hosted pages and the additional tool offered by this shell.
+    public func accepts(_ selection: MacSidebarSelection<Destination>, additionalToolID: String?) -> Bool {
+        switch selection {
+        case .page(let page): accepts(page)
+        case .tool(let id): id == additionalToolID
+        }
     }
 
     /// Whether a click may change the selection to this: a listed row, or nothing.

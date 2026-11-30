@@ -59,7 +59,14 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(5))) func aTruncatedClipFailsWithoutOutput() async throws {
-        let clip = try await FixtureFactory.makeClip(options { $0.seconds = 2 })
+        let clip = try await FixtureFactory.makeClip(
+            options {
+                // Only the truncated container matters here; a small clip avoids saturating the Simulator encoder.
+                $0.width = 320
+                $0.height = 180
+                $0.fps = 10
+                $0.seconds = 1
+            })
         defer { try? FileManager.default.removeItem(at: clip.deletingLastPathComponent()) }
         // The writer puts the index (moov) after the media, so cutting the file in half loses it: what an
         // interrupted copy or download leaves.

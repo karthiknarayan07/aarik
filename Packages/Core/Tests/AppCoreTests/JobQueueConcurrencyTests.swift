@@ -100,10 +100,9 @@ private func isQueued(_ job: Job) -> Bool { job.state == .queued }
     var starts = runner.started.makeAsyncIterator()
 
     await queue.enqueue(jobs)
-    // Three jobs started and none finished: they run at the same time, in queue order.
-    #expect(await starts.next() == jobs[0].id)
-    #expect(await starts.next() == jobs[1].id)
-    #expect(await starts.next() == jobs[2].id)
+    // The first three jobs are admitted in queue order; their concurrent runners may begin in either order.
+    let initiallyStarted = [await starts.next(), await starts.next(), await starts.next()]
+    #expect(Set(initiallyStarted.compactMap { $0 }) == Set(jobs.prefix(3).map(\.id)))
     #expect(await runner.active == 3)
     #expect(await queue.jobs.filter(isRunning).map(\.id) == jobs.prefix(3).map(\.id))
     #expect(await queue.jobs.filter(isQueued).map(\.id) == jobs.suffix(2).map(\.id))
@@ -151,8 +150,9 @@ private func isQueued(_ job: Job) -> Bool { job.state == .queued }
     await queue.enqueue(jobs)
     #expect(await starts.next() == jobs[0].id)
     await queue.setConcurrency(3)
-    #expect(await starts.next() == jobs[1].id)
-    #expect(await starts.next() == jobs[2].id)
+    let newlyStarted = [await starts.next(), await starts.next()]
+    #expect(Set(newlyStarted.compactMap { $0 }) == Set(jobs.dropFirst().map(\.id)))
+    #expect(await queue.jobs.filter(isRunning).map(\.id) == jobs.map(\.id))
     #expect(await queue.currentConcurrency() == 3)
     for job in jobs { await runner.finish(job.id) }
     await waitUntil(queue) { $0.allSatisfy(isCompleted) }
@@ -251,8 +251,9 @@ private func isQueued(_ job: Job) -> Bool { job.state == .queued }
     #expect(await runner.active == 0)
 
     await queue.resume()
-    #expect(await starts.next() == jobs[2].id)
-    #expect(await starts.next() == jobs[3].id)
+    let resumed = [await starts.next(), await starts.next()]
+    #expect(Set(resumed.compactMap { $0 }) == Set(jobs.suffix(2).map(\.id)))
+    #expect(await queue.jobs.filter(isRunning).map(\.id) == jobs.suffix(2).map(\.id))
     for job in jobs { await runner.finish(job.id) }
     await waitUntil(queue) { $0.allSatisfy(isCompleted) }
     await queue.shutdown()

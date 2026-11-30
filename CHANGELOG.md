@@ -2,6 +2,10 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Add an offline PDF tool to lock, unlock, merge, extract and rotate PDF pages on Mac and iPhone.
+
 ## [0.1.3] - 2026-11-29
 
 Test release for the in-app updater. No changes to the app since 0.1.2.

@@ -36,13 +36,20 @@ enum QuitConfirmation {
     }
 
     /// Asks with a standard alert; "Stop and Quit" is the default button.
-    static func confirmStop(queueStartsAutomatically: Bool, automaticPause: AutoPauseReason?) -> Bool {
+    static func confirmStop(
+        queueStartsAutomatically: Bool, automaticPause: AutoPauseReason?, hasPDFWork: Bool = false,
+        hasQueueWork: Bool = true
+    ) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Stop Converting and Quit?"
-        alert.informativeText = QuitPolicy.explanation(
+        alert.messageText = hasPDFWork ? "Stop Working and Quit?" : "Stop Converting and Quit?"
+        let queueText = QuitPolicy.explanation(
             appName: AppInfo.displayName, queueStartsAutomatically: queueStartsAutomatically,
             automaticPause: automaticPause)
+        alert.informativeText =
+            hasPDFWork
+            ? "The PDF operation will be cancelled and its temporary copy removed. Originals are kept. " + queueText
+            : queueText
         let stop = alert.addButton(withTitle: "Stop and Quit")
         stop.hasDestructiveAction = true
         stop.setAccessibilityLabel("Stop and Quit")

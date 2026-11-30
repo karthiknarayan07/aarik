@@ -1,0 +1,346 @@
+import CoreGraphics
+import CoreText
+import Foundation
+import PDFKit
+import Testing
+@testable import PDFTool
+
+struct PDFProcessorTests {
+    @Test func protectAndUnlockPreserveOriginal() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let locked = dir.appending(path: "locked.pdf")
+        let unlocked = dir.appending(path: "unlocked.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        #expect(document.write(to: source))
+        #expect(throws: (any Error).self) {
+            try PDFProcessor.run(inputs: [source], output: unlocked, operation: .unlock("anything"))
+        }
+        try PDFProcessor.run(inputs: [source], output: locked, operation: .protect("secret"))
+        let encrypted = try #require(PDFDocument(url: locked))
+        #expect(encrypted.isLocked)
+        #expect(!encrypted.unlock(withPassword: "wrong"))
+        #expect(throws: (any Error).self) {
+            try PDFProcessor.run(inputs: [locked], output: unlocked, operation: .unlock("wrong"))
+        }
+        try PDFProcessor.run(inputs: [locked], output: unlocked, operation: .unlock("secret"))
+        #expect(PDFDocument(url: unlocked)?.isEncrypted == false)
+        #expect(PDFDocument(url: source)?.pageCount == 1)
+    }
+
+    @Test func doesNotOverwriteDestination() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let output = dir.appending(path: "existing.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        #expect(document.write(to: source))
+        let original = Data("existing".utf8)
+        try original.write(to: output)
+        #expect(throws: (any Error).self) {
+            try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret"))
+        }
+        #expect(try Data(contentsOf: output) == original)
+    }
+    @Test func extractAndRotatePages() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let extracted = dir.appending(path: "extracted.pdf")
+        let rotated = dir.appending(path: "rotated.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        document.insert(PDFPage(), at: 1)
+        #expect(document.write(to: source))
+        try PDFProcessor.run(inputs: [source], output: extracted, operation: .extract(2...2))
+        #expect(PDFDocument(url: extracted)?.pageCount == 1)
+        try PDFProcessor.run(inputs: [source], output: rotated, operation: .rotate(1...1, 90))
+        #expect(PDFDocument(url: rotated)?.page(at: 0)?.rotation == 90)
+        #expect(PDFDocument(url: source)?.page(at: 0)?.rotation == 0)
+    }
+
+    @Test func mergePreservesOrderAndRejectsInvalidRanges() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = dir.appending(path: "first.pdf")
+        let second = dir.appending(path: "second.pdf")
+        let merged = dir.appending(path: "merged.pdf")
+        let invalid = dir.appending(path: "invalid.pdf")
+        let one = PDFDocument()
+        let page = PDFPage()
+        page.rotation = 90
+        one.insert(page, at: 0)
+        #expect(one.write(to: first))
+        let two = PDFDocument()
+        two.insert(PDFPage(), at: 0)
+        #expect(two.write(to: second))
+        #expect(throws: PDFError.invalidInput) {
+            try PDFProcessor.run(inputs: [first], output: invalid, operation: .merge)
+        }
+        try PDFProcessor.run(inputs: [first, second], output: merged, operation: .merge)
+        let result = try #require(PDFDocument(url: merged))
+        #expect(result.pageCount == 2)
+        #expect(result.page(at: 0)?.rotation == 90)
+        #expect(result.page(at: 1)?.rotation == 0)
+        #expect(throws: (any Error).self) {
+            try PDFProcessor.run(inputs: [first], output: invalid, operation: .extract(1...2))
+        }
+        #expect(!FileManager.default.fileExists(atPath: invalid.path))
+    }
+
+    @Test func refusesDocumentsWithAnnotations() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let output = dir.appending(path: "output.pdf")
+        let document = PDFDocument()
+        let page = PDFPage()
+        page.addAnnotation(
+            PDFAnnotation(bounds: CGRect(x: 0, y: 0, width: 50, height: 50), forType: .text, withProperties: nil))
+        document.insert(page, at: 0)
+        #expect(document.write(to: source))
+        #expect(throws: PDFError.unsupported) {
+            try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+
+    @Test func verificationRejectsWrongPageRotationAndBounds() throws {
+        let expected = PDFDocument()
+        let source = PDFPage()
+        source.setBounds(CGRect(x: 0, y: 0, width: 300, height: 400), for: .mediaBox)
+        expected.insert(source, at: 0)
+        let actual = PDFDocument()
+        let changed = PDFPage()
+        changed.setBounds(CGRect(x: 0, y: 0, width: 300, height: 400), for: .mediaBox)
+        actual.insert(changed, at: 0)
+        #expect(PDFVerification.matches(expected, actual))
+        changed.rotation = 90
+        #expect(!PDFVerification.matches(expected, actual))
+        changed.rotation = 0
+        changed.setBounds(CGRect(x: 0, y: 0, width: 200, height: 400), for: .mediaBox)
+        #expect(!PDFVerification.matches(expected, actual))
+    }
+
+    @Test func verificationRejectsChangedDocumentMetadata() {
+        let expected = PDFDocument()
+        expected.insert(PDFPage(), at: 0)
+        expected.documentAttributes = [
+            PDFDocumentAttribute.titleAttribute: "Original", PDFDocumentAttribute.authorAttribute: "Author",
+        ]
+        let actual = PDFDocument()
+        actual.insert(PDFPage(), at: 0)
+        actual.documentAttributes = [
+            PDFDocumentAttribute.titleAttribute: "Changed", PDFDocumentAttribute.authorAttribute: "Author",
+        ]
+        #expect(!PDFVerification.matches(expected, actual))
+    }
+
+    @Test func ownerPasswordUnlocksAnAlreadyReadableRestrictedPDF() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "restricted.pdf")
+        let output = dir.appending(path: "unlocked.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        #expect(
+            document.write(
+                to: source,
+                withOptions: [
+                    .ownerPasswordOption: "owner-secret", .userPasswordOption: "", .accessPermissionsOption: 0,
+                ]))
+        let protected = try #require(PDFDocument(url: source))
+        #expect(protected.isEncrypted)
+        #expect(!protected.isLocked)
+        #expect(protected.permissionsStatus != .owner)
+        #expect(throws: PDFError.permission) {
+            try PDFProcessor.run(inputs: [source], output: output, operation: .unlock("wrong"))
+        }
+        try PDFProcessor.run(inputs: [source], output: output, operation: .unlock("owner-secret"))
+        #expect(PDFDocument(url: output)?.isEncrypted == false)
+    }
+
+    @Test func realPageTextSurvivesLockAndUnlock() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "text.pdf")
+        let locked = dir.appending(path: "locked.pdf")
+        let unlocked = dir.appending(path: "unlocked.pdf")
+        var box = CGRect(x: 0, y: 0, width: 300, height: 300)
+        let context = try #require(CGContext(source as CFURL, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        let font = CTFontCreateWithName("Helvetica" as CFString, 16, nil)
+        let text = NSAttributedString(
+            string: "A page with real text",
+            attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font
+            ])
+        context.textPosition = CGPoint(x: 30, y: 150)
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        context.endPDFPage()
+        context.closePDF()
+        let original = try #require(PDFDocument(url: source)?.page(at: 0)?.string)
+        #expect(original.contains("A page with real text"))
+        try PDFProcessor.run(inputs: [source], output: locked, operation: .protect("secret"))
+        try PDFProcessor.run(inputs: [locked], output: unlocked, operation: .unlock("secret"))
+        #expect(PDFDocument(url: unlocked)?.page(at: 0)?.string == original)
+    }
+
+    @Test func cancellationAfterWritingRemovesThePartial() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let output = dir.appending(path: "output.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        #expect(document.write(to: source))
+        let original = try Data(contentsOf: source)
+        var checks = 0
+        #expect(throws: CancellationError.self) {
+            try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret")) {
+                checks += 1
+                if checks == 4 { throw CancellationError() }
+            }
+        }
+        #expect(checks == 4)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["source.pdf"])
+        #expect(try Data(contentsOf: source) == original)
+    }
+
+    @Test func refusesFormCatalogEvenWithoutVisibleAnnotations() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "form.pdf")
+        let output = dir.appending(path: "output.pdf")
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            "<< /Fields [] >>",
+        ]
+        var content = "%PDF-1.4\n"
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(content.utf8.count)
+            content += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let crossReference = content.utf8.count
+        content += "xref\n0 5\n0000000000 65535 f \n"
+        for offset in offsets { content += String(format: "%010d 00000 n \n", offset) }
+        content += "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n\(crossReference)\n%%EOF\n"
+        try Data(content.utf8).write(to: source)
+        let document = try #require(PDFDocument(url: source))
+        #expect(document.pageCount == 1)
+        #expect(document.page(at: 0)?.annotations.isEmpty == true)
+        #expect(throws: PDFError.unsupported) {
+            try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+
+    @Test func verificationAcceptsTheDisclosedCreationDateReset() {
+        let expected = PDFDocument()
+        expected.insert(PDFPage(), at: 0)
+        expected.documentAttributes = [
+            PDFDocumentAttribute.creationDateAttribute: Date(timeIntervalSince1970: 946_684_800),
+            PDFDocumentAttribute.titleAttribute: "Original",
+        ]
+        let actual = PDFDocument()
+        actual.insert(PDFPage(), at: 0)
+        actual.documentAttributes = [
+            PDFDocumentAttribute.creationDateAttribute: Date(timeIntervalSince1970: 1_700_000_000),
+            PDFDocumentAttribute.titleAttribute: "Original",
+        ]
+        #expect(PDFVerification.matches(expected, actual))
+    }
+
+    @Test func titleAndAuthorSurviveLockUnlockAndExtraction() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let locked = dir.appending(path: "locked.pdf")
+        let unlocked = dir.appending(path: "unlocked.pdf")
+        let extracted = dir.appending(path: "extracted.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        document.documentAttributes = [
+            PDFDocumentAttribute.titleAttribute: "Example", PDFDocumentAttribute.authorAttribute: "Author",
+        ]
+        #expect(document.write(to: source))
+        try PDFProcessor.run(inputs: [source], output: locked, operation: .protect("secret"))
+        try PDFProcessor.run(inputs: [locked], output: unlocked, operation: .unlock("secret"))
+        try PDFProcessor.run(inputs: [unlocked], output: extracted, operation: .extract(1...1))
+        let result = try #require(PDFDocument(url: extracted))
+        #expect(result.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "Example")
+        #expect(result.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String == "Author")
+    }
+
+    @Test func rejectsPasswordsThatThePDFWriterWouldTruncateOrChange() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let output = dir.appending(path: "output.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        #expect(document.write(to: source))
+        for password in [String(repeating: "a", count: 33), "café", "hello\0world"] {
+            #expect(throws: PDFError.passwordRequirements) {
+                try PDFProcessor.run(inputs: [source], output: output, operation: .protect(password))
+            }
+            #expect(!FileManager.default.fileExists(atPath: output.path))
+        }
+        try PDFProcessor.run(inputs: [source], output: output, operation: .protect(String(repeating: "a", count: 32)))
+        let locked = try #require(PDFDocument(url: output))
+        #expect(locked.unlock(withPassword: String(repeating: "a", count: 32)))
+    }
+
+    @Test func extractedCopyPreservesDrawnPageContent() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.pdf")
+        let output = dir.appending(path: "output.pdf")
+        var box = CGRect(x: 0, y: 0, width: 64, height: 64)
+        let writer = try #require(CGContext(source as CFURL, mediaBox: &box, nil))
+        writer.beginPDFPage(nil)
+        writer.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+        writer.fill(CGRect(x: 5, y: 6, width: 35, height: 40))
+        writer.endPDFPage()
+        writer.closePDF()
+        try PDFProcessor.run(inputs: [source], output: output, operation: .extract(1...1))
+        let sourceDocument = try #require(PDFDocument(url: source))
+        let outputDocument = try #require(PDFDocument(url: output))
+        let first = try #require(sourceDocument.page(at: 0))
+        let second = try #require(outputDocument.page(at: 0))
+        func render(_ page: PDFPage) throws -> [UInt8] {
+            var pixels = [UInt8](repeating: 0, count: 64 * 64 * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try #require(
+                    CGContext(
+                        data: bytes.baseAddress, width: 64, height: 64, bitsPerComponent: 8,
+                        bytesPerRow: 64 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                page.draw(with: .mediaBox, to: context)
+            }
+            return pixels
+        }
+        let before = try render(first)
+        #expect(before.contains { $0 != 0 })
+        #expect(try render(second) == before)
+    }
+
+}

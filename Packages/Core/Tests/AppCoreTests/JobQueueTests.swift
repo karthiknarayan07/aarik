@@ -779,3 +779,30 @@ private actor FloodRunner: JobRunner {
     #expect(await relaunched.jobs.map(\.state) == [.queued, .queued, .queued])
     await relaunched.shutdown()
 }
+
+@Test func reliableUpdatesKeepFastStateChangesForALateConsumer() async throws {
+    let (store, directory) = try makeStore()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runner = ScriptedRunner()
+    let queue = JobQueue(store: store, runners: ["fake": runner])
+    let job = makeJob()
+    let updates = await queue.updates(keepingAllChanges: true)
+    var starts = runner.started.makeAsyncIterator()
+    await queue.enqueue([job])
+    _ = await starts.next()
+    await runner.finish(job.id, .success(completed()))
+    await waitUntil(queue) { jobs in
+        guard let state = jobs.first?.state else { return false }
+        if case .completed = state { return true }
+        return false
+    }
+    var iterator = updates.makeAsyncIterator()
+    let initial = await iterator.next()
+    let queued = await iterator.next()
+    let running = await iterator.next()
+    let finished = await iterator.next()
+    #expect(initial?.isEmpty == true)
+    #expect(queued?.first?.state == .queued)
+    if case .running = running?.first?.state {} else { Issue.record("Running state was lost") }
+    #expect(finished?.first?.state == completed())
+}

@@ -50,4 +50,24 @@ struct RelaunchGateTests {
         gate.update(jobs: [job(.queued)], isQueuePaused: true)
         #expect(ran == 1)
     }
+    @Test func independentWorkHoldsRelaunchUntilEveryTaskAndTheQueueAreIdle() {
+        let gate = RelaunchGate()
+        let first = gate.beginIndependentWork()
+        let second = gate.beginIndependentWork()
+        gate.update(jobs: [], isQueuePaused: false)
+        var ran = 0
+        #expect(gate.hasIndependentWork)
+        #expect(gate.postpone { ran += 1 })
+        gate.endIndependentWork(first)
+        #expect(ran == 0)
+        gate.update(jobs: [job(.running(progress: 0))], isQueuePaused: false)
+        gate.endIndependentWork(second)
+        #expect(!gate.hasIndependentWork)
+        #expect(ran == 0)
+        gate.update(jobs: [], isQueuePaused: false)
+        #expect(ran == 1)
+        gate.endIndependentWork(second)
+        #expect(ran == 1)
+    }
+
 }

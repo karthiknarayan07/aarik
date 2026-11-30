@@ -6,6 +6,7 @@ import Convert
 import ConvertUI
 import Foundation
 import Observation
+import PDFTool
 import PhotosLibrary
 import QuickRunService
 import SwiftUI
@@ -22,6 +23,8 @@ final class MacShell {
     let services: AppServices
     let convert: ConvertModel
     let scene: ConvertMacScene
+    let tools: [any Tool]
+    let pdfWork: PDFWorkCoordinator
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
@@ -51,6 +54,8 @@ final class MacShell {
         self.services = services
         self.convert = convert
         self.scene = ConvertMacScene(model: convert)
+        self.tools = ToolRegistry.tools(for: .macOS, from: [convert.tool, DocumentTool()])
+        self.pdfWork = PDFWorkCoordinator(relaunchGate: services.relaunchGate)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }

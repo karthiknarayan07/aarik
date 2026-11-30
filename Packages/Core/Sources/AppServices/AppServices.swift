@@ -196,8 +196,9 @@ public final class AppServices {
         let loadError = await queue.loadError
         queueLoadFailed = loadError != nil
         queueLoadError = loadError
+        let updates = await queue.updates(keepingAllChanges: true)
         updatesTask = Task { [weak self] in
-            for await jobs in await queue.updates() {
+            for await jobs in updates {
                 self?.receive(jobs)
             }
         }

@@ -239,11 +239,15 @@ public actor JobQueue {
         return true
     }
 
-    /// Yields the current jobs immediately, then again after every change.
-    public func updates() -> AsyncStream<[Job]> {
+    /// Yields the current jobs immediately, then coalesces later updates to the latest snapshot.
+    public func updates() -> AsyncStream<[Job]> { updates(keepingAllChanges: false) }
+
+    /// Consumers that derive run lifecycle from transitions must retain each update.
+    public func updates(keepingAllChanges: Bool) -> AsyncStream<[Job]> {
         let key = UUID()
-        let (stream, continuation) = AsyncStream.makeStream(
-            of: [Job].self, bufferingPolicy: .bufferingNewest(1))
+        let policy: AsyncStream<[Job]>.Continuation.BufferingPolicy =
+            keepingAllChanges ? .unbounded : .bufferingNewest(1)
+        let (stream, continuation) = AsyncStream.makeStream(of: [Job].self, bufferingPolicy: policy)
         if stopped {
             continuation.yield(items)
             continuation.finish()

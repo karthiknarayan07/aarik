@@ -27,7 +27,9 @@ not in the code yet.
   `PhotosConvertRunner`, also for the backup's fetch of an original): the others show "Waiting for another
   download…" and can be cancelled while they wait. Converting and saving still overlap with another job's download.
 - **Progress throttle.** Progress alone is published to the UI at most every 100 ms (`progressInterval`); state
-  changes go out immediately.
+  changes go out immediately. The app's lifecycle subscriber retains each published snapshot so that it cannot miss
+  a fast job's start and finish; other subscribers coalesce to their newest snapshot. The retained stream can grow
+  while the main actor is stalled, so the existing main-thread and memory budgets remain important.
 - **UI.** The grid is lazy, thumbnails come from an async cache (`ThumbnailCache`, `ThumbnailSource`), and
   Photos metadata is read without downloading anything (about 4 ms per asset, see ADR 0002).
 - **Photos input** is fetched into `Work/<job id>/` just before its job and removed right after; at most one fetch is

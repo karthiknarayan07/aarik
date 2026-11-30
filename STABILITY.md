@@ -43,6 +43,26 @@ How the app keeps long batches and user files safe. Every rule here is enforced 
    atomically; an unreadable file is moved to `jobs.json.corrupt-<time>`, or, if that fails, left alone and
    the session's queue is not saved (`mustNotSave`).
 
+## PDF copies
+
+The PDF tool runs outside the persistent queue so passwords never go into saved jobs. It coordinates each selected
+file through the system's file provider, stages it in a uniquely marked temporary directory, and reserves space for
+inputs and an estimated output with `DiskSpaceCheck`. Originals are read only. A partial output is reopened before it
+is made available and checked for encryption, page text, dimensions, rotation and selected document attributes.
+PDFs with forms, signature permissions, embedded files, scripts, outlines or annotations are refused. The screen
+explains that PDFKit can reset the PDF creation date and that rewriting may affect other document features; the
+user must acknowledge this before creating a copy. New passwords are restricted to 1–32 printable ASCII characters,
+preventing Quartz from silently truncating or changing a password. Active PDF work holds a sleep-prevention activity and
+blocks an update relaunch. A normal Mac quit asks before cancelling; after confirmation the app waits for cleanup.
+
+A finished copy remains available for saving or sharing until the user explicitly presses Discard; choosing another
+operation or input does not remove it, and another copy cannot start until it is discarded. The first PDF operation in a new process sweeps old marked directories,
+including interrupted input and partial files. Cancel and leaving the screen signal the running task; it checks
+cancellation after uninterruptible file and PDFKit calls and before committing. Cleanup checks the directory's
+location, UUID, marker and filenames;
+it leaves unknown files and directories alone. `PDFTemporaryStoreTests` and `PDFInputStagerTests` exercise containment,
+cleanup, coordinated staging and the free-space check. Passwords are kept in memory only.
+
 ## Cancellation and quitting
 
 - Jobs run in a `Task`; encoding checks cancellation and stops, removing its partial. Cancelling a job removes it
@@ -56,12 +76,13 @@ How the app keeps long batches and user files safe. Every rule here is enforced 
   is abandoned until its call returns (it then commits nothing). Retry works. Tests force each stall with tiny limits
   (`StallWatchdogTests`). It matters with several jobs at once: a stuck job frees its `WorkSlots` slot and its queue slot (the job fails) instead of holding them.
 - `JobQueue` runs up to the speed's limit of jobs at once (one for Quiet; see PERFORMANCE.md), in queue order, and
-  persists after every state change. Every job found `running` at launch (crash, quit) is put back to `queued`.
+  persists after every state change. The app's run-lifecycle observer retains each published snapshot, so it does not
+  miss a fast job's start and finish; other observers may coalesce updates. Every job found `running` at launch (crash, quit) is put back to `queued`.
   Cancelling one job stops only that job; Pause and the automatic hold let all running jobs finish and start nothing new;
   lowering the limit never stops a running job. Duplicate detection counts every queued and running job.
-- `applicationShouldTerminate` first asks "Stop Converting and Quit?" (a standard `NSAlert`, default button
-  "Stop and Quit", `QuitConfirmation`) when work is under way, using `QuitPolicy.needsConfirmation` (the same
-  definition of busy as `RelaunchGate`: a job running, or waiting jobs about to start). It does not ask when the queue
+- `applicationShouldTerminate` first asks "Stop Converting and Quit?" (or "Stop Working and Quit?" when a PDF is
+  being processed) in a standard `NSAlert`, default button "Stop and Quit". `QuitPolicy.needsConfirmation` covers
+  independent PDF work, a running job, or waiting jobs about to start. It does not ask when the queue
   is idle or paused with nothing running, nor while the system is logging out, restarting or shutting down (the quit
   Apple event's `kAEQuitReason`, or a `NSWorkspace.willPowerOffNotification` in the last 30 seconds, cleared when the app
   becomes active again; either signal is enough, `QuitPolicy.isSessionEnding`): then it quits without asking.
@@ -75,8 +96,8 @@ How the app keeps long batches and user files safe. Every rule here is enforced 
 
 - The updater starts only when the build has a feed URL and a public key; Debug builds never touch the network.
 - Installing never interrupts work: `Updater` delegates to `RelaunchGate` (`AppCore/Jobs/RelaunchGate.swift`).
-  The relaunch after an update is held while a job is running, or jobs are waiting and the queue is not paused,
-  and runs once when the queue goes idle. A paused queue counts as idle: the user paused on purpose, and waiting
+  The relaunch after an update is held while PDF work or a job is running, or jobs are waiting and the queue is not
+  paused, and runs once all such work is idle. A paused queue counts as idle: the user paused on purpose, and waiting
   jobs are saved after every change (`jobs.json`) and restored as queued at next launch, where they start when the
   queue is resumed (automatically, unless auto-start is off). An automatic pause (heat) counts as paused
   in the same way, because the gate is fed the combined pause (`QueuePause.isPaused`): a running job still holds the

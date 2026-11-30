@@ -99,6 +99,15 @@ import Testing
             #expect(unlisted.accepts(.ask))
         }
 
+        @Test func additionalToolHasItsOwnSelectableSidebarIdentity() {
+            let sidebar = MacSidebarModel(showsAsk: false, tool: FakeModule().sidebar)
+            #expect(sidebar.accepts(.tool("pdf"), additionalToolID: "pdf"))
+            #expect(!sidebar.accepts(.tool("other"), additionalToolID: "pdf"))
+            #expect(sidebar.accepts(.page(.page(.first)), additionalToolID: "pdf"))
+            #expect(!sidebar.accepts(.page(.ask), additionalToolID: "pdf"))
+            #expect(MacSidebarSelection<FakeModule.Page>.tool("pdf") != .page(.page(.first)))
+        }
+
         @Test func homeAndAskAlwaysHaveAnInspectorColumn() {
             let module = FakeModule()
             #expect(!module.hasInspector(on: .home))

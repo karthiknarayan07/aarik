@@ -4,6 +4,7 @@ import Convert
 import ConvertUI
 import Foundation
 import Observation
+import PDFTool
 import PhotosLibrary
 import SwiftUI
 import UIKit
@@ -47,10 +48,12 @@ final class IOSShell {
         let convert = ConvertModel(services: services)
         self.services = services
         self.convert = convert
-        let tools = ToolRegistry.tools(for: .iOS, from: [convert.tool])
+        let tools = ToolRegistry.tools(for: .iOS, from: [convert.tool, DocumentTool()])
         let offered = Set(tools.map(\.id))
         self.tools = tools
-        self.scenes = [AnyIOSToolScene(ConvertIOSScene(model: convert))].filter { offered.contains($0.id) }
+        self.scenes = [AnyIOSToolScene(ConvertIOSScene(model: convert)), AnyIOSToolScene(PDFIOSScene())].filter {
+            offered.contains($0.id)
+        }
         self.backgroundRun = BackgroundRunCoordinator(services: services)
         self.liveActivity = LiveActivityController(services: services)
 

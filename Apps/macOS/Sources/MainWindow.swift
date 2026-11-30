@@ -2,6 +2,7 @@ import AppCore
 import AppKit
 import AppUI
 import ConvertUI
+import PDFTool
 import QuickRunService
 import SwiftUI
 
@@ -10,7 +11,10 @@ private struct MainWindowContent: View {
     @Bindable var shell: MacShell
 
     var body: some View {
-        MacRootView(module: shell.scene, services: shell.services, sidebarVisibility: $shell.sidebarVisibility)
+        MacRootView(
+            module: shell.scene, services: shell.services, sidebarVisibility: $shell.sidebarVisibility,
+            extraTool: shell.tools.first(where: { $0.id == DocumentTool().id }),
+            extraToolView: AnyView(PDFToolView(coordinator: shell.pdfWork)))
     }
 }
 

@@ -10,12 +10,18 @@
         let module: Module
         let services: AppServices
         @Binding var sidebarVisibility: NavigationSplitViewVisibility
+        @State private var showsExtraTool = false
+        let extraTool: (any Tool)?
+        let extraToolView: AnyView?
 
         public init(
-            module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>
+            module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
+            extraTool: (any Tool)? = nil, extraToolView: AnyView? = nil
         ) {
             self.module = module
             self.services = services
+            self.extraTool = extraTool
+            self.extraToolView = extraToolView
             self._sidebarVisibility = sidebarVisibility
         }
 
@@ -25,7 +31,7 @@
         /// page made macOS resize the window, and the content jump, on every switch to or from a page without one.
         private var inspectorShown: Binding<Bool> {
             Binding {
-                module.isInspectorPresented
+                !showsExtraTool && module.isInspectorPresented
             } set: {
                 module.isInspectorPresented = $0
             }
@@ -33,7 +39,8 @@
 
         public var body: some View {
             NavigationSplitView(columnVisibility: $sidebarVisibility) {
-                MacSidebarView(module: module, showsAsk: showsAsk)
+                MacSidebarView(
+                    module: module, showsAsk: showsAsk, showsExtraTool: $showsExtraTool, extraTool: extraTool)
             } detail: {
                 page
                     .navigationTitle(AppInfo.displayName)
@@ -42,12 +49,24 @@
                     .inspector(isPresented: inspectorShown) {
                         inspector.inspectorColumnWidth(min: 260, ideal: 300, max: 420)
                     }
+                    .modifier(module.searchModifier(for: showsExtraTool ? nil : module.selection?.destination))
                     .toolbar { toolbar }
             }
             .modifier(module.dialogs)
+            .onChange(of: module.selection) { _, selection in
+                if selection != nil { showsExtraTool = false }
+            }
         }
 
         @ViewBuilder private var page: some View {
+            if showsExtraTool, let extraToolView {
+                extraToolView
+            } else {
+                toolPage
+            }
+        }
+
+        @ViewBuilder private var toolPage: some View {
             switch module.selection {
             case .home: module.homeSummary()
             case .ask: MacAskView(chat: services.assistantChat)
@@ -69,20 +88,20 @@
         /// where they don't apply), so the title bar always has items and its height, and with it the window's frame,
         /// never changes with the page.
         @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-            if let destination = module.selection?.destination {
+            if !showsExtraTool, let destination = module.selection?.destination {
                 module.toolbar(for: destination)
             }
             if showsAsk {
                 // ⌘N belongs to File → New Chat.
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(id: "shell.newChat", placement: .primaryAction) {
                     Button("New Chat", systemImage: "square.and.pencil") { services.assistantChat.newChat() }
-                        .disabled(module.selection != .ask)
+                        .disabled(showsExtraTool || module.selection != .ask)
                         .help("Start a new chat (⌘N)")
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(id: "shell.inspector", placement: .primaryAction) {
                 InspectorToggle(
-                    isEnabled: true,
+                    isEnabled: !showsExtraTool,
                     isPresented: Binding(
                         get: { module.isInspectorPresented }, set: { module.isInspectorPresented = $0 }))
             }

@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let shell = MacShell.shared
         self.shell = shell
         assert(
-            !ToolRegistry.tools(for: .macOS, from: [shell.scene.tool]).isEmpty,
+            shell.tools.contains { $0.id == shell.scene.tool.id },
             "The Mac app hosts a tool that is not for macOS")
         updater = Updater(relaunchGate: shell.services.relaunchGate)
         super.init()
@@ -217,16 +217,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // the queue are saved as queued below and continue next launch.
         if QuitPolicy.needsConfirmation(
             jobs: shell.services.jobs, isQueuePaused: shell.services.queuePause.isPaused,
-            isSessionEnding: QuitConfirmation.isSessionEnding)
+            isSessionEnding: QuitConfirmation.isSessionEnding, hasIndependentWork: shell.pdfWork.hasWork)
             && !QuitConfirmation.confirmStop(
                 queueStartsAutomatically: shell.services.settings.autoStartQueue,
-                automaticPause: shell.services.queuePause.automatic)
+                automaticPause: shell.services.queuePause.automatic, hasPDFWork: shell.pdfWork.hasWork,
+                hasQueueWork: RelaunchGate.isBusy(
+                    jobs: shell.services.jobs, isQueuePaused: shell.services.queuePause.isPaused))
         {
             return .terminateCancel
         }
         isTerminating = true
         Task {
             // Pending library saves finish and the running job goes back to the queue for next launch.
+            await shell.pdfWork.cancelAllAndWait()
             await shell.prepareForTermination()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

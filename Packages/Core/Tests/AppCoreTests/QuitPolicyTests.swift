@@ -101,4 +101,13 @@ struct QuitPolicyTests {
             output: URL(fileURLWithPath: "/tmp/o.mov"), bytesBefore: 2, bytesAfter: 1, report: MetadataReport(),
             replacedOriginal: false)
     }
+    @Test func independentWorkRequiresConfirmationUnlessTheSessionIsEnding() {
+        #expect(
+            QuitPolicy.needsConfirmation(
+                jobs: [], isQueuePaused: false, isSessionEnding: false, hasIndependentWork: true))
+        #expect(
+            !QuitPolicy.needsConfirmation(
+                jobs: [], isQueuePaused: false, isSessionEnding: true, hasIndependentWork: true))
+    }
+
 }

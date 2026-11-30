@@ -12,6 +12,16 @@
 
         public init() {}
 
+        var notificationSource: CFRunLoopSource? { runLoopSource }
+
+        isolated deinit {
+            if let runLoopSource {
+                CFRunLoopSourceInvalidate(runLoopSource)
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+            }
+            if let lowPowerObserver { NotificationCenter.default.removeObserver(lowPowerObserver) }
+        }
+
         public var snapshot: PowerSnapshot { Self.read() }
 
         public func observe(_ handler: @escaping @MainActor () -> Void) {

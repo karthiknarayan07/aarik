@@ -1,14 +1,18 @@
 import Foundation
 
-/// Holds an update's install-and-relaunch while the queue is working, then lets it go once the queue is idle.
+/// Holds an update's install-and-relaunch while the queue or independently tracked work is running.
 ///
-/// Busy means a job is running, or jobs are waiting and the queue isn't paused. A paused queue with waiting jobs is
+/// Busy means independent work or a job is running, or jobs are waiting and the queue isn't paused. A paused queue
+/// with waiting jobs is
 /// idle: the user stopped it on purpose, and the waiting jobs are saved with the queue and restored on the next
 /// launch, so a relaunch loses nothing. (Otherwise a paused queue would hold the update forever.)
 @MainActor
 public final class RelaunchGate {
     private var proceed: (@MainActor () -> Void)?
-    public private(set) var isBusy = false
+    private var queueBusy = false
+    private var independentWork: Set<UUID> = []
+    public var hasIndependentWork: Bool { !independentWork.isEmpty }
+    public var isBusy: Bool { queueBusy || hasIndependentWork }
 
     public init() {}
 
@@ -20,7 +24,19 @@ public final class RelaunchGate {
 
     /// Records the queue's state; when it just became idle, runs the held relaunch once.
     public func update(jobs: [Job], isQueuePaused: Bool) {
-        isBusy = Self.isBusy(jobs: jobs, isQueuePaused: isQueuePaused)
+        queueBusy = Self.isBusy(jobs: jobs, isQueuePaused: isQueuePaused)
+        releaseIfIdle()
+    }
+
+    /// Tracks work that must finish or cancel before an update can relaunch the app.
+    public func beginIndependentWork() -> UUID {
+        let id = UUID()
+        independentWork.insert(id)
+        return id
+    }
+
+    public func endIndependentWork(_ id: UUID) {
+        independentWork.remove(id)
         releaseIfIdle()
     }
 

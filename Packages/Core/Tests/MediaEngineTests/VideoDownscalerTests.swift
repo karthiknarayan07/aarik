@@ -44,6 +44,11 @@ import Testing
 
     @Test(.timeLimit(.minutes(5))) func hlg4KTo1080KeepsEverything() async throws {
         var options = ClipOptions()
+        #if targetEnvironment(simulator)
+            // Keep the 4K HDR and metadata checks, but avoid thirty software-encoded frames on the Simulator.
+            options.fps = 10
+            options.seconds = 0.4
+        #endif
         options.quickTimeMetadata = [
             "com.apple.quicktime.make": "Apple",
             "com.apple.quicktime.model": "iPhone 17 Pro",

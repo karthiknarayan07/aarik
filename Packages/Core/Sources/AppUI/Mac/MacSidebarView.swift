@@ -8,27 +8,43 @@
         let module: Module
         /// Whether Ask is listed: only while the on-device model can be asked.
         let showsAsk: Bool
+        @Binding var showsExtraTool: Bool
+        let extraTool: (any Tool)?
         @AppStorage private var isToolExpanded: Bool
 
-        public init(module: Module, showsAsk: Bool) {
+        public init(
+            module: Module, showsAsk: Bool, showsExtraTool: Binding<Bool> = .constant(false),
+            extraTool: (any Tool)? = nil
+        ) {
             self.module = module
             self.showsAsk = showsAsk
+            self._showsExtraTool = showsExtraTool
+            self.extraTool = extraTool
             self._isToolExpanded = AppStorage(wrappedValue: true, "sidebar.tool.\(module.tool.id).expanded")
         }
 
         public var body: some View {
             let sidebar = MacSidebarModel(showsAsk: showsAsk, tool: module.sidebar)
-            let selection = Binding<MacShellPage<Module.Destination>?> {
-                module.selection
+            let selection = Binding<MacSidebarSelection<Module.Destination>?> {
+                if showsExtraTool, let extraTool { return .tool(extraTool.id) }
+                return module.selection.map(MacSidebarSelection.page)
             } set: { newValue in
-                if sidebar.accepts(newValue) { module.selection = newValue }
+                guard let newValue, sidebar.accepts(newValue, additionalToolID: extraTool?.id) else { return }
+                switch newValue {
+                case .page(let page):
+                    module.selection = page
+                    showsExtraTool = false
+                case .tool:
+                    module.selection = nil
+                    showsExtraTool = true
+                }
             }
             List(selection: selection) {
                 SidebarRowLabel(title: "Home", systemImage: "house", tint: .blue)
-                    .tag(MacShellPage<Module.Destination>.home)
+                    .tag(MacSidebarSelection<Module.Destination>.page(.home))
                 if showsAsk {
                     SidebarRowLabel(title: "Ask", systemImage: "sparkles", tint: .purple)
-                        .tag(MacShellPage<Module.Destination>.ask)
+                        .tag(MacSidebarSelection<Module.Destination>.page(.ask))
                 }
                 Section("Tools") {
                     DisclosureGroup(isExpanded: $isToolExpanded) {
@@ -38,6 +54,10 @@
                     } label: {
                         SidebarRowLabel(
                             title: module.tool.title, systemImage: module.tool.systemImage, tint: module.sidebarTint)
+                    }
+                    if let extraTool {
+                        SidebarRowLabel(title: extraTool.title, systemImage: extraTool.systemImage, tint: .orange)
+                            .tag(MacSidebarSelection<Module.Destination>.tool(extraTool.id))
                     }
                 }
             }
@@ -67,7 +87,7 @@
                 }
             }
             .badge(item.count ?? 0)
-            .tag(MacShellPage.page(destination))
+            .tag(MacSidebarSelection<Module.Destination>.page(.page(destination)))
             // The row reads as its title; the count and the running progress are its value.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.accessibilityLabel)

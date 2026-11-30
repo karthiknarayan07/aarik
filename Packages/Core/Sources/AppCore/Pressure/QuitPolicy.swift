@@ -6,12 +6,14 @@ public enum QuitPolicy {
     /// good.
     public static let powerOffWindow: TimeInterval = 30
 
-    /// Ask only while work is under way (a job running, or waiting jobs about to start: `RelaunchGate.isBusy`) and
+    /// Ask only while work is under way (independent work, a running job, or waiting jobs about to start) and
     /// the user, not the system, is quitting. A logout, restart or shutdown quits without asking: the running job goes
     /// back to the queue and resumes on the next launch.
-    public static func needsConfirmation(jobs: [Job], isQueuePaused: Bool, isSessionEnding: Bool) -> Bool {
+    public static func needsConfirmation(
+        jobs: [Job], isQueuePaused: Bool, isSessionEnding: Bool, hasIndependentWork: Bool = false
+    ) -> Bool {
         guard !isSessionEnding else { return false }
-        return RelaunchGate.isBusy(jobs: jobs, isQueuePaused: isQueuePaused)
+        return hasIndependentWork || RelaunchGate.isBusy(jobs: jobs, isQueuePaused: isQueuePaused)
     }
 
     /// The four-character codes of the quit Apple event's reason (`kAEQuitReason`) for a logout, restart or shutdown.

@@ -94,6 +94,10 @@
 
         public var dialogs: VideoDialogs { VideoDialogs(model: model) }
 
+        public func searchModifier(for destination: VideoPage?) -> some ViewModifier {
+            SearchModifier(model: model, destination: destination)
+        }
+
         public var commands: VideoCommands { VideoCommands(model: model) }
 
         // MARK: Sidebar rows
@@ -154,7 +158,6 @@
                     )
                 }
             }
-            .modifier(SearchModifier(model: model, destination: destination))
         }
     }
 

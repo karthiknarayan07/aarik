@@ -332,7 +332,6 @@ public enum FixtureFactory {
                 }
                 try await Task.sleep(for: .milliseconds(1))
             }
-            for audioInput in audioInputs { audioInput.markAsFinished() }
 
             await writer.finishWriting()
             guard writer.status == .completed else {
@@ -408,6 +407,7 @@ public enum FixtureFactory {
         private let writer: AVAssetWriter
         private let totalSamples: Int
         private var written: [Int]
+        private var finished: [Bool]
         private static let chunk = 1600
 
         init(inputs: [AVAssetWriterInput], writer: AVAssetWriter, totalSamples: Int) {
@@ -415,6 +415,7 @@ public enum FixtureFactory {
             self.writer = writer
             self.totalSamples = totalSamples
             written = [Int](repeating: 0, count: inputs.count)
+            finished = [Bool](repeating: false, count: inputs.count)
         }
 
         var isDone: Bool { written.allSatisfy { $0 >= totalSamples } }
@@ -430,6 +431,11 @@ public enum FixtureFactory {
                         throw FixtureError.writerFailed(writer.error?.localizedDescription ?? "audio append failed")
                     }
                     written[index] += count
+                }
+                // The writer may hold video until an exhausted audio input explicitly finishes.
+                if written[index] >= totalSamples && !finished[index] {
+                    input.markAsFinished()
+                    finished[index] = true
                 }
             }
         }

@@ -43,8 +43,14 @@
             RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
         }
 
+        private struct FakeExtraTool: Tool {
+            var id: String { "extra" }
+            var title: String { "Extra" }
+            var systemImage: String { "doc" }
+        }
+
         private static func makeHarness(
-            askAvailable: Bool = false, photoAssets: [PhotoAsset] = []
+            askAvailable: Bool = false, photoAssets: [PhotoAsset] = [], includeExtraTool: Bool = false
         ) throws -> Harness? {
             guard !NSScreen.screens.isEmpty else { return nil }
             _ = NSApplication.shared
@@ -68,7 +74,9 @@
                         visibility.value
                     } set: {
                         visibility.value = $0
-                    }))
+                    },
+                    extraTool: includeExtraTool ? FakeExtraTool() : nil,
+                    extraToolView: includeExtraTool ? AnyView(Text("Extra")) : nil))
             let window = NSWindow(contentViewController: hosting)
             window.title = AppInfo.displayName
             MainWindowLayout.configure(window)
@@ -173,7 +181,10 @@
                 id: "asset-1", creationDate: Date(timeIntervalSince1970: 1_750_000_000),
                 pixelSize: CGSize(width: 3840, height: 2160), duration: 10, originalFileName: "IMG_0001.MOV",
                 originalByteSize: 2_000_000, modificationDate: Date(timeIntervalSince1970: 1_750_000_000))
-            guard let harness = try Self.makeHarness(askAvailable: true, photoAssets: [photoAsset]) else { return }
+            guard
+                let harness = try Self.makeHarness(
+                    askAvailable: true, photoAssets: [photoAsset], includeExtraTool: true)
+            else { return }
             defer { harness.tearDown() }
 
             let imageURL = try ImageFixtureFactory.makeImage()
@@ -209,6 +220,13 @@
                 harness.scene.selection = page
                 Self.pump(0.1)
                 assertToolbarHealthy("page \(page)")
+            }
+            for round in 0..<2 {
+                for page in sequence {
+                    harness.scene.selection = page
+                    Self.pump(0.02)
+                    assertToolbarHealthy("rapid \(round) \(page)")
+                }
             }
 
             harness.scene.selection = .page(.localFiles)

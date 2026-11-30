@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1000000000000000000010D /* PDFTool in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000020D /* PDFTool */; };
 		A10000000000000000000101 /* AppCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000201 /* AppCore */; };
 		A10000000000000000000102 /* MediaEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000202 /* MediaEngine */; };
 		A10000000000000000000103 /* AppUI in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000203 /* AppUI */; };
@@ -54,6 +55,7 @@
 				A10000000000000000000108 /* Assistant in Frameworks */,
 				A10000000000000000000109 /* QuickRunService in Frameworks */,
 				A1000000000000000000010B /* ConvertUI in Frameworks */,
+				A1000000000000000000010D /* PDFTool in Frameworks */,
 				A1000000000000000000010C /* AppServices in Frameworks */,
 				A10000000000000000000106 /* Sparkle in Frameworks */,
 			);
@@ -121,6 +123,7 @@
 				A10000000000000000000208 /* Assistant */,
 				A10000000000000000000209 /* QuickRunService */,
 				A1000000000000000000020B /* ConvertUI */,
+				A1000000000000000000020D /* PDFTool */,
 				A1000000000000000000020C /* AppServices */,
 				A10000000000000000000206 /* Sparkle */,
 			);
@@ -155,6 +158,7 @@
 			packageReferences = (
 				A10000000000000000000B01 /* XCLocalSwiftPackageReference "../../Packages/Core" */,
 				A10000000000000000000B03 /* XCLocalSwiftPackageReference "../../Packages/Tools/Convert" */,
+				A10000000000000000000B04 /* XCLocalSwiftPackageReference "../../Packages/Tools/PDF" */,
 				A10000000000000000000B02 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -238,6 +242,7 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		A10000000000000000000B04 /* XCLocalSwiftPackageReference "../../Packages/Tools/PDF" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/PDF; };
 		A10000000000000000000B01 /* XCLocalSwiftPackageReference "../../Packages/Core" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../Packages/Core;
@@ -260,6 +265,7 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A1000000000000000000020D /* PDFTool */ = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000B04 /* XCLocalSwiftPackageReference "../../Packages/Tools/PDF" */; productName = PDFTool; };
 		A10000000000000000000201 /* AppCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000B01 /* XCLocalSwiftPackageReference "../../Packages/Core" */;
