@@ -107,7 +107,7 @@ struct PDFProcessorTests {
             PDFAnnotation(bounds: CGRect(x: 0, y: 0, width: 50, height: 50), forType: .text, withProperties: nil))
         document.insert(page, at: 0)
         #expect(document.write(to: source))
-        #expect(throws: PDFError.unsupported) {
+        #expect(throws: PDFError.unsupported([.comments])) {
             try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret"))
         }
         #expect(!FileManager.default.fileExists(atPath: output.path))
@@ -244,7 +244,7 @@ struct PDFProcessorTests {
         let document = try #require(PDFDocument(url: source))
         #expect(document.pageCount == 1)
         #expect(document.page(at: 0)?.annotations.isEmpty == true)
-        #expect(throws: PDFError.unsupported) {
+        #expect(throws: PDFError.unsupported([.forms])) {
             try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret"))
         }
         #expect(!FileManager.default.fileExists(atPath: output.path))

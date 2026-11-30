@@ -11,7 +11,8 @@ public enum PDFOperation: Sendable {
 }
 
 public enum PDFError: LocalizedError, Equatable {
-    case invalidInput, password, passwordRequirements, permission, unsupported, pages, write, exists
+    case invalidInput, password, passwordRequirements, permission, pages, write, exists
+    case unsupported([PDFFeature])
     case verification(String)
 
     public var errorDescription: String? {
@@ -20,7 +21,8 @@ public enum PDFError: LocalizedError, Equatable {
         case .password: "The password is incorrect or missing."
         case .passwordRequirements: "Use 1–32 printable ASCII characters for a new password."
         case .permission: "This PDF requires its owner password for this operation."
-        case .unsupported: "This PDF contains features that cannot be safely preserved."
+        case .unsupported(let features):
+            "This PDF has \(PDFFeature.sentence(features)) that a copy could lose, so no copy was made."
         case .pages: "The page range is invalid."
         case .write: "The PDF could not be saved."
         case .exists: "A file already exists at the destination."
@@ -61,9 +63,8 @@ public enum PDFProcessor {
             }
             guard document.pageCount > 0 else { throw PDFError.invalidInput }
             // Forms, annotations and outlines can be lost or invalidated by a rewrite.
-            guard PDFStructuralSafety.supportsRewrite(document), document.outlineRoot == nil,
-                (0..<document.pageCount).allSatisfy({ document.page(at: $0)?.annotations.isEmpty == true })
-            else { throw PDFError.unsupported }
+            let unsupported = PDFStructuralSafety.unsupportedFeatures(document)
+            guard unsupported.isEmpty else { throw PDFError.unsupported(unsupported) }
             documents.append(document)
         }
         let result: PDFDocument
