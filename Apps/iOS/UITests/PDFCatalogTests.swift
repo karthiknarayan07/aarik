@@ -104,11 +104,11 @@ final class PDFCatalogTests: AppTestCase {
         create.tap()
         let share = app.buttons["Share Copy"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 60), "No verified copy was offered")
-        XCTAssertTrue(app.buttons["Save…"].firstMatch.exists)
         XCTAssertFalse(create.isEnabled)
         let discard = app.buttons["Discard Copy"].firstMatch
-        XCTAssertTrue(discard.exists)
         scrollToHittable(discard)
+        XCTAssertTrue(discard.exists)
+        XCTAssertTrue(app.buttons["Save…"].firstMatch.exists)
         discard.tap()
         XCTAssertFalse(share.exists)
     }
