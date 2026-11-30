@@ -1,53 +1,85 @@
 import XCTest
 
+/// The iPhone flow: Browse, PDF overview, one action, choose a file, act, result, Start Over.
 @MainActor
 final class PDFCatalogTests: AppTestCase {
-    func testPDFToolOpensFromBrowse() {
-        launch()
-        selectTab("Browse")
-        let tool = app.buttons["tool.pdf"].firstMatch
-        XCTAssertTrue(tool.waitForExistence(timeout: 15), "PDF is missing from Browse")
-        tool.tap()
-        XCTAssertTrue(app.buttons["Choose PDF"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.secureTextFields["New password"].exists)
-        XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
-        let create = app.buttons["Create Copy"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 10))
-        XCTAssertFalse(create.isEnabled)
-    }
-    private func openPDFTool() {
-        launch()
-        selectTab("Browse")
-        let tool = app.buttons["tool.pdf"].firstMatch
-        XCTAssertTrue(tool.waitForExistence(timeout: 15), "PDF is missing from Browse")
-        tool.tap()
-        XCTAssertTrue(
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Choose PDF'")).firstMatch.waitForExistence(
-                timeout: 10))
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    private func selectAction(_ title: String) {
-        let picker = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Action'")).firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), "Action picker missing")
-        picker.tap()
-        let option = app.buttons[title].firstMatch
-        XCTAssertTrue(option.waitForExistence(timeout: 5), "Action option \(title) missing")
-        option.tap()
+    func testOverviewListsTheFiveActionsAndEachOpensAnEmptyScreen() {
+        launch()
+        selectTab("Browse")
+        let tool = app.buttons["tool.pdf"].firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 15), "PDF is missing from Browse")
+        tool.tap()
+        let actions = ["lock", "unlock", "merge", "extract", "rotate"]
+        for id in actions {
+            XCTAssertTrue(
+                element("pdf.action.\(id)").waitForExistence(timeout: 10), "\(id) is missing from the overview")
+        }
+        snap("ios-overview")
+        element("pdf.action.merge").tap()
+        XCTAssertTrue(app.staticTexts["Choose PDFs"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Choose…"].exists)
+        XCTAssertFalse(app.buttons["Merge 2 PDFs"].exists, "no primary button before a file is chosen")
+        snap("ios-empty")
+        goBackToOverview()
+        element("pdf.action.lock").tap()
+        XCTAssertTrue(app.staticTexts["Choose a PDF"].waitForExistence(timeout: 10))
+    }
+
+    /// Keeps a screenshot with the test results, for a visual check of the screens.
+    private func snap(_ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func openOverview() {
+        launch()
+        selectTab("Browse")
+        let tool = app.buttons["tool.pdf"].firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 15), "PDF is missing from Browse")
+        tool.tap()
+        XCTAssertTrue(element("pdf.action.lock").waitForExistence(timeout: 10))
+    }
+
+    private func openAction(_ id: String) {
+        let row = element("pdf.action.\(id)")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "\(id) row missing")
+        row.tap()
+        XCTAssertTrue(app.buttons["Choose…"].waitForExistence(timeout: 10))
+    }
+
+    private func goBackToOverview() {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(element("pdf.action.lock").waitForExistence(timeout: 10))
     }
 
     private func openPickerToAppFolder() {
-        let choose = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Choose PDF'")).firstMatch
+        let choose = app.buttons["Choose…"].firstMatch
         XCTAssertTrue(choose.waitForExistence(timeout: 10))
         choose.tap()
 
+        // The picker may reopen where it was last left (already inside the app's folder).
         let browse = app.tabBars["DOC.browsingModeTabBar"].buttons["Browse"].firstMatch
         let onMyDevice = app.cells.matching(NSPredicate(format: "label BEGINSWITH 'On My i'")).firstMatch
-        XCTAssertTrue(browse.waitForExistence(timeout: 15) || onMyDevice.exists)
+        let folder = app.cells.matching(NSPredicate(format: "label CONTAINS ' item'")).firstMatch
+        let fixture = app.cells.matching(NSPredicate(format: "label CONTAINS 'pdf-ui-'")).firstMatch
+        XCTAssertTrue(
+            browse.waitForExistence(timeout: 15) || onMyDevice.exists || folder.exists || fixture.exists,
+            "The Files picker did not open")
+        if fixture.exists { return }
         if browse.exists { browse.tap() }
         if onMyDevice.waitForExistence(timeout: 3) { onMyDevice.tap() }
-        let folder = app.cells.matching(NSPredicate(format: "label CONTAINS ' item'")).firstMatch
-        XCTAssertTrue(folder.waitForExistence(timeout: 15))
-        folder.tap()
+        if !fixture.exists {
+            XCTAssertTrue(folder.waitForExistence(timeout: 15))
+            folder.tap()
+        }
     }
 
     private func findFileCell(stem: String) -> XCUIElement {
@@ -88,83 +120,94 @@ final class PDFCatalogTests: AppTestCase {
         let open = app.buttons["Open"].firstMatch
         if open.waitForExistence(timeout: 3), open.isEnabled { open.tap() }
         XCTAssertTrue(app.staticTexts[fixtureName].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Replace…"].waitForExistence(timeout: 10))
     }
 
-    private func acknowledgeAndCreateCopyAndDiscard() {
-        let acknowledgement = app.switches["I understand the copy may change document features"].firstMatch
-        XCTAssertTrue(acknowledgement.waitForExistence(timeout: 10))
-        scrollToHittable(acknowledgement)
-        acknowledgement.tap()
-        if (acknowledgement.value as? String) != "1" {
-            acknowledgement.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        }
-        let create = app.buttons["Create Copy"].firstMatch
-        XCTAssertTrue(create.isEnabled)
-        scrollToHittable(create)
-        create.tap()
-        let share = app.buttons["Share Copy"].firstMatch
-        XCTAssertTrue(share.waitForExistence(timeout: 60), "No verified copy was offered")
-        XCTAssertFalse(create.isEnabled)
-        let discard = app.buttons["Discard Copy"].firstMatch
-        scrollToHittable(discard)
-        XCTAssertTrue(discard.exists)
-        XCTAssertTrue(app.buttons["Save…"].firstMatch.exists)
-        discard.tap()
-        XCTAssertFalse(share.exists)
+    /// Taps the prominent button (answering the one-time "About PDF Copies" sheet if it comes), waits for the result
+    /// card, checks what it offers and starts over.
+    private func runAndStartOver(_ title: String) {
+        let primary = app.buttons[title].firstMatch
+        XCTAssertTrue(primary.waitForExistence(timeout: 10), "\(title) is missing")
+        XCTAssertTrue(primary.isEnabled, "\(title) should be enabled")
+        primary.tap()
+        let proceed = app.buttons["Continue"].firstMatch
+        if proceed.waitForExistence(timeout: 3) { proceed.tap() }
+        let save = app.buttons["Save…"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 60), "No verified copy was offered")
+        snap("ios-result-\(title)")
+        XCTAssertTrue(app.buttons["Share"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Quick Look"].firstMatch.exists)
+        XCTAssertFalse(primary.exists, "the result card replaces the prominent button")
+        let startOver = app.buttons["Start Over"].firstMatch
+        XCTAssertTrue(startOver.exists)
+        startOver.tap()
+        XCTAssertTrue(app.buttons["Choose…"].waitForExistence(timeout: 10))
+        XCTAssertFalse(save.exists)
     }
 
-    func testLockPDFAndDiscardTemporaryCopy() throws {
+    func testLockPDFThenStartOver() throws {
         let fixtureName = try XCTUnwrap(
             ProcessInfo.processInfo.environment["UI_PDF_FIXTURE"], "Run scripts/ios-ui-tests.sh to create the fixture")
-        openPDFTool()
+        openOverview()
+        openAction("lock")
         pickFixture(fixtureName)
-
-        let password = app.secureTextFields["New password"].firstMatch
+        let primary = app.buttons["Lock PDF"].firstMatch
+        XCTAssertTrue(primary.waitForExistence(timeout: 10))
+        XCTAssertFalse(primary.isEnabled)
+        let password = app.secureTextFields["New Password"].firstMatch
         XCTAssertTrue(password.waitForExistence(timeout: 10))
         password.tap()
         password.typeText("test-password")
-        let confirmation = app.secureTextFields["Confirm password"].firstMatch
+        let confirmation = app.secureTextFields["Confirm"].firstMatch
         confirmation.tap()
-        confirmation.typeText("test-password")
-        acknowledgeAndCreateCopyAndDiscard()
+        confirmation.typeText("test-password\n")
+        runAndStartOver("Lock PDF")
     }
 
-    func testUnlockExtractAndRotatePDFAndDiscardTemporaryCopies() throws {
+    func testUnlockExtractAndRotateThenStartOver() throws {
         let fixtureName = try XCTUnwrap(
             ProcessInfo.processInfo.environment["UI_PDF_FIXTURE"], "Run scripts/ios-ui-tests.sh to create the fixture")
         let lockedName = try XCTUnwrap(
             ProcessInfo.processInfo.environment["UI_PDF_LOCKED_FIXTURE"],
             "Run scripts/ios-ui-tests.sh to create the locked fixture")
-        openPDFTool()
+        openOverview()
 
-        // Unlock
-        selectAction("Unlock")
+        openAction("unlock")
         pickFixture(lockedName)
-        let ownerPassword = app.secureTextFields["Owner password"].firstMatch
-        XCTAssertTrue(ownerPassword.waitForExistence(timeout: 10))
-        ownerPassword.tap()
-        ownerPassword.typeText("test-password")
-        acknowledgeAndCreateCopyAndDiscard()
+        let password = app.secureTextFields["Password"].firstMatch
+        XCTAssertTrue(password.waitForExistence(timeout: 10))
+        password.tap()
+        password.typeText("test-password\n")
+        runAndStartOver("Unlock PDF")
+        goBackToOverview()
 
-        // Extract Pages (page 1...1 from the 2-page fixture)
-        selectAction("Extract Pages")
+        openAction("extract")
         pickFixture(fixtureName)
-        acknowledgeAndCreateCopyAndDiscard()
+        XCTAssertFalse(app.buttons["Extract 0 Pages"].isEnabled)
+        let first = element("pdf.page.1")
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "page thumbnails are missing")
+        first.tap()
+        XCTAssertTrue(app.staticTexts["1 of 2 pages selected"].waitForExistence(timeout: 5))
+        snap("ios-extract")
+        runAndStartOver("Extract 1 Page")
+        goBackToOverview()
 
-        // Rotate Pages (page 1...1 by 90° clockwise)
-        selectAction("Rotate Pages")
+        openAction("rotate")
         pickFixture(fixtureName)
-        acknowledgeAndCreateCopyAndDiscard()
+        element("pdf.page.1").tap()
+        app.buttons["Rotate Right"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 of 2 pages selected · 1 turned"].waitForExistence(timeout: 5))
+        runAndStartOver("Rotate 1 Page")
     }
 
-    func testMergePDFsAndDiscardTemporaryCopy() throws {
+    func testMergePDFsThenStartOver() throws {
         let first = try XCTUnwrap(
             ProcessInfo.processInfo.environment["UI_PDF_FIXTURE"], "Run scripts/ios-ui-tests.sh to create the fixture")
         let second = try XCTUnwrap(
             ProcessInfo.processInfo.environment["UI_PDF_FIXTURE_2"],
             "Run scripts/ios-ui-tests.sh to create the second fixture")
-        openPDFTool()
-        selectAction("Merge")
+        openOverview()
+        openAction("merge")
         openPickerToAppFolder()
 
         let firstStem = (first as NSString).deletingPathExtension
@@ -186,9 +229,10 @@ final class PDFCatalogTests: AppTestCase {
         XCTAssertTrue(open.isEnabled, "Open button disabled after selecting two PDFs")
         open.tap()
 
-        XCTAssertTrue(app.staticTexts[first].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts[second].exists)
-        acknowledgeAndCreateCopyAndDiscard()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", first)).firstMatch
+                .waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", second)).firstMatch.exists)
+        runAndStartOver("Merge 2 PDFs")
     }
-
 }
