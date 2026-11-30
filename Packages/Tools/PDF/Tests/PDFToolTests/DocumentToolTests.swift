@@ -12,22 +12,33 @@ struct DocumentToolTests {
         #expect(!tool.accepts(.file(URL(filePath: "/tmp/example.mov"))))
         #expect(!tool.accepts(.photosAsset(identifier: "test", isVideo: false)))
     }
-    @Test func aNewCopyWaitsUntilThePreviousResultIsExplicitlyDiscarded() {
+    @Test func aNewCopyWaitsUntilThePreviousResultIsStartedOver() {
         #expect(
-            PDFCopyPolicy.canStart(
-                inputCount: 1, isMerge: false, isWorking: false, acknowledged: true, hasResult: false))
+            PDFCopyPolicy.canStart(inputCount: 1, isMerge: false, isWorking: false, hasResult: false, inputsReady: true)
+        )
+        #expect(
+            !PDFCopyPolicy.canStart(inputCount: 1, isMerge: false, isWorking: false, hasResult: true, inputsReady: true)
+        )
+        #expect(
+            !PDFCopyPolicy.canStart(inputCount: 1, isMerge: true, isWorking: false, hasResult: false, inputsReady: true)
+        )
+        #expect(
+            !PDFCopyPolicy.canStart(inputCount: 1, isMerge: false, isWorking: true, hasResult: false, inputsReady: true)
+        )
         #expect(
             !PDFCopyPolicy.canStart(
-                inputCount: 1, isMerge: false, isWorking: false, acknowledged: true, hasResult: true))
-        #expect(
-            !PDFCopyPolicy.canStart(
-                inputCount: 1, isMerge: true, isWorking: false, acknowledged: true, hasResult: false))
-        #expect(
-            !PDFCopyPolicy.canStart(
-                inputCount: 1, isMerge: false, isWorking: true, acknowledged: true, hasResult: false))
-        #expect(
-            !PDFCopyPolicy.canStart(
-                inputCount: 1, isMerge: false, isWorking: false, acknowledged: false, hasResult: false))
+                inputCount: 1, isMerge: false, isWorking: false, hasResult: false, inputsReady: false))
     }
 
+    @Test func everyActionHasAColourfulSymbolAndASidebarPage() {
+        #expect(PDFAction.allCases.map(\.id) == ["lock", "unlock", "merge", "extract", "rotate"])
+        #expect(
+            PDFAction.allCases.map(\.systemImage) == [
+                "lock.fill", "lock.open.fill", "doc.on.doc.fill", "doc.badge.plus", "rotate.right.fill",
+            ])
+        #expect(PDFAction.allCases.map(\.title) == ["Lock", "Unlock", "Merge", "Extract Pages", "Rotate Pages"])
+        #expect(PDFAction.extract.sidebarPage.id == "extract")
+        #expect(PDFAction.extract.primaryTitle(documents: 1, pages: 1) == "Extract 1 Page")
+        #expect(PDFAction.merge.primaryTitle(documents: 3, pages: 0) == "Merge 3 PDFs")
+    }
 }

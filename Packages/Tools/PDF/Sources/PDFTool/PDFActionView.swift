@@ -1,0 +1,327 @@
+import AppCore
+import QuickLook
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// One action's screen: an empty prompt, then the chosen file with the action's own controls, a bottom bar with the
+/// one prominent button, and a result card when a copy is ready.
+public struct PDFActionView: View {
+    private let workspace: PDFWorkspace
+    private let action: PDFAction
+
+    public init(workspace: PDFWorkspace, action: PDFAction) {
+        self.workspace = workspace
+        self.action = action
+    }
+
+    public var body: some View {
+        PDFActionContent(model: workspace.model(for: action))
+    }
+}
+
+struct PDFActionContent: View {
+    @Bindable var model: PDFToolModel
+    @State private var isImporting = false
+    @State private var isExporting = false
+    @State private var isTargeted = false
+    @State private var previewURL: URL?
+
+    private var isEmpty: Bool { model.documents.isEmpty && model.result == nil }
+
+    var body: some View {
+        Group {
+            if isEmpty {
+                emptyState
+            } else {
+                content
+                    .disabled(model.isWorking || model.result != nil)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tint(model.action.color)
+        .safeAreaBar(edge: .bottom) {
+            if !isEmpty { bottomBar.padding(.horizontal).padding(.vertical, 12) }
+        }
+        .overlay { dropHighlight }
+        .dropDestination(for: URL.self) { urls, _ in
+            model.add(urls)
+            return !urls.isEmpty
+        } isTargeted: {
+            isTargeted = $0
+        }
+        .navigationTitle(model.action.title)
+        #if os(macOS)
+            .navigationSubtitle(model.documents.first?.name ?? "")
+        #endif
+        .toolbar { toolbar }
+        .fileImporter(
+            isPresented: $isImporting, allowedContentTypes: [.pdf],
+            allowsMultipleSelection: model.action.takesSeveralFiles
+        ) {
+            switch $0 {
+            case .success(let urls): model.add(urls)
+            case .failure(let failure): model.error = failure.localizedDescription
+            }
+        }
+        .fileExporter(
+            isPresented: $isExporting, document: PDFCopyDocument(url: model.result?.url), contentType: .pdf,
+            defaultFilename: model.result?.url.deletingPathExtension().lastPathComponent
+        ) {
+            if case .failure(let failure) = $0, (failure as? CocoaError)?.code != .userCancelled {
+                model.error = "The copy could not be saved: \(failure.localizedDescription)"
+            }
+        }
+        .quickLookPreview($previewURL)
+        .sheet(isPresented: $model.isShowingConsent) {
+            PDFConsentSheet(
+                startsCopy: model.startsAfterConsent, onContinue: { model.consentContinue() },
+                onCancel: { model.consentCancel() })
+        }
+    }
+
+    // MARK: Empty
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label {
+                Text(model.action.emptyTitle)
+            } icon: {
+                Image(systemName: model.action.systemImage)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(model.action.color)
+            }
+        } description: {
+            VStack(spacing: 8) {
+                Text(model.action.emptyDetail)
+                #if os(macOS)
+                    Text("You can also drop PDFs here.").font(.footnote)
+                #endif
+            }
+        } actions: {
+            Button("Choose…") { isImporting = true }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut("o")
+            if let error = model.error { PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: error)) }
+            PDFAboutNote(model: model)
+        }
+    }
+
+    @ViewBuilder private var dropHighlight: some View {
+        if isTargeted {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(model.action.color, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                .background(model.action.color.opacity(0.08), in: .rect(cornerRadius: 14))
+                .padding(8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private var content: some View {
+        switch model.action {
+        case .lock, .unlock: passwordForm
+        case .merge: mergeList
+        case .extract, .rotate: pageScroll
+        }
+    }
+
+    @ViewBuilder private var noticeRow: some View {
+        if let notice = model.notice { PDFNoticeBanner(notice: notice) }
+    }
+
+    @ViewBuilder private var header: some View {
+        if let item = model.document { PDFDocumentHeader(model: model, item: item) { isImporting = true } }
+    }
+
+    private var passwordForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section {
+                if model.action == .lock {
+                    SecureField("New Password", text: $model.password)
+                    HStack {
+                        SecureField("Confirm", text: $model.confirmation)
+                        if !model.confirmation.isEmpty {
+                            Image(
+                                systemName: model.passwordsMatch
+                                    ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                            )
+                            .foregroundStyle(model.passwordsMatch ? .green : .orange)
+                            .accessibilityLabel(model.passwordsMatch ? "Passwords match" : "Passwords don’t match")
+                        }
+                    }
+                } else {
+                    HStack {
+                        SecureField("Password", text: $model.password)
+                        passwordStatus
+                    }
+                }
+            } footer: {
+                if model.action == .lock {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Use 1–32 printable ASCII characters (letters, numbers and common symbols).")
+                        if !model.password.isEmpty, !model.passwordIsAllowed {
+                            Label(
+                                "This password has characters a PDF can’t store.",
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .foregroundStyle(.orange)
+                        }
+                    }
+                } else {
+                    Text("Enter the password that opens this PDF. It is used once and never saved.")
+                }
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder private var passwordStatus: some View {
+        switch model.passwordCheck {
+        case .idle: EmptyView()
+        case .checking: ProgressView().controlSize(.small)
+        case .accepted:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Password accepted")
+        case .rejected:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                .accessibilityLabel("This password doesn’t unlock the PDF")
+        }
+    }
+
+    private var mergeList: some View {
+        List {
+            if model.notice != nil {
+                noticeRow.listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+            Section {
+                ForEach(model.documents) { item in
+                    PDFMergeRow(model: model, item: item)
+                        .contextMenu { Button("Remove", role: .destructive) { model.remove(item) } }
+                        .swipeActions { Button("Remove", role: .destructive) { model.remove(item) } }
+                }
+                .onMove { model.move(from: $0, to: $1) }
+                .onDelete { model.remove(at: $0) }
+            } header: {
+                Text("\(model.documents.count) \(model.documents.count == 1 ? "PDF" : "PDFs"), in this order")
+            } footer: {
+                Text("The merged copy uses the document details of the first PDF.")
+            }
+            Section {
+                Button("Add…", systemImage: "plus") { isImporting = true }
+                    .keyboardShortcut("o")
+                PDFAboutNote(model: model)
+            }
+        }
+        #if os(iOS)
+            .environment(\.editMode, .constant(.active))
+        #endif
+    }
+
+    private var pageScroll: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                noticeRow
+                #if !os(macOS)
+                    if model.action == .rotate, model.document?.info?.isUsable == true {
+                        HStack { PDFRotateButtons(model: model) }
+                            .buttonStyle(.bordered)
+                    }
+                #endif
+                if let item = model.document, item.info?.isUsable == true {
+                    PDFPageGrid(model: model, item: item)
+                } else if model.isReading {
+                    ProgressView("Reading the PDF…").frame(maxWidth: .infinity).padding(.top, 40)
+                }
+                PDFAboutNote(model: model)
+            }
+            .padding()
+        }
+    }
+
+    // MARK: Bottom bar
+
+    @ViewBuilder private var bottomBar: some View {
+        if model.isWorking {
+            PDFProgressBar(model: model)
+        } else if let result = model.result {
+            PDFResultCard(
+                model: model, result: result, save: { isExporting = true }, preview: { previewURL = result.url })
+        } else {
+            primaryBar
+        }
+    }
+
+    private var selectionText: String? {
+        guard model.action.usesPages, model.pageCount > 0 else { return nil }
+        let base = "\(model.selection.count) of \(model.pageCount) pages selected"
+        if model.action == .rotate, !model.turns.isEmpty { return base + " · \(model.turns.count) turned" }
+        return base
+    }
+
+    private var primaryBar: some View {
+        #if os(macOS)
+            HStack {
+                if let selectionText { Text(selectionText).foregroundStyle(.secondary).monospacedDigit() }
+                Spacer()
+                primaryButton
+            }
+        #else
+            VStack(spacing: 8) {
+                if let selectionText { Text(selectionText).font(.footnote).foregroundStyle(.secondary) }
+                primaryButton
+            }
+        #endif
+    }
+
+    private var primaryButton: some View {
+        Button {
+            model.start()
+        } label: {
+            #if os(macOS)
+                Text(model.primaryTitle)
+            #else
+                Text(model.primaryTitle).frame(maxWidth: .infinity)
+            #endif
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!model.canStart)
+        .accessibilityIdentifier("pdf.primary")
+    }
+
+    // MARK: Toolbar
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        #if os(macOS)
+            if model.action.usesPages, model.pageCount > 0, model.result == nil {
+                ToolbarItem {
+                    Button("Select All", systemImage: "checkmark.circle") { model.selectAll() }
+                        .keyboardShortcut("a")
+                        .disabled(model.isWorking)
+                }
+                if model.action == .rotate {
+                    ToolbarItemGroup { PDFRotateButtons(model: model) }
+                }
+            }
+        #else
+            if model.action.usesPages, model.pageCount > 0, model.result == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("Select", systemImage: "checkmark.circle") {
+                        Button("Select All") { model.selectAll() }
+                        Button("Select None") { model.selectNone() }
+                    }
+                    .disabled(model.isWorking)
+                }
+            }
+        #endif
+    }
+}

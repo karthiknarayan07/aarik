@@ -58,9 +58,9 @@ struct PDFProcessorTests {
         document.insert(PDFPage(), at: 0)
         document.insert(PDFPage(), at: 1)
         #expect(document.write(to: source))
-        try PDFProcessor.run(inputs: [source], output: extracted, operation: .extract(2...2))
+        try PDFProcessor.run(inputs: [source], output: extracted, operation: .extract(pages: [1]))
         #expect(PDFDocument(url: extracted)?.pageCount == 1)
-        try PDFProcessor.run(inputs: [source], output: rotated, operation: .rotate(1...1, 90))
+        try PDFProcessor.run(inputs: [source], output: rotated, operation: .rotate([0: 90]))
         #expect(PDFDocument(url: rotated)?.page(at: 0)?.rotation == 90)
         #expect(PDFDocument(url: source)?.page(at: 0)?.rotation == 0)
     }
@@ -90,7 +90,7 @@ struct PDFProcessorTests {
         #expect(result.page(at: 0)?.rotation == 90)
         #expect(result.page(at: 1)?.rotation == 0)
         #expect(throws: (any Error).self) {
-            try PDFProcessor.run(inputs: [first], output: invalid, operation: .extract(1...2))
+            try PDFProcessor.run(inputs: [first], output: invalid, operation: .extract(pages: [0, 1]))
         }
         #expect(!FileManager.default.fileExists(atPath: invalid.path))
     }
@@ -208,7 +208,7 @@ struct PDFProcessorTests {
         let original = try Data(contentsOf: source)
         var checks = 0
         #expect(throws: CancellationError.self) {
-            try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret")) {
+            try PDFProcessor.run(inputs: [source], output: output, operation: .protect("secret"), progress: { _ in }) {
                 checks += 1
                 if checks == 4 { throw CancellationError() }
             }
@@ -282,7 +282,7 @@ struct PDFProcessorTests {
         #expect(document.write(to: source))
         try PDFProcessor.run(inputs: [source], output: locked, operation: .protect("secret"))
         try PDFProcessor.run(inputs: [locked], output: unlocked, operation: .unlock("secret"))
-        try PDFProcessor.run(inputs: [unlocked], output: extracted, operation: .extract(1...1))
+        try PDFProcessor.run(inputs: [unlocked], output: extracted, operation: .extract(pages: [0]))
         let result = try #require(PDFDocument(url: extracted))
         #expect(result.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "Example")
         #expect(result.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String == "Author")
@@ -321,7 +321,7 @@ struct PDFProcessorTests {
         writer.fill(CGRect(x: 5, y: 6, width: 35, height: 40))
         writer.endPDFPage()
         writer.closePDF()
-        try PDFProcessor.run(inputs: [source], output: output, operation: .extract(1...1))
+        try PDFProcessor.run(inputs: [source], output: output, operation: .extract(pages: [0]))
         let sourceDocument = try #require(PDFDocument(url: source))
         let outputDocument = try #require(PDFDocument(url: output))
         let first = try #require(sourceDocument.page(at: 0))
@@ -343,4 +343,103 @@ struct PDFProcessorTests {
         #expect(try render(second) == before)
     }
 
+    private func makeSource(pages: Int, in dir: URL) throws -> URL {
+        let source = dir.appending(path: "source.pdf")
+        let document = PDFDocument()
+        for index in 0..<pages { document.insert(PDFPage(), at: index) }
+        #expect(document.write(to: source))
+        return source
+    }
+
+    private func scratch() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test func extractTakesScatteredPagesOnceEachInDocumentOrder() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try makeSource(pages: 5, in: dir)
+        // Give each page its own size so the order can be read back.
+        let sized = PDFDocument(url: source)!
+        for index in 0..<5 {
+            sized.page(at: index)?.setBounds(CGRect(x: 0, y: 0, width: 100 + index, height: 100), for: .mediaBox)
+        }
+        let sizedURL = dir.appending(path: "sized.pdf")
+        #expect(sized.write(to: sizedURL))
+        let output = dir.appending(path: "out.pdf")
+        try PDFProcessor.run(inputs: [sizedURL], output: output, operation: .extract(pages: [4, 0, 2, 2]))
+        let result = try #require(PDFDocument(url: output))
+        #expect(result.pageCount == 3)
+        #expect((0..<3).map { Int(result.page(at: $0)?.bounds(for: .mediaBox).width ?? 0) } == [100, 102, 104])
+    }
+
+    @Test func extractRefusesEmptyOrOutOfRangeSets() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try makeSource(pages: 3, in: dir)
+        for pages in [[], [3], [-1], [0, 1, 7]] {
+            let output = dir.appending(path: "\(UUID().uuidString).pdf")
+            #expect(throws: PDFError.pages) {
+                try PDFProcessor.run(inputs: [source], output: output, operation: .extract(pages: pages))
+            }
+            #expect(!FileManager.default.fileExists(atPath: output.path))
+        }
+    }
+
+    @Test func rotateTurnsOnlyTheNamedPagesAndAddsToTheirCurrentTurn() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try makeSource(pages: 4, in: dir)
+        let start = PDFDocument(url: source)!
+        start.page(at: 1)?.rotation = 90
+        let startURL = dir.appending(path: "start.pdf")
+        #expect(start.write(to: startURL))
+        let output = dir.appending(path: "out.pdf")
+        try PDFProcessor.run(inputs: [startURL], output: output, operation: .rotate([1: 90, 3: -90, 2: 0, 0: 360]))
+        let result = try #require(PDFDocument(url: output))
+        #expect((0..<4).map { result.page(at: $0)?.rotation } == [0, 180, 0, 270])
+        #expect(PDFDocument(url: startURL)?.page(at: 1)?.rotation == 90)
+    }
+
+    @Test func rotateRefusesNoTurnBadAnglesAndUnknownPages() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try makeSource(pages: 2, in: dir)
+        for turns in [[:], [0: 0], [0: 45], [5: 90], [-1: 90]] as [[Int: Int]] {
+            let output = dir.appending(path: "\(UUID().uuidString).pdf")
+            #expect(throws: PDFError.pages) {
+                try PDFProcessor.run(inputs: [source], output: output, operation: .rotate(turns))
+            }
+        }
+    }
+
+    @Test func progressCountsPagesUpToTheTotal() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try makeSource(pages: 5, in: dir)
+        final class Log: @unchecked Sendable {
+            let lock = NSLock()
+            var values: [PDFProgress] = []
+            func add(_ value: PDFProgress) { lock.lock(); values.append(value); lock.unlock() }
+        }
+        let log = Log()
+        let extracted = dir.appending(path: "extracted.pdf")
+        try PDFProcessor.run(inputs: [source], output: extracted, operation: .extract(pages: [0, 2, 3])) { log.add($0) }
+        #expect(log.values.first == PDFProgress(completed: 0, total: 3))
+        #expect(log.values.last == PDFProgress(completed: 3, total: 3))
+        #expect(log.values.map(\.completed) == [0, 1, 2, 3])
+        let rotated = dir.appending(path: "rotated.pdf")
+        let rotateLog = Log()
+        try PDFProcessor.run(inputs: [source], output: rotated, operation: .rotate([1: 90, 4: 180])) {
+            rotateLog.add($0)
+        }
+        #expect(rotateLog.values.map(\.total) == [2, 2, 2])
+        #expect(rotateLog.values.last?.completed == 2)
+        let locked = dir.appending(path: "locked.pdf")
+        let lockLog = Log()
+        try PDFProcessor.run(inputs: [source], output: locked, operation: .protect("secret")) { lockLog.add($0) }
+        #expect(lockLog.values == [PDFProgress(completed: 0, total: 1), PDFProgress(completed: 1, total: 1)])
+    }
 }

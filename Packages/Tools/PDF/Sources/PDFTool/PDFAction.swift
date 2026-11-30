@@ -1,0 +1,115 @@
+import AppCore
+import SwiftUI
+
+/// The five things the PDF tool does. Each is also a destination: a sidebar row on the Mac, a row of the overview
+/// on the iPhone.
+public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
+    case lock, unlock, merge, extract, rotate
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .lock: "Lock"
+        case .unlock: "Unlock"
+        case .merge: "Merge"
+        case .extract: "Extract Pages"
+        case .rotate: "Rotate Pages"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .lock: "lock.fill"
+        case .unlock: "lock.open.fill"
+        case .merge: "doc.on.doc.fill"
+        case .extract: "doc.badge.plus"
+        case .rotate: "rotate.right.fill"
+        }
+    }
+
+    public var tint: SidebarTint {
+        switch self {
+        case .lock: .blue
+        case .unlock: .green
+        case .merge: .orange
+        case .extract: .purple
+        case .rotate: .pink
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .lock: "Add a password to open the PDF"
+        case .unlock: "Remove a password you know"
+        case .merge: "Combine PDFs in the order you choose"
+        case .extract: "Make a new PDF from selected pages"
+        case .rotate: "Turn pages that are sideways or upside down"
+        }
+    }
+
+    /// The row this action has under the PDF group of the Mac sidebar.
+    public var sidebarPage: ExtraToolPage {
+        ExtraToolPage(id: id, title: title, systemImage: systemImage, tint: tint)
+    }
+
+    var usesPages: Bool { self == .extract || self == .rotate }
+    var takesSeveralFiles: Bool { self == .merge }
+
+    /// "Choose a PDF" or "Choose PDFs".
+    var emptyTitle: String { takesSeveralFiles ? "Choose PDFs" : "Choose a PDF" }
+
+    var emptyDetail: String {
+        switch self {
+        case .lock: "Pick the PDF to protect with a password. Your original stays as it is."
+        case .unlock: "Pick a locked PDF and enter its password. Your original stays as it is."
+        case .merge: "Pick two or more PDFs, then put them in order."
+        case .extract: "Pick a PDF, then choose the pages to keep."
+        case .rotate: "Pick a PDF, then turn the pages that need it."
+        }
+    }
+
+    /// The prominent button's title, for what is chosen now.
+    func primaryTitle(documents: Int, pages: Int) -> String {
+        switch self {
+        case .lock: "Lock PDF"
+        case .unlock: "Unlock PDF"
+        case .merge: "Merge \(max(documents, 2)) PDFs"
+        case .extract: "Extract \(pages) \(pages == 1 ? "Page" : "Pages")"
+        case .rotate: "Rotate \(pages) \(pages == 1 ? "Page" : "Pages")"
+        }
+    }
+
+    /// What the result card says was made.
+    var resultSentence: String {
+        switch self {
+        case .lock: "Locked copy ready. The original is unchanged."
+        case .unlock: "Unlocked copy ready. The original is unchanged."
+        case .merge: "Merged copy ready. The originals are unchanged."
+        case .extract: "Extracted copy ready. The original is unchanged."
+        case .rotate: "Rotated copy ready. The original is unchanged."
+        }
+    }
+}
+
+extension SidebarTint {
+    /// The system colour for the name.
+    var color: Color {
+        switch self {
+        case .blue: .blue
+        case .green: .green
+        case .orange: .orange
+        case .red: .red
+        case .purple: .purple
+        case .pink: .pink
+        case .teal: .teal
+        case .indigo: .indigo
+        case .yellow: .yellow
+        case .gray: .gray
+        }
+    }
+}
+
+extension PDFAction {
+    var color: Color { tint.color }
+}

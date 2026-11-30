@@ -4,7 +4,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
-- Add an offline PDF tool to lock, unlock, merge, extract and rotate PDF pages on Mac and iPhone.
+- Add an offline PDF tool to lock, unlock, merge, extract and rotate PDF pages on Mac and iPhone: a sidebar group on Mac and an overview list on iPhone, page thumbnails to pick pages to extract or rotate, drag and drop, Quick Look, Share, and a one-time note about what a PDF copy keeps.
 
 ## [0.1.3] - 2026-11-29
 

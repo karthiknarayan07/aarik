@@ -33,9 +33,17 @@ struct PDFOutputNameTests {
         let input = URL(filePath: "/tmp/Tax Return.pdf")
         #expect(PDFOutputName.make(inputs: [input], operation: .protect("x")) == "Tax Return (Locked).pdf")
         #expect(PDFOutputName.make(inputs: [input], operation: .unlock("x")) == "Tax Return (Unlocked).pdf")
-        #expect(PDFOutputName.make(inputs: [input], operation: .extract(2...5)) == "Tax Return (Pages 2–5).pdf")
-        #expect(PDFOutputName.make(inputs: [input], operation: .extract(3...3)) == "Tax Return (Page 3).pdf")
-        #expect(PDFOutputName.make(inputs: [input], operation: .rotate(1...2, 90)) == "Tax Return (Rotated).pdf")
+        #expect(
+            PDFOutputName.make(inputs: [input], operation: .extract(pages: [1, 2, 3, 4]))
+                == "Tax Return (Pages 2–5).pdf")
+        #expect(PDFOutputName.make(inputs: [input], operation: .extract(pages: [2])) == "Tax Return (Page 3).pdf")
+        #expect(
+            PDFOutputName.make(inputs: [input], operation: .extract(pages: [6, 0, 2, 2]))
+                == "Tax Return (Pages 1, 3, 7).pdf")
+        #expect(
+            PDFOutputName.make(inputs: [input], operation: .extract(pages: [0, 2, 4, 6, 8]))
+                == "Tax Return (Selected Pages).pdf")
+        #expect(PDFOutputName.make(inputs: [input], operation: .rotate([0: 90, 1: 180])) == "Tax Return (Rotated).pdf")
         let second = URL(filePath: "/tmp/b.pdf")
         #expect(PDFOutputName.make(inputs: [input, second], operation: .merge) == "Tax Return (Merged).pdf")
     }
@@ -116,101 +124,370 @@ struct PDFFeatureTests {
     }
 }
 
-struct PDFPageCounterTests {
-    @Test func readsThePageCountAndRejectsBadFiles() throws {
+struct PDFDocumentInspectorTests {
+    @Test func readsFactsAndRejectsBadFiles() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let good = dir.appending(path: "good.pdf")
         try makePDF(at: good, pages: 7)
-        #expect(try PDFPageCounter.pageCount(of: good) == 7)
+        let info = try PDFDocumentInspector.inspect(good)
+        #expect(info.pageCount == 7)
+        #expect(info.byteSize > 0)
+        #expect(info.isUsable && !info.isEncrypted)
         let junk = dir.appending(path: "junk.pdf")
         try Data("not a pdf".utf8).write(to: junk)
-        #expect(throws: PDFError.invalidInput) { try PDFPageCounter.pageCount(of: junk) }
-        let locked = dir.appending(path: "locked.pdf")
-        try PDFProcessor.run(inputs: [good], output: locked, operation: .protect("secret"))
-        #expect(throws: PDFError.password) { try PDFPageCounter.pageCount(of: locked) }
+        #expect(throws: PDFError.invalidInput) { try PDFDocumentInspector.inspect(junk) }
     }
 
-    @Test func clampKeepsBothStepsInRangeAndOrdered() {
-        #expect(PDFPageCounter.clamp(first: 0, last: 99, count: 12, changedFirst: true) == (1, 12))
-        #expect(PDFPageCounter.clamp(first: 8, last: 5, count: 12, changedFirst: true) == (8, 8))
-        #expect(PDFPageCounter.clamp(first: 8, last: 5, count: 12, changedFirst: false) == (5, 5))
-        #expect(PDFPageCounter.clamp(first: 3, last: 3, count: 1, changedFirst: false) == (1, 1))
+    @Test func lockedFilesAreReportedAndPasswordsAreChecked() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let good = dir.appending(path: "good.pdf")
+        try makePDF(at: good, pages: 2)
+        let locked = dir.appending(path: "locked.pdf")
+        try PDFProcessor.run(inputs: [good], output: locked, operation: .protect("secret"))
+        let info = try PDFDocumentInspector.inspect(locked)
+        #expect(info.isLocked && info.isEncrypted && !info.isUsable)
+        #expect(try PDFDocumentInspector.accepts(password: "secret", for: locked))
+        #expect(try !PDFDocumentInspector.accepts(password: "wrong", for: locked))
+    }
+
+    @Test func unsupportedFeaturesAreNamed() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let form = dir.appending(path: "form.pdf")
+        try makePDF(at: form, catalogExtra: "/AcroForm << /Fields [] >>")
+        let info = try PDFDocumentInspector.inspect(form)
+        #expect(info.unsupported == [.forms])
+        #expect(!info.isUsable)
+    }
+}
+
+struct PDFPageSelectionTests {
+    @Test func plainClickPicksOnePage() {
+        var selection = PDFPageSelection()
+        selection.click(2, command: false, shift: false)
+        selection.click(5, command: false, shift: false)
+        #expect(selection.ordered == [5])
+    }
+
+    @Test func commandClickTogglesAndShiftClickExtends() {
+        var selection = PDFPageSelection()
+        selection.click(1, command: false, shift: false)
+        selection.click(4, command: true, shift: false)
+        #expect(selection.ordered == [1, 4])
+        selection.click(4, command: true, shift: false)
+        #expect(selection.ordered == [1])
+        selection.click(5, command: false, shift: true)
+        #expect(selection.ordered == [4, 5], "extends from the page last clicked")
+        selection.click(9, command: true, shift: true)
+        #expect(selection.ordered == [4, 5, 6, 7, 8, 9])
+    }
+
+    @Test func tapsToggleAndSelectAllSelectsEverything() {
+        var selection = PDFPageSelection()
+        selection.toggle(3)
+        selection.toggle(0)
+        selection.toggle(3)
+        #expect(selection.ordered == [0])
+        selection.selectAll(count: 4)
+        #expect(selection.ordered == [0, 1, 2, 3])
+        selection.clear()
+        #expect(selection.isEmpty)
+    }
+}
+
+struct PDFThumbnailLayoutTests {
+    @Test func aPageKeepsItsShapeInsideItsSquareCell() {
+        #expect(PDFThumbnailLayout.fittedSize(aspect: 0.5, side: 100) == CGSize(width: 50, height: 100))
+        #expect(PDFThumbnailLayout.fittedSize(aspect: 2, side: 100) == CGSize(width: 100, height: 50))
+        #expect(PDFThumbnailLayout.fittedSize(aspect: 0, side: 100) == CGSize(width: 100, height: 100))
     }
 }
 
 @MainActor
 struct PDFToolModelTests {
-    private func makeModel(root: URL) -> PDFToolModel {
-        PDFToolModel(
-            coordinator: PDFWorkCoordinator(), session: PDFOutputSession(store: PDFTemporaryStore(root: root)))
+    private func makeWorkspace(root: URL, acknowledged: Bool = true) -> (PDFWorkspace, UserDefaults) {
+        let defaults = UserDefaults(suiteName: "PDFToolTests-\(UUID().uuidString)")!
+        let consent = PDFConsent(defaults: defaults)
+        if acknowledged { consent.acknowledge() }
+        let workspace = PDFWorkspace(
+            coordinator: PDFWorkCoordinator(), session: PDFOutputSession(store: PDFTemporaryStore(root: root)),
+            consent: consent)
+        return (workspace, defaults)
     }
 
     private func settle(_ model: PDFToolModel) async {
-        for _ in 0..<400 where model.isWorking || model.isReadingPages { try? await Task.sleep(for: .milliseconds(25)) }
+        for _ in 0..<400 where model.isWorking || model.isReading { try? await Task.sleep(for: .milliseconds(25)) }
     }
 
-    @Test func choosingAFileReadsPagesAndClampsTheRange() async throws {
+    @Test func extractingScatteredPagesKeepsThemInDocumentOrder() async throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let source = dir.appending(path: "Report.pdf")
         try makePDF(at: source, pages: 6)
-        let model = makeModel(root: dir.appending(path: "work"))
-        model.select(.extract)
-        model.choose([source])
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .extract)
+        model.add([source])
         await settle(model)
         #expect(model.pageCount == 6)
-        #expect(model.lastPage == 6)
-        model.setFirstPage(99)
-        #expect(model.firstPage == 6 && model.lastPage == 6)
-        model.setFirstPage(2)
-        model.setLastPage(4)
-        model.acknowledged = true
+        #expect(!model.canStart)
+        model.click(4, command: false, shift: false)
+        model.click(0, command: true, shift: false)
+        model.click(2, command: true, shift: false)
+        #expect(model.primaryTitle == "Extract 3 Pages")
         #expect(model.canStart)
         model.start()
         await settle(model)
         let result = try #require(model.result)
-        #expect(result.lastPathComponent == "Report (Pages 2–4).pdf")
-        #expect(PDFDocument(url: result)?.pageCount == 3)
+        #expect(result.url.lastPathComponent == "Report (Pages 1, 3, 5).pdf")
+        #expect(result.pageCount == 3)
+        #expect(PDFDocument(url: result.url)?.pageCount == 3)
         #expect(PDFDocument(url: source)?.pageCount == 6)
-        model.discardResult()
-        for _ in 0..<100 where FileManager.default.fileExists(atPath: result.path) {
+        model.startOver()
+        for _ in 0..<100 where FileManager.default.fileExists(atPath: result.url.path) {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        #expect(!FileManager.default.fileExists(atPath: result.path))
+        #expect(!FileManager.default.fileExists(atPath: result.url.path))
+        #expect(model.documents.isEmpty && model.selection.isEmpty)
     }
 
-    @Test func unreadableFileShowsTheErrorInsteadOfARange() async throws {
+    @Test func rotatingTurnsOnlyThePagesThatChanged() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "Scan.pdf")
+        try makePDF(at: source, pages: 4)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .rotate)
+        model.add([source])
+        await settle(model)
+        model.click(1, command: false, shift: false)
+        model.click(3, command: true, shift: false)
+        model.turn(90)
+        model.turn(90)
+        model.turn(90)
+        #expect(model.turns == [1: 270, 3: 270])
+        model.turn(90)
+        #expect(model.turns.isEmpty)
+        #expect(!model.canStart)
+        model.turn(90)
+        model.click(3, command: false, shift: false)
+        model.turn(180)
+        model.click(1, command: false, shift: false)
+        #expect(model.turns == [1: 90, 3: 270])
+        #expect(model.pageDescription(1) == "Page 2, selected, rotated 90° clockwise")
+        #expect(model.pageDescription(3) == "Page 4, rotated 90° counterclockwise")
+        #expect(model.primaryTitle == "Rotate 2 Pages")
+        model.start()
+        await settle(model)
+        let result = try #require(model.result)
+        let rotated = try #require(PDFDocument(url: result.url))
+        #expect(rotated.pageCount == 4)
+        #expect((0..<4).map { rotated.page(at: $0)?.rotation } == [0, 90, 0, 270])
+        await workspace.cancelAllAndWait()
+    }
+
+    @Test func unreadableFileShowsTheErrorInsteadOfADocument() async throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let junk = dir.appending(path: "junk.pdf")
         try Data("nope".utf8).write(to: junk)
-        let model = makeModel(root: dir.appending(path: "work"))
-        model.select(.rotate)
-        model.choose([junk])
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .rotate)
+        model.add([junk])
         await settle(model)
-        #expect(model.pageCount == nil)
+        #expect(model.documents.isEmpty)
         #expect(model.error == PDFError.invalidInput.localizedDescription)
-        #expect(model.files.isEmpty)
+        #expect(model.notice?.kind == .failure)
+    }
+
+    @Test func lockedAndUnsupportedFilesAreRefusedWithAReason() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = dir.appending(path: "plain.pdf")
+        try makePDF(at: plain, pages: 2)
+        let locked = dir.appending(path: "locked.pdf")
+        try PDFProcessor.run(inputs: [plain], output: locked, operation: .protect("secret"))
+        let form = dir.appending(path: "form.pdf")
+        try makePDF(at: form, catalogExtra: "/AcroForm << /Fields [] >>")
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let extract = workspace.model(for: .extract)
+        extract.add([locked])
+        await settle(extract)
+        #expect(extract.notice?.text.contains("locked") == true)
+        #expect(!extract.canStart)
+        let lock = workspace.model(for: .lock)
+        lock.add([form])
+        await settle(lock)
+        #expect(lock.notice?.text.contains("forms") == true)
+        lock.password = "secret"
+        lock.confirmation = "secret"
+        #expect(!lock.canStart)
+        let unlock = workspace.model(for: .unlock)
+        unlock.add([plain])
+        await settle(unlock)
+        #expect(unlock.notice?.text.contains("no password") == true)
+    }
+
+    @Test func unlockReportsWhetherThePasswordWorks() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = dir.appending(path: "plain.pdf")
+        try makePDF(at: plain, pages: 2)
+        let locked = dir.appending(path: "Secret.pdf")
+        try PDFProcessor.run(inputs: [plain], output: locked, operation: .protect("secret"))
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .unlock)
+        model.add([locked])
+        await settle(model)
+        #expect(!model.canStart)
+        model.password = "wrong"
+        for _ in 0..<100 where model.passwordCheck != .rejected { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.passwordCheck == .rejected)
+        model.password = "secret"
+        for _ in 0..<100 where model.passwordCheck != .accepted { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.passwordCheck == .accepted)
+        model.start()
+        await settle(model)
+        #expect(model.result?.url.lastPathComponent == "Secret (Unlocked).pdf")
+        #expect(model.password.isEmpty)
+        await workspace.cancelAllAndWait()
+    }
+
+    @Test func aWrongPasswordFailsWithAPlainSentenceAndKeepsNothing() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = dir.appending(path: "plain.pdf")
+        try makePDF(at: plain)
+        let locked = dir.appending(path: "Secret.pdf")
+        try PDFProcessor.run(inputs: [plain], output: locked, operation: .protect("secret"))
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .unlock)
+        model.add([locked])
+        await settle(model)
+        model.password = "wrong"
+        model.start()
+        await settle(model)
+        #expect(model.result == nil)
+        #expect(model.error == "That password didn’t unlock this PDF.")
+        #expect(model.password.isEmpty)
     }
 
     @Test func passwordsAreClearedAfterARunAndQuitRemovesTheFinishedCopy() async throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let source = dir.appending(path: "Report.pdf")
-        try makePDF(at: source)
-        let model = makeModel(root: dir.appending(path: "work"))
-        model.choose([source])
+        try makePDF(at: source, pages: 3)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .lock)
+        model.add([source])
+        await settle(model)
         model.password = "secret"
         model.confirmation = "secret"
-        model.acknowledged = true
         model.start()
         await settle(model)
         #expect(model.password.isEmpty && model.confirmation.isEmpty)
         let result = try #require(model.result)
-        #expect(result.lastPathComponent == "Report (Locked).pdf")
-        await model.cancelAllAndWait()
+        #expect(result.url.lastPathComponent == "Report (Locked).pdf")
+        #expect(result.pageCount == 3)
+        await workspace.cancelAllAndWait()
         #expect(model.result == nil)
-        #expect(!FileManager.default.fileExists(atPath: result.path))
+        #expect(!FileManager.default.fileExists(atPath: result.url.path))
+    }
+
+    @Test func mismatchedOrInvalidPasswordsCannotStart() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "Report.pdf")
+        try makePDF(at: source)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .lock)
+        model.add([source])
+        await settle(model)
+        model.password = "secret"
+        model.confirmation = "secre"
+        #expect(!model.canStart && !model.passwordsMatch)
+        model.confirmation = "secret"
+        #expect(model.canStart && model.passwordsMatch)
+        model.password = "café"
+        model.confirmation = "café"
+        #expect(!model.canStart && !model.passwordIsAllowed)
+    }
+
+    @Test func mergeKeepsTheOrderTheListIsGivenAndNeedsTwoFiles() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let one = dir.appending(path: "One.pdf")
+        let two = dir.appending(path: "Two.pdf")
+        try makePDF(at: one, pages: 1)
+        try makePDF(at: two, pages: 3)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .merge)
+        model.add([one])
+        await settle(model)
+        #expect(!model.canStart)
+        model.add([two, dir.appending(path: "notes.txt")])
+        await settle(model)
+        #expect(model.documents.map(\.name) == ["One.pdf", "Two.pdf"])
+        model.move(from: IndexSet(integer: 1), to: 0)
+        #expect(model.documents.map(\.name) == ["Two.pdf", "One.pdf"])
+        #expect(model.primaryTitle == "Merge 2 PDFs")
+        model.start()
+        await settle(model)
+        let result = try #require(model.result)
+        #expect(result.url.lastPathComponent == "Two (Merged).pdf")
+        #expect(result.pageCount == 4)
+        model.remove(at: IndexSet(integer: 0))
+        #expect(model.documents.count == 2, "a finished screen keeps its files until Start Over")
+        await workspace.cancelAllAndWait()
+    }
+
+    @Test func theFirstCopyAsksForConsentAndRemembersTheAnswer() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "Report.pdf")
+        try makePDF(at: source)
+        let (workspace, defaults) = makeWorkspace(root: dir.appending(path: "work"), acknowledged: false)
+        let model = workspace.model(for: .lock)
+        model.add([source])
+        await settle(model)
+        model.password = "secret"
+        model.confirmation = "secret"
+        model.start()
+        #expect(model.isShowingConsent && model.startsAfterConsent)
+        #expect(!model.isWorking && model.result == nil)
+        model.consentCancel()
+        #expect(!model.isShowingConsent && !workspace.consent.isAcknowledged)
+        #expect(!defaults.bool(forKey: PDFConsent.key))
+        model.start()
+        model.consentContinue()
+        #expect(workspace.consent.isAcknowledged)
+        #expect(defaults.bool(forKey: PDFConsent.key))
+        #expect(PDFConsent(defaults: defaults).isAcknowledged)
+        await settle(model)
+        #expect(model.result != nil)
+        // Another action no longer asks, and the note's sheet doesn't start anything.
+        let other = workspace.model(for: .extract)
+        other.showAbout()
+        #expect(other.isShowingConsent && !other.startsAfterConsent)
+        other.consentContinue()
+        #expect(other.documents.isEmpty && !other.isWorking)
+        await workspace.cancelAllAndWait()
+    }
+
+    @Test func eachActionKeepsItsOwnFilesWhileAnotherIsUsed() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "Report.pdf")
+        try makePDF(at: source, pages: 2)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        workspace.model(for: .extract).add([source])
+        workspace.model(for: .rotate).add([source])
+        await settle(workspace.model(for: .extract))
+        await settle(workspace.model(for: .rotate))
+        workspace.model(for: .extract).selectAll()
+        #expect(workspace.model(for: .extract).selection.count == 2)
+        #expect(workspace.model(for: .rotate).selection.isEmpty)
+        #expect(workspace.model(for: .lock).documents.isEmpty)
     }
 }

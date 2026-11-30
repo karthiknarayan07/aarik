@@ -16,10 +16,18 @@ enum PDFOutputName {
         case .unlock: "Unlocked"
         case .merge: "Merged"
         case .rotate: "Rotated"
-        case .extract(let range):
-            range.lowerBound == range.upperBound
-                ? "Page \(range.lowerBound)" : "Pages \(range.lowerBound)–\(range.upperBound)"
+        case .extract(let pages): extractSuffix(pages)
         }
+    }
+
+    /// "Page 3", "Pages 2–5" for a run of pages, "Pages 1, 3, 7" for a few, else "Selected Pages".
+    static func extractSuffix(_ zeroBased: [Int]) -> String {
+        let pages = Array(Set(zeroBased.map { $0 + 1 })).sorted()
+        guard let first = pages.first, let last = pages.last else { return "Pages" }
+        if pages.count == 1 { return "Page \(first)" }
+        if last - first + 1 == pages.count { return "Pages \(first)–\(last)" }
+        if pages.count <= 4 { return "Pages " + pages.map(String.init).joined(separator: ", ") }
+        return "Selected Pages"
     }
 
     static func sanitizedStem(_ raw: String) -> String {
