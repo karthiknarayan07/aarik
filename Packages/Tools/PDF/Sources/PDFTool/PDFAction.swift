@@ -54,7 +54,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     }
 
     var usesPages: Bool { self == .extract || self == .rotate }
-    var takesSeveralFiles: Bool { self == .merge }
+    public var takesSeveralFiles: Bool { self == .merge }
 
     /// "Choose a PDF" or "Choose PDFs".
     var emptyTitle: String { takesSeveralFiles ? "Choose PDFs" : "Choose a PDF" }

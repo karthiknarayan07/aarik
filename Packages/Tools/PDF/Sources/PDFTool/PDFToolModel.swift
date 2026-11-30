@@ -64,6 +64,17 @@ public final class PDFWorkspace {
 
     public var hasWork: Bool { coordinator.hasWork }
 
+    /// Starts a Finder Services request: the PDFs go to the action's screen. A screen that is busy or showing a
+    /// finished copy keeps what it has and says so, so files are never dropped silently.
+    public func receive(_ request: PDFServiceRequest) {
+        let model = model(for: request.action)
+        guard model.canTakeFiles else {
+            model.error = "Start over or wait for this PDF to finish, then choose the files again."
+            return
+        }
+        model.add(request.urls)
+    }
+
     func model(for action: PDFAction) -> PDFToolModel {
         guard let model = models[action] else { preconditionFailure("No model for \(action)") }
         return model
@@ -169,6 +180,8 @@ final class PDFToolModel {
     }
 
     // MARK: Choosing
+
+    var canTakeFiles: Bool { result == nil && !isWorking }
 
     /// Merge adds to the list; every other action takes the first file.
     func add(_ urls: [URL]) {
