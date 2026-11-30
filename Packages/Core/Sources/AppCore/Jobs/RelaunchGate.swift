@@ -3,9 +3,8 @@ import Foundation
 /// Holds an update's install-and-relaunch while the queue or independently tracked work is running.
 ///
 /// Busy means independent work or a job is running, or jobs are waiting and the queue isn't paused. A paused queue
-/// with waiting jobs is
-/// idle: the user stopped it on purpose, and the waiting jobs are saved with the queue and restored on the next
-/// launch, so a relaunch loses nothing. (Otherwise a paused queue would hold the update forever.)
+/// with waiting jobs is idle: the user stopped it on purpose, and the waiting jobs are saved with the queue and
+/// restored on the next launch, so a relaunch loses nothing. (Otherwise a paused queue would hold the update forever.)
 @MainActor
 public final class RelaunchGate {
     private var proceed: (@MainActor () -> Void)?

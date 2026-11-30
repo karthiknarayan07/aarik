@@ -96,6 +96,26 @@ struct QuitPolicyTests {
         #expect(both == off)
     }
 
+    @Test func promptNamesTheWorkThatIsRunning() {
+        func prompt(pdf: Bool, queue: Bool) -> (title: String, message: String) {
+            QuitPolicy.prompt(
+                appName: "App", hasPDFWork: pdf, hasQueueWork: queue, queueStartsAutomatically: true,
+                automaticPause: nil)
+        }
+        let pdfOnly = prompt(pdf: true, queue: false)
+        #expect(pdfOnly.title.contains("PDF"))
+        #expect(pdfOnly.message.contains("temporary copy"))
+        #expect(!pdfOnly.message.contains("video"))
+        let queueOnly = prompt(pdf: false, queue: true)
+        #expect(queueOnly.title == "Stop Converting and Quit?")
+        #expect(queueOnly.message.contains("The video in progress stops"))
+        #expect(!queueOnly.message.contains("PDF"))
+        let both = prompt(pdf: true, queue: true)
+        #expect(both.title == "Stop Working and Quit?")
+        #expect(both.message.contains("temporary copy") && both.message.contains("The video in progress stops"))
+        #expect(prompt(pdf: false, queue: false) == queueOnly)
+    }
+
     private func outcome() -> JobOutcome {
         JobOutcome(
             output: URL(fileURLWithPath: "/tmp/o.mov"), bytesBefore: 2, bytesAfter: 1, report: MetadataReport(),

@@ -42,14 +42,11 @@ enum QuitConfirmation {
     ) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = hasPDFWork ? "Stop Working and Quit?" : "Stop Converting and Quit?"
-        let queueText = QuitPolicy.explanation(
-            appName: AppInfo.displayName, queueStartsAutomatically: queueStartsAutomatically,
-            automaticPause: automaticPause)
-        alert.informativeText =
-            hasPDFWork
-            ? "The PDF operation will be cancelled and its temporary copy removed. Originals are kept. " + queueText
-            : queueText
+        let prompt = QuitPolicy.prompt(
+            appName: AppInfo.displayName, hasPDFWork: hasPDFWork, hasQueueWork: hasQueueWork,
+            queueStartsAutomatically: queueStartsAutomatically, automaticPause: automaticPause)
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.message
         let stop = alert.addButton(withTitle: "Stop and Quit")
         stop.hasDestructiveAction = true
         stop.setAccessibilityLabel("Stop and Quit")

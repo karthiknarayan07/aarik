@@ -54,6 +54,22 @@ public enum QuitPolicy {
         }
     }
 
+    /// The title and sentence of the quit alert, which depend on what is running: a PDF operation, the video queue, or
+    /// both. Neither falls back to the queue wording.
+    public static func prompt(
+        appName: String, hasPDFWork: Bool, hasQueueWork: Bool, queueStartsAutomatically: Bool,
+        automaticPause: AutoPauseReason?
+    ) -> (title: String, message: String) {
+        let pdf = "The PDF operation stops and its temporary copy is removed. Originals are kept."
+        let queue = explanation(
+            appName: appName, queueStartsAutomatically: queueStartsAutomatically, automaticPause: automaticPause)
+        switch (hasPDFWork, hasQueueWork) {
+        case (true, false): return ("Stop Working on a PDF and Quit?", pdf)
+        case (true, true): return ("Stop Working and Quit?", pdf + " " + queue)
+        case (false, _): return ("Stop Converting and Quit?", queue)
+        }
+    }
+
     static func fourCC(_ text: String) -> UInt32 {
         text.utf8.reduce(0) { ($0 << 8) | UInt32($1) }
     }
