@@ -10,26 +10,39 @@
         let showsAsk: Bool
         @Binding var showsExtraTool: Bool
         let extraTool: (any Tool)?
+        let extraToolPages: [ExtraToolPage]
+        @Binding var extraToolPage: String?
         @AppStorage private var isToolExpanded: Bool
+        @AppStorage private var isExtraToolExpanded: Bool
 
         public init(
             module: Module, showsAsk: Bool, showsExtraTool: Binding<Bool> = .constant(false),
-            extraTool: (any Tool)? = nil
+            extraTool: (any Tool)? = nil, extraToolPages: [ExtraToolPage] = [],
+            extraToolPage: Binding<String?> = .constant(nil)
         ) {
             self.module = module
             self.showsAsk = showsAsk
             self._showsExtraTool = showsExtraTool
             self.extraTool = extraTool
+            self.extraToolPages = extraToolPages
+            self._extraToolPage = extraToolPage
+            self._isExtraToolExpanded = AppStorage(
+                wrappedValue: true, "sidebar.tool.\(extraTool?.id ?? "extra").expanded")
             self._isToolExpanded = AppStorage(wrappedValue: true, "sidebar.tool.\(module.tool.id).expanded")
         }
 
         public var body: some View {
             let sidebar = MacSidebarModel(showsAsk: showsAsk, tool: module.sidebar)
             let selection = Binding<MacSidebarSelection<Module.Destination>?> {
-                if showsExtraTool, let extraTool { return .tool(extraTool.id) }
+                if showsExtraTool, let extraTool {
+                    return extraToolPage.map { .toolPage(tool: extraTool.id, page: $0) } ?? .tool(extraTool.id)
+                }
                 return module.selection.map(MacSidebarSelection.page)
             } set: { newValue in
-                guard let newValue, sidebar.accepts(newValue, additionalToolID: extraTool?.id) else { return }
+                guard let newValue,
+                    sidebar.accepts(
+                        newValue, additionalToolID: extraTool?.id, additionalToolPages: extraToolPages.map(\.id))
+                else { return }
                 switch newValue {
                 case .page(let page):
                     module.selection = page
@@ -37,6 +50,11 @@
                 case .tool:
                     module.selection = nil
                     showsExtraTool = true
+                    extraToolPage = nil
+                case .toolPage(_, let page):
+                    module.selection = nil
+                    showsExtraTool = true
+                    extraToolPage = page
                 }
             }
             List(selection: selection) {
@@ -55,9 +73,21 @@
                         SidebarRowLabel(
                             title: module.tool.title, systemImage: module.tool.systemImage, tint: module.sidebarTint)
                     }
-                    if let extraTool {
+                    if let extraTool, extraToolPages.isEmpty {
                         SidebarRowLabel(title: extraTool.title, systemImage: extraTool.systemImage, tint: .orange)
                             .tag(MacSidebarSelection<Module.Destination>.tool(extraTool.id))
+                    } else if let extraTool {
+                        DisclosureGroup(isExpanded: $isExtraToolExpanded) {
+                            ForEach(extraToolPages) { page in
+                                SidebarRowLabel(title: page.title, systemImage: page.systemImage, tint: page.tint)
+                                    .tag(
+                                        MacSidebarSelection<Module.Destination>.toolPage(
+                                            tool: extraTool.id, page: page.id))
+                            }
+                        } label: {
+                            SidebarRowLabel(title: extraTool.title, systemImage: extraTool.systemImage, tint: .orange)
+                                .tag(MacSidebarSelection<Module.Destination>.tool(extraTool.id))
+                        }
                     }
                 }
             }

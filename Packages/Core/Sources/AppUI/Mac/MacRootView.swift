@@ -11,16 +11,23 @@
         let services: AppServices
         @Binding var sidebarVisibility: NavigationSplitViewVisibility
         @State private var showsExtraTool = false
+        /// The independent tool's page that is showing; nil is its overview.
+        @State private var extraToolPage: String?
         let extraTool: (any Tool)?
-        let extraToolView: AnyView?
+        let extraToolPages: [ExtraToolPage]
+        /// Builds the independent tool's page for the selected page id (nil for its overview); the second argument
+        /// opens another of its pages.
+        let extraToolView: ((String?, @escaping (String) -> Void) -> AnyView)?
 
         public init(
             module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
-            extraTool: (any Tool)? = nil, extraToolView: AnyView? = nil
+            extraTool: (any Tool)? = nil, extraToolPages: [ExtraToolPage] = [],
+            extraToolView: ((String?, @escaping (String) -> Void) -> AnyView)? = nil
         ) {
             self.module = module
             self.services = services
             self.extraTool = extraTool
+            self.extraToolPages = extraToolPages
             self.extraToolView = extraToolView
             self._sidebarVisibility = sidebarVisibility
         }
@@ -40,7 +47,8 @@
         public var body: some View {
             NavigationSplitView(columnVisibility: $sidebarVisibility) {
                 MacSidebarView(
-                    module: module, showsAsk: showsAsk, showsExtraTool: $showsExtraTool, extraTool: extraTool)
+                    module: module, showsAsk: showsAsk, showsExtraTool: $showsExtraTool, extraTool: extraTool,
+                    extraToolPages: extraToolPages, extraToolPage: $extraToolPage)
             } detail: {
                 page
                     .navigationTitle(AppInfo.displayName)
@@ -60,7 +68,7 @@
 
         @ViewBuilder private var page: some View {
             if showsExtraTool, let extraToolView {
-                extraToolView
+                extraToolView(extraToolPage) { extraToolPage = $0 }
             } else {
                 toolPage
             }

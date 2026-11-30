@@ -15,10 +15,27 @@ public enum MacShellPage<Destination: Hashable & Sendable>: Hashable, Sendable {
     }
 }
 
-/// The selection of a sidebar that also hosts an independent tool.
+/// One row under an independent tool's group in the sidebar, such as one of the PDF tool's actions.
+public struct ExtraToolPage: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let systemImage: String
+    public let tint: SidebarTint
+
+    public init(id: String, title: String, systemImage: String, tint: SidebarTint) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.tint = tint
+    }
+}
+
+/// The selection of a sidebar that also hosts an independent tool: one of the hosted tool's pages, the independent
+/// tool itself (its overview), or one page of the independent tool.
 public enum MacSidebarSelection<Destination: Hashable & Sendable>: Hashable, Sendable {
     case page(MacShellPage<Destination>)
     case tool(String)
+    case toolPage(tool: String, page: String)
 }
 
 /// What the Mac sidebar lists: Home, Ask (when available) and the tool's pages as one group under Tools. The shell
@@ -42,10 +59,13 @@ public struct MacSidebarModel<Destination: Hashable & Sendable>: Equatable {
     }
 
     /// Accept only the hosted pages and the additional tool offered by this shell.
-    public func accepts(_ selection: MacSidebarSelection<Destination>, additionalToolID: String?) -> Bool {
+    public func accepts(
+        _ selection: MacSidebarSelection<Destination>, additionalToolID: String?, additionalToolPages: [String] = []
+    ) -> Bool {
         switch selection {
         case .page(let page): accepts(page)
         case .tool(let id): id == additionalToolID
+        case .toolPage(let id, let page): id == additionalToolID && additionalToolPages.contains(page)
         }
     }
 

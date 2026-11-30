@@ -24,7 +24,7 @@ final class MacShell {
     let convert: ConvertModel
     let scene: ConvertMacScene
     let tools: [any Tool]
-    let pdf: PDFToolModel
+    let pdf: PDFWorkspace
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
@@ -55,7 +55,7 @@ final class MacShell {
         self.convert = convert
         self.scene = ConvertMacScene(model: convert)
         self.tools = ToolRegistry.tools(for: .macOS, from: [convert.tool, DocumentTool()])
-        self.pdf = PDFToolModel(relaunchGate: services.relaunchGate)
+        self.pdf = PDFWorkspace(relaunchGate: services.relaunchGate)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }

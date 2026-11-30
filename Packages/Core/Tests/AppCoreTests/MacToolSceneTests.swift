@@ -108,6 +108,22 @@ import Testing
             #expect(MacSidebarSelection<FakeModule.Page>.tool("pdf") != .page(.page(.first)))
         }
 
+        @Test func additionalToolPagesAreSelectableOnlyWhenListed() {
+            let sidebar = MacSidebarModel(showsAsk: false, tool: FakeModule().sidebar)
+            let pages = ["lock", "merge"]
+            #expect(
+                sidebar.accepts(
+                    .toolPage(tool: "pdf", page: "lock"), additionalToolID: "pdf", additionalToolPages: pages))
+            #expect(
+                !sidebar.accepts(
+                    .toolPage(tool: "pdf", page: "rotate"), additionalToolID: "pdf", additionalToolPages: pages))
+            #expect(
+                !sidebar.accepts(
+                    .toolPage(tool: "other", page: "lock"), additionalToolID: "pdf", additionalToolPages: pages))
+            #expect(!sidebar.accepts(.toolPage(tool: "pdf", page: "lock"), additionalToolID: "pdf"))
+            #expect(MacSidebarSelection<FakeModule.Page>.toolPage(tool: "pdf", page: "lock") != .tool("pdf"))
+        }
+
         @Test func homeAndAskAlwaysHaveAnInspectorColumn() {
             let module = FakeModule()
             #expect(!module.hasInspector(on: .home))

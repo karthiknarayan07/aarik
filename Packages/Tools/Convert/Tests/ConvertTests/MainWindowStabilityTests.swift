@@ -76,7 +76,7 @@
                         visibility.value = $0
                     },
                     extraTool: includeExtraTool ? FakeExtraTool() : nil,
-                    extraToolView: includeExtraTool ? AnyView(Text("Extra")) : nil))
+                    extraToolView: includeExtraTool ? { _, _ in AnyView(Text("Extra")) } : nil))
             let window = NSWindow(contentViewController: hosting)
             window.title = AppInfo.displayName
             MainWindowLayout.configure(window)
