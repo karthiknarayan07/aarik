@@ -28,6 +28,8 @@ final class MacShell {
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
+    /// The PDF page the window should show next (set by a Finder service; the window clears it once it has).
+    var requestedPDFPage: String?
     /// The main window, owned by `AppDelegate` (see `MainWindowController`).
     @ObservationIgnored weak var mainWindow: NSWindow?
 

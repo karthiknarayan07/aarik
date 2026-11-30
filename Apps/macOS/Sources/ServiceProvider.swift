@@ -1,15 +1,20 @@
 import AppKit
+import PDFTool
 import QuickRunService
 
-/// The Services menu item "Shrink Videos" (`NSServices` in Info.plist, message `shrinkVideos`). It converts the
-/// movies on the service pasteboard in the background, like a Dock drop on a windowless app.
+/// The Services menu items (`NSServices` in Info.plist). "Shrink Media" (message `shrinkVideos`) converts the movies
+/// and images on the service pasteboard in the background, like a Dock drop on a windowless app. The PDF items
+/// (message `performPDFAction`, the action in `NSUserData`) bring the window forward on that action's page.
 @MainActor
 final class ServiceProvider: NSObject {
     private let receive: ([URL]) -> Void
+    private let receivePDF: (PDFServiceRequest) -> Void
 
-    /// `receive` gets the movies; the delegate holds them until launch finishes when the service started the app.
-    init(receive: @escaping ([URL]) -> Void) {
+    /// `receive` gets the media and `receivePDF` the PDF request; the delegate holds them until launch finishes when
+    /// the service started the app.
+    init(receive: @escaping ([URL]) -> Void, receivePDF: @escaping (PDFServiceRequest) -> Void) {
         self.receive = receive
+        self.receivePDF = receivePDF
     }
 
     @objc func shrinkVideos(
@@ -21,5 +26,16 @@ final class ServiceProvider: NSObject {
             return
         }
         receive(media)
+    }
+
+    @objc func performPDFAction(
+        _ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        let urls =
+            pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        switch PDFServiceRequest.make(urls: urls, userData: userData) {
+        case .success(let request): receivePDF(request)
+        case .failure(let failure): error.pointee = failure.message as NSString
+        }
     }
 }

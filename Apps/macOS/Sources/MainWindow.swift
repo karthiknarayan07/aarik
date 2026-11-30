@@ -17,7 +17,8 @@ private struct MainWindowContent: View {
             extraToolPages: PDFAction.allCases.map(\.sidebarPage),
             extraToolView: { [pdf = shell.pdf] page, open in
                 AnyView(PDFMacPage(workspace: pdf, page: page, open: open))
-            })
+            },
+            requestedExtraToolPage: $shell.requestedPDFPage)
     }
 }
 

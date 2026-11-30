@@ -18,12 +18,16 @@
         /// Builds the independent tool's page for the selected page id (nil for its overview); the second argument
         /// opens another of its pages.
         let extraToolView: ((String?, @escaping (String) -> Void) -> AnyView)?
+        /// A page the app asks to show (a Finder service, for one): taken, then cleared back to nil.
+        @Binding var requestedExtraToolPage: String?
 
         public init(
             module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
             extraTool: (any Tool)? = nil, extraToolPages: [ExtraToolPage] = [],
-            extraToolView: ((String?, @escaping (String) -> Void) -> AnyView)? = nil
+            extraToolView: ((String?, @escaping (String) -> Void) -> AnyView)? = nil,
+            requestedExtraToolPage: Binding<String?> = .constant(nil)
         ) {
+            self._requestedExtraToolPage = requestedExtraToolPage
             self.module = module
             self.services = services
             self.extraTool = extraTool
@@ -63,6 +67,13 @@
             .modifier(module.dialogs)
             .onChange(of: module.selection) { _, selection in
                 if selection != nil { showsExtraTool = false }
+            }
+            .onChange(of: requestedExtraToolPage, initial: true) { _, page in
+                guard let page, extraTool != nil, extraToolPages.contains(where: { $0.id == page }) else { return }
+                module.selection = nil
+                showsExtraTool = true
+                extraToolPage = page
+                requestedExtraToolPage = nil
             }
         }
 

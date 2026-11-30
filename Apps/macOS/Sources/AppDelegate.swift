@@ -2,6 +2,7 @@ import AppCore
 import AppKit
 import AppUI
 import ConvertUI
+import PDFTool
 import PhotosLibrary
 import QuickRunService
 import UserNotifications
@@ -26,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var serviceProvider: ServiceProvider?
     /// Movies from the Services menu before launch finished; always a quick run, never the window.
     private var serviceFiles = LaunchBuffer<URL>()
+    /// PDF actions from the Services menu before launch finished; they need the window.
+    private var pdfRequests = LaunchBuffer<PDFServiceRequest>()
     /// Files opened (Dock drop, Open With) before launch finished; delivered once it has, exactly once.
     private var openedFiles = LaunchBuffer<URL>()
     /// Quick-run notification responses that arrived before launch finished (a click that relaunched the app).
@@ -70,7 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let dock = DockTileController(shell: shell)
         dock.start()
         dockTile = dock
-        let provider = ServiceProvider { [weak self] urls in self?.receiveServiceFiles(urls) }
+        let provider = ServiceProvider(
+            receive: { [weak self] urls in self?.receiveServiceFiles(urls) },
+            receivePDF: { [weak self] request in self?.receivePDFRequest(request) })
         serviceProvider = provider
         NSApp.servicesProvider = provider
         NSUpdateDynamicServices()
@@ -104,8 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // An intent run that started this launch is a quick run: the window stays hidden. One that arrives later
         // leaves the window as it is.
         let intents = intentRuns.launchFinished()
+        let pdfs = pdfRequests.launchFinished()
         let plan = LaunchWindowPlan.plan(
-            openedFileCount: files.count + serviced.count, hasNotificationResponse: !responses.isEmpty,
+            openedFileCount: files.count + serviced.count, hasNotificationResponse: !responses.isEmpty || !pdfs.isEmpty,
             hasIntentRun: !intents.isEmpty)
         if plan == .show {
             shell.showMainWindow()
@@ -113,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if !files.isEmpty { shell.openFiles(files) }
         if !serviced.isEmpty { shell.runQuickly(serviced) }
         for runID in responses { Task { await shell.reviewQuickRun(runID) } }
+        for request in pdfs { shell.openPDF(request) }
     }
 
     /// Quick runs outlive the window, so closing it never quits.
@@ -135,6 +142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func receiveServiceFiles(_ urls: [URL]) {
         let now = serviceFiles.receive(urls)
         if !now.isEmpty { shell.runQuickly(now) }
+    }
+
+    /// The Services menu's PDF items: always the window, on the action's page. A service that launched the app waits
+    /// for launch.
+    private func receivePDFRequest(_ request: PDFServiceRequest) {
+        for request in pdfRequests.receive([request]) { shell.openPDF(request) }
     }
 
     /// The Dock menu: what is converting, Pause or Resume Queue, Show Queue and Add Videos…. The system adds its own
