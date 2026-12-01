@@ -23,7 +23,10 @@ public final class PDFConsent {
     }
 
     static let points: [(symbol: String, text: String)] = [
-        ("doc.on.doc", "Your original is never changed. Every result is a new copy that you save or share."),
+        (
+            "doc.on.doc",
+            "Each result is a new copy. You can save it, share it, or choose to replace an original afterward."
+        ),
         ("calendar", "The creation date of a copy may be reset."),
         (
             "exclamationmark.shield",

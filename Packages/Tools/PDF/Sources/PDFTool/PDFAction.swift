@@ -61,8 +61,8 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
 
     var emptyDetail: String {
         switch self {
-        case .lock: "Pick the PDF to protect with a password. Your original stays as it is."
-        case .unlock: "Pick a locked PDF and enter its password. Your original stays as it is."
+        case .lock: "Pick the PDF to protect with a password. A new copy is made."
+        case .unlock: "Pick a locked PDF and enter its password. A new copy is made."
         case .merge: "Pick two or more PDFs, then put them in order."
         case .extract: "Pick a PDF, then choose the pages to keep."
         case .rotate: "Pick a PDF, then turn the pages that need it."

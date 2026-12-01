@@ -23,7 +23,8 @@ public struct PDFOverviewView: View {
             } header: {
                 Text("What do you want to do?")
             } footer: {
-                Text("PDFs stay on this device. Your originals are never changed: each result is a new copy.")
+                Text(
+                    "PDFs stay on this device. Each result is a copy; you can choose to replace an original afterward.")
             }
         }
         .formStyle(.grouped)

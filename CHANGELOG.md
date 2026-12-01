@@ -4,6 +4,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Let people replace an original after a PDF operation has created and verified its copy, including a chosen input for merges.
 - Scan paper documents into PDFs on iPhone, then save, preview or share the finished scan.
 - Describe images and videos accurately in the iPhone queue widget and its VoiceOver summary.
 - Add an offline PDF tool to lock, unlock, merge, extract and rotate PDF pages on Mac and iPhone: a sidebar group on Mac and an overview list on iPhone, page thumbnails to pick pages to extract or rotate, drag and drop, Quick Look, Share, and a one-time note about what a PDF copy keeps.

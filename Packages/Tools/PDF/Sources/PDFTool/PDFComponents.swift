@@ -190,6 +190,8 @@ struct PDFResultCard: View {
     let result: PDFResult
     var save: () -> Void
     var preview: () -> Void
+    @State private var replacement: PDFDocumentItem?
+    @State private var isConfirmingReplacement = false
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -201,10 +203,19 @@ struct PDFResultCard: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            Label(model.action.resultSentence, systemImage: "checkmark.circle.fill")
-                .symbolRenderingMode(.multicolor)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
+            Label(
+                model.replacedOriginal.map { "Replaced \($0). The original is in Trash or Recently Deleted." }
+                    ?? (model.error == nil ? model.action.resultSentence : "Copy ready."),
+                systemImage: "checkmark.circle.fill"
+            )
+            .symbolRenderingMode(.multicolor)
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            if let error = model.error { Text(error).foregroundStyle(.red).font(.footnote) }
+            if model.replacedOriginal == nil, model.replaceableDocuments.count < model.documents.count {
+                Text("Some originals cannot be safely identified for replacement. You can save or share the copy.")
+                    .foregroundStyle(.secondary).font(.footnote)
+            }
         }
     }
 
@@ -239,12 +250,39 @@ struct PDFResultCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pdf.result")
+        .confirmationDialog("Replace Original?", isPresented: $isConfirmingReplacement, titleVisibility: .visible) {
+            Button("Replace Original", role: .destructive) {
+                if let replacement { model.replaceOriginal(replacement) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let replacement {
+                Text("Move \(replacement.name) to Trash or Recently Deleted and put the verified copy in its place?")
+            }
+        }
     }
 
     @ViewBuilder private func others<Style: LabelStyle>(_ style: Style) -> some View {
         Group {
             ShareLink(item: result.url) { Label("Share", systemImage: "square.and.arrow.up") }
             Button("Quick Look", systemImage: "eye", action: preview)
+            if !model.replaceableDocuments.isEmpty {
+                if model.replaceableDocuments.count == 1, let original = model.replaceableDocuments.first {
+                    Button("Replace Original…", systemImage: "arrow.triangle.2.circlepath") {
+                        replacement = original
+                        isConfirmingReplacement = true
+                    }
+                } else {
+                    Menu("Replace Original…", systemImage: "arrow.triangle.2.circlepath") {
+                        ForEach(model.replaceableDocuments) { original in
+                            Button(original.name) {
+                                replacement = original
+                                isConfirmingReplacement = true
+                            }
+                        }
+                    }
+                }
+            }
             Button("Start Over", systemImage: "arrow.counterclockwise") { model.startOver() }
         }
         .buttonStyle(.bordered)

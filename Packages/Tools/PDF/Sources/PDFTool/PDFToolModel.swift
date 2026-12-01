@@ -15,6 +15,13 @@ struct PDFResult: Equatable {
     let url: URL
     let pageCount: Int?
     let byteSize: Int64
+    var replacementEvidence: PDFReplacementEvidence? = nil
+}
+
+struct PDFReplacementEvidence: Equatable, Sendable {
+    let sourceIdentities: [PDFSourceIdentity?]
+    let sourceDigests: [PDFReplacement.Digest]
+    let outputDigest: PDFReplacement.Digest
 }
 
 /// A plain statement above the content: why the chosen file can't be used, or what went wrong.
@@ -101,6 +108,8 @@ final class PDFToolModel {
     private(set) var turns: [Int: Int] = [:]
     private(set) var progress: PDFProgress?
     private(set) var result: PDFResult?
+    private(set) var replacedOriginal: String?
+    private(set) var isReplacing = false
     private(set) var passwordCheck = PDFPasswordCheck.idle
     var error: String?
     var isShowingConsent = false
@@ -350,6 +359,7 @@ final class PDFToolModel {
             Task { await session.discard(old.url) }
         }
         removeAll()
+        replacedOriginal = nil
         error = nil
         progress = nil
     }
@@ -410,14 +420,22 @@ final class PDFToolModel {
                         let space = DiskSpaceCheck()
                         let owner = UUID()
                         defer { space.release(owner: owner) }
-                        let staged = try PDFInputStager.stage(inputs, beside: destination, space: space, owner: owner)
+                        var sourceIdentities = [PDFSourceIdentity?](repeating: nil, count: inputs.count)
+                        let staged = try PDFInputStager.stage(
+                            inputs, beside: destination, space: space, owner: owner
+                        ) { index, identity in sourceIdentities[index] = identity }
                         defer { for input in staged { try? FileManager.default.removeItem(at: input) } }
+                        let sourceDigests = try staged.map { try PDFReplacement.digest($0) }
                         try PDFProcessor.run(
                             inputs: staged, output: destination, operation: operation, progress: report)
                         let info = try? PDFDocumentInspector.info(at: destination)
                         let size = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                         let pages = (info?.isLocked ?? true) ? sourcePages : info?.pageCount
-                        return PDFResult(url: destination, pageCount: pages, byteSize: size)
+                        let evidence = PDFReplacementEvidence(
+                            sourceIdentities: sourceIdentities, sourceDigests: sourceDigests,
+                            outputDigest: try PDFReplacement.digest(destination))
+                        return PDFResult(
+                            url: destination, pageCount: pages, byteSize: size, replacementEvidence: evidence)
                     }
                     finished = try await withTaskCancellationHandler {
                         try await worker.value
@@ -454,6 +472,52 @@ final class PDFToolModel {
         if value.completed >= (progress?.completed ?? 0) || value.total != progress?.total { progress = value }
     }
 
+    var replaceableDocuments: [PDFDocumentItem] {
+        guard replacedOriginal == nil, let evidence = result?.replacementEvidence else { return [] }
+        return documents.enumerated().compactMap { index, item in
+            evidence.sourceIdentities.indices.contains(index) && evidence.sourceIdentities[index] != nil ? item : nil
+        }
+    }
+
+    func replaceOriginal(_ item: PDFDocumentItem) {
+        guard !isWorking, replacedOriginal == nil, let result, let evidence = result.replacementEvidence,
+            let index = documents.firstIndex(where: { $0.id == item.id }),
+            evidence.sourceDigests.indices.contains(index),
+            evidence.sourceIdentities.indices.contains(index), let sourceIdentity = evidence.sourceIdentities[index]
+        else { return }
+        let sourceDigest = evidence.sourceDigests[index]
+        error = nil
+        progress = nil
+        isReplacing = true
+        guard
+            let id = coordinator.start({ [weak self] in
+                let worker = Task.detached(priority: .userInitiated) {
+                    try PDFReplacement.replace(
+                        original: item.url, verifiedOutput: result.url, sourceIdentity: sourceIdentity,
+                        sourceDigest: sourceDigest,
+                        outputDigest: evidence.outputDigest)
+                }
+                do {
+                    try await withTaskCancellationHandler {
+                        try await worker.value
+                    } onCancel: {
+                        worker.cancel()
+                    }
+                    self?.replacedOriginal = item.name
+                } catch {
+                    self?.error = error is CancellationError ? "Cancelled." : error.localizedDescription
+                }
+                self?.isReplacing = false
+                self?.processingID = nil
+            })
+        else {
+            isReplacing = false
+            error = "The app is closing."
+            return
+        }
+        processingID = id
+    }
+
     nonisolated static func message(for error: any Error) -> String {
         if case PDFError.password = error { return "That password didn’t unlock this PDF." }
         return error.localizedDescription
@@ -461,6 +525,7 @@ final class PDFToolModel {
 
     /// "Page 3 of 12", or a plain word for work without pages.
     var progressText: String {
+        if isReplacing { return "Replacing…" }
         guard let progress else { return "Working…" }
         switch action {
         case .lock: return "Locking…"

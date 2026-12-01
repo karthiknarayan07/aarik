@@ -52,7 +52,12 @@ and does not write to the Photos library. The system scanner must also be tested
 
 The PDF tool runs outside the persistent queue so passwords never go into saved jobs. It coordinates each selected
 file through the system's file provider, stages it in a uniquely marked temporary directory, and reserves space for
-inputs and an estimated output with `DiskSpaceCheck`. Originals are read only. A partial output is reopened before it
+inputs and an estimated output with `DiskSpaceCheck`. Originals are read only unless the user explicitly chooses
+Replace Original after a copy has been verified. Replacement checks the original's file identity and content, checks
+the verified copy's content, stages the copy beside the source, and moves the original to Trash or Recently Deleted
+before an exclusive rename. If Trash is unavailable, the original is kept. If installation fails, restoration is
+attempted without overwriting a new file, and the verified copy remains available. For a merge, the user chooses one
+input to replace. A partial output is reopened before it
 is made available and checked for encryption, page text, dimensions, rotation and selected document attributes.
 PDFs with forms, signature permissions, embedded files, scripts, outlines or annotations are refused. The screen
 explains that PDFKit can reset the PDF creation date and that rewriting may affect other document features; the
