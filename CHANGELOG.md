@@ -4,6 +4,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Describe images and videos accurately in the iPhone queue widget and its VoiceOver summary.
 - Add an offline PDF tool to lock, unlock, merge, extract and rotate PDF pages on Mac and iPhone: a sidebar group on Mac and an overview list on iPhone, page thumbnails to pick pages to extract or rotate, drag and drop, Quick Look, Share, and a one-time note about what a PDF copy keeps.
 - Add the PDF actions to Finder's Services menu on Mac (right-click PDFs, Services): Lock PDF, Unlock PDF, Merge PDFs, Extract PDF Pages and Rotate PDF Pages open the app on that action with the files already chosen.
 

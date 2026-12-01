@@ -41,22 +41,11 @@ struct QueueSummaryWidgetView: View {
     }
 
     private var queueSummaryText: String {
-        if snapshot.isPaused {
-            return snapshot.queueCount > 0 ? "Paused · \(snapshot.queueCount) queued" : "Paused"
-        }
-        switch snapshot.queueCount {
-        case 0: return "Queue empty"
-        case 1: return "1 video in queue"
-        default: return "\(snapshot.queueCount) videos in queue"
-        }
+        WidgetSummaryText(snapshot: snapshot).queue
     }
 
     private var completedText: String {
-        switch snapshot.completedCount {
-        case 0: return "No videos shrunk yet"
-        case 1: return "1 video shrunk"
-        default: return "\(snapshot.completedCount) videos shrunk"
-        }
+        WidgetSummaryText(snapshot: snapshot).completed
     }
 
     private var statusTitle: String {
@@ -147,8 +136,7 @@ struct QueueSummaryWidgetView: View {
     }
 
     private var accessibilityDescription: String {
-        let queuePart =
-            snapshot.queueCount == 1 ? "1 video in queue" : "\(snapshot.queueCount) videos in queue"
+        let queuePart = WidgetSummaryText(snapshot: snapshot).accessibilityQueue
         let pausePart = snapshot.isPaused ? ", paused" : ""
         return "Space saved \(savedText), \(queuePart)\(pausePart)."
     }
