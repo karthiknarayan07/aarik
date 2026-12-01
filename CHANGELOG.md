@@ -4,6 +4,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Add a Merge PDFs action to Shortcuts on Mac and iPhone; the verified result can be passed to another action.
 - Let people replace an original after a PDF operation has created and verified its copy, including a chosen input for merges.
 - Scan paper documents into PDFs on iPhone, then save, preview or share the finished scan.
 - Describe images and videos accurately in the iPhone queue widget and its VoiceOver summary.

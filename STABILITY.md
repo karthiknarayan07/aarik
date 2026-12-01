@@ -50,6 +50,10 @@ PDF's page count and page dimensions before offering it for saving or sharing. C
 temporary output; a finished scan remains available until explicitly discarded. Scanning requests camera permission
 and does not write to the Photos library. The system scanner must also be tested on a physical iPhone.
 
+The Merge PDFs Shortcut stages and verifies inputs through the same PDF pipeline, never replaces an original, and
+returns a temporary copy to Shortcuts. The system is asked to remove that output after the shortcut ends; people use
+Save File to keep it. Failed or cancelled runs discard their marked temporary directory.
+
 The PDF tool runs outside the persistent queue so passwords never go into saved jobs. It coordinates each selected
 file through the system's file provider, stages it in a uniquely marked temporary directory, and reserves space for
 inputs and an estimated output with `DiskSpaceCheck`. Originals are read only unless the user explicitly chooses
