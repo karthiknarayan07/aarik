@@ -45,6 +45,11 @@ How the app keeps long batches and user files safe. Every rule here is enforced 
 
 ## PDF copies
 
+The iPhone document scanner writes pages one at a time to a private, marked temporary output. It checks the finished
+PDF's page count and page dimensions before offering it for saving or sharing. Cancellation and failures discard the
+temporary output; a finished scan remains available until explicitly discarded. Scanning requests camera permission
+and does not write to the Photos library. The system scanner must also be tested on a physical iPhone.
+
 The PDF tool runs outside the persistent queue so passwords never go into saved jobs. It coordinates each selected
 file through the system's file provider, stages it in a uniquely marked temporary directory, and reserves space for
 inputs and an estimated output with `DiskSpaceCheck`. Originals are read only. A partial output is reopened before it

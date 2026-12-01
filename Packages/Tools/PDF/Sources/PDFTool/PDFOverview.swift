@@ -11,6 +11,12 @@ public struct PDFOverviewView: View {
     public var body: some View {
         Form {
             Section {
+                #if os(iOS)
+                    NavigationLink(value: ToolRoute(toolID: DocumentTool().id, page: "scan")) {
+                        Label("Scan Document", systemImage: "doc.viewfinder")
+                    }
+                    .accessibilityIdentifier("pdf.action.scan")
+                #endif
                 ForEach(PDFAction.allCases) { action in
                     row(action)
                 }
@@ -95,10 +101,13 @@ struct PDFActionRow: View {
     @MainActor
     public final class PDFIOSScene: IOSToolScene {
         private let workspace = PDFWorkspace()
+        private let scanner = PDFScanModel()
         public init() {}
         public var tool: any Tool { DocumentTool() }
         @ViewBuilder public func destination(page: String?) -> some View {
-            if let page, let action = PDFAction(rawValue: page) {
+            if page == "scan" {
+                PDFScanView(model: scanner)
+            } else if let page, let action = PDFAction(rawValue: page) {
                 PDFActionView(workspace: workspace, action: action)
             } else {
                 PDFOverviewView()
