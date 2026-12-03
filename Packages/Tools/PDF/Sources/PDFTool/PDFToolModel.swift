@@ -15,7 +15,16 @@ struct PDFResult: Equatable {
     let url: URL
     let pageCount: Int?
     let byteSize: Int64
+    var originalByteSize: Int64? = nil
+    var extractedText: String? = nil
     var replacementEvidence: PDFReplacementEvidence? = nil
+}
+
+struct PDFOrganizeSlot: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let sourceIndex: Int
+    var turn: Int = 0
+    var isRemoved: Bool = false
 }
 
 struct PDFReplacementEvidence: Equatable, Sendable {
@@ -106,6 +115,12 @@ final class PDFToolModel {
     private(set) var selection = PDFPageSelection()
     /// Page index to the extra turn in degrees (90, 180 or 270); a page that is back to its start has no entry.
     private(set) var turns: [Int: Int] = [:]
+    var compressionPreset: PDFCompressionPreset = .balanced
+    var keepSearchableText = true
+    var ocrAccuracy: PDFOCRAccuracy = .accurate
+    private(set) var organizedSlots: [PDFOrganizeSlot] = []
+    private(set) var organizedSelection: Set<UUID> = []
+    @ObservationIgnored private var organizedAnchorID: UUID?
     private(set) var progress: PDFProgress?
     private(set) var result: PDFResult?
     private(set) var replacedOriginal: String?
@@ -166,12 +181,33 @@ final class PDFToolModel {
     var notice: PDFNotice? { error.map { PDFNotice(kind: .failure, text: $0) } ?? blocker }
 
     /// The count the prominent button names.
-    var unitCount: Int { action == .rotate ? turns.count : selection.count }
+    var unitCount: Int {
+        switch action {
+        case .rotate: turns.count
+        case .organize: keptOrganizedCount
+        default: selection.count
+        }
+    }
 
     var primaryTitle: String { action.primaryTitle(documents: documents.count, pages: unitCount) }
 
     var passwordsMatch: Bool { !confirmation.isEmpty && password == confirmation }
     var passwordIsAllowed: Bool { PDFPasswordPolicy.isValid(password) }
+
+    var keptOrganizedCount: Int { organizedSlots.count(where: { !$0.isRemoved }) }
+    var turnedOrganizedCount: Int { organizedSlots.count(where: { !$0.isRemoved && $0.turn != 0 }) }
+    var hasRemovedOrganizedPages: Bool { organizedSlots.contains(where: \.isRemoved) }
+    var hasOrganizeChanges: Bool {
+        guard pageCount > 0, !organizedSlots.isEmpty else { return false }
+        return organizedSlots.contains { $0.isRemoved || $0.turn != 0 }
+            || organizedSlots.map(\.sourceIndex) != Array(0..<pageCount)
+    }
+
+    var organizedPlan: [PDFPagePlan] {
+        organizedSlots
+            .filter { !$0.isRemoved }
+            .map { PDFPagePlan(sourceIndex: $0.sourceIndex, rotation: $0.turn) }
+    }
 
     var canStart: Bool {
         guard
@@ -182,9 +218,10 @@ final class PDFToolModel {
         switch action {
         case .lock: return passwordIsAllowed && password == confirmation
         case .unlock: return !password.isEmpty
-        case .merge: return true
+        case .merge, .compress, .ocr: return true
         case .extract: return !selection.isEmpty
         case .rotate: return !turns.isEmpty
+        case .organize: return keptOrganizedCount > 0 && hasOrganizeChanges
         }
     }
 
@@ -234,6 +271,7 @@ final class PDFToolModel {
             case .success(let info):
                 documents[index].info = info
                 if action.usesPages { selection.clear() }
+                if action == .organize { resetOrganizedSlots(pageCount: info.isUsable ? info.pageCount : 0) }
             case .failure(let failure):
                 documents.remove(at: index)
                 error = failure.localizedDescription
@@ -256,6 +294,9 @@ final class PDFToolModel {
         documents = []
         selection.clear()
         turns = [:]
+        organizedSlots = []
+        organizedSelection = []
+        organizedAnchorID = nil
         clearSecrets()
         passwordCheck = .idle
     }
@@ -274,6 +315,10 @@ final class PDFToolModel {
 
     func selectAll() { if !isWorking { selection.selectAll(count: pageCount) } }
     func selectNone() { if !isWorking { selection.clear() } }
+    func invertSelection() { if !isWorking { selection.invert(count: pageCount) } }
+    func selectAlternating(odd: Bool) {
+        if !isWorking { selection.selectAlternating(count: pageCount, odd: odd) }
+    }
 
     func turn(_ degrees: Int) {
         guard action == .rotate, !isWorking else { return }
@@ -283,6 +328,15 @@ final class PDFToolModel {
         }
     }
 
+    var canResetSelectedRotations: Bool {
+        action == .rotate && !isWorking && selection.selected.contains { turns[$0] != nil }
+    }
+
+    func resetSelectedRotations() {
+        guard canResetSelectedRotations else { return }
+        for index in selection.selected { turns[index] = nil }
+    }
+
     func turn(of index: Int) -> Int { turns[index, default: 0] }
 
     /// "Page 3, selected, rotated 90° clockwise", for VoiceOver.
@@ -290,6 +344,152 @@ final class PDFToolModel {
         var parts = ["Page \(index + 1)"]
         if selection.contains(index) { parts.append("selected") }
         switch turn(of: index) {
+        case 90: parts.append("rotated 90° clockwise")
+        case 180: parts.append("rotated 180°")
+        case 270: parts.append("rotated 90° counterclockwise")
+        default: break
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    // MARK: Organize
+
+    private func resetOrganizedSlots(pageCount: Int) {
+        organizedSlots = (0..<pageCount).map { PDFOrganizeSlot(id: UUID(), sourceIndex: $0) }
+        organizedSelection = []
+        organizedAnchorID = nil
+    }
+
+    func clickOrganized(_ id: UUID, command: Bool, shift: Bool) {
+        guard !isWorking, let index = organizedSlots.firstIndex(where: { $0.id == id }) else { return }
+        if shift, let anchorID = organizedAnchorID,
+            let anchorIndex = organizedSlots.firstIndex(where: { $0.id == anchorID })
+        {
+            let range = min(anchorIndex, index)...max(anchorIndex, index)
+            if !command { organizedSelection.removeAll() }
+            for idx in range { organizedSelection.insert(organizedSlots[idx].id) }
+            return
+        }
+        if command {
+            if organizedSelection.contains(id) {
+                organizedSelection.remove(id)
+            } else {
+                organizedSelection.insert(id)
+            }
+            organizedAnchorID = id
+            return
+        }
+        organizedSelection = [id]
+        organizedAnchorID = id
+    }
+
+    func toggleOrganizedSelection(_ id: UUID) {
+        guard !isWorking, organizedSlots.contains(where: { $0.id == id }) else { return }
+        if organizedSelection.contains(id) {
+            organizedSelection.remove(id)
+        } else {
+            organizedSelection.insert(id)
+        }
+        organizedAnchorID = id
+    }
+
+    func selectAllOrganized() {
+        guard !isWorking else { return }
+        organizedSelection = Set(organizedSlots.map(\.id))
+    }
+
+    func selectNoOrganized() {
+        guard !isWorking else { return }
+        organizedSelection = []
+    }
+
+    func moveOrganized(from source: IndexSet, to destination: Int) {
+        guard action == .organize, !isWorking, result == nil else { return }
+        organizedSlots.move(fromOffsets: source, toOffset: destination)
+    }
+
+    func moveOrganizedSlot(_ id: UUID, before targetID: UUID) {
+        guard action == .organize, !isWorking, result == nil, id != targetID,
+            let sourceIndex = organizedSlots.firstIndex(where: { $0.id == id }),
+            let targetIndex = organizedSlots.firstIndex(where: { $0.id == targetID })
+        else { return }
+        let slot = organizedSlots.remove(at: sourceIndex)
+        let insertionIndex = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex
+        organizedSlots.insert(slot, at: insertionIndex)
+    }
+
+    var canMoveSelectedOrganizedEarlier: Bool {
+        guard action == .organize, !isWorking, !organizedSelection.isEmpty else { return false }
+        return organizedSlots.first.map { !organizedSelection.contains($0.id) } ?? false
+    }
+
+    var canMoveSelectedOrganizedLater: Bool {
+        guard action == .organize, !isWorking, !organizedSelection.isEmpty else { return false }
+        return organizedSlots.last.map { !organizedSelection.contains($0.id) } ?? false
+    }
+
+    func moveSelectedOrganized(by offset: Int) {
+        guard action == .organize, !isWorking, !organizedSelection.isEmpty else { return }
+        if offset < 0 {
+            for index in 1..<organizedSlots.count {
+                if organizedSelection.contains(organizedSlots[index].id),
+                    !organizedSelection.contains(organizedSlots[index - 1].id)
+                {
+                    organizedSlots.swapAt(index, index - 1)
+                }
+            }
+        } else if offset > 0 {
+            for index in stride(from: organizedSlots.count - 2, through: 0, by: -1) {
+                if organizedSelection.contains(organizedSlots[index].id),
+                    !organizedSelection.contains(organizedSlots[index + 1].id)
+                {
+                    organizedSlots.swapAt(index, index + 1)
+                }
+            }
+        }
+    }
+
+    func rotateSelectedOrganized(_ degrees: Int) {
+        guard action == .organize, !isWorking else { return }
+        for index in organizedSlots.indices where organizedSelection.contains(organizedSlots[index].id) {
+            let net = ((organizedSlots[index].turn + degrees) % 360 + 360) % 360
+            organizedSlots[index].turn = net
+        }
+    }
+
+    func toggleRemoveOrganized(_ id: UUID) {
+        guard action == .organize, !isWorking,
+            let index = organizedSlots.firstIndex(where: { $0.id == id })
+        else { return }
+        organizedSlots[index].isRemoved.toggle()
+    }
+
+    func removeSelectedOrganized() {
+        guard action == .organize, !isWorking else { return }
+        for index in organizedSlots.indices where organizedSelection.contains(organizedSlots[index].id) {
+            organizedSlots[index].isRemoved = true
+        }
+    }
+
+    func restoreAllOrganized() {
+        guard action == .organize, !isWorking else { return }
+        for index in organizedSlots.indices {
+            organizedSlots[index].isRemoved = false
+            organizedSlots[index].turn = 0
+        }
+        organizedSlots.sort { $0.sourceIndex < $1.sourceIndex }
+    }
+
+    func reverseOrganizedOrder() {
+        guard action == .organize, !isWorking else { return }
+        organizedSlots.reverse()
+    }
+
+    func organizedDescription(slot: PDFOrganizeSlot, position: Int) -> String {
+        var parts = ["Position \(position + 1), original page \(slot.sourceIndex + 1)"]
+        if organizedSelection.contains(slot.id) { parts.append("selected") }
+        if slot.isRemoved { parts.append("removed") }
+        switch slot.turn {
         case 90: parts.append("rotated 90° clockwise")
         case 180: parts.append("rotated 180°")
         case 270: parts.append("rotated 90° counterclockwise")
@@ -397,9 +597,15 @@ final class PDFToolModel {
         case .merge: operation = .merge
         case .extract: operation = .extract(pages: selection.ordered)
         case .rotate: operation = .rotate(turns)
+        case .compress:
+            operation = .compress(PDFCompressOptions(preset: compressionPreset, keepSearchableText: keepSearchableText))
+        case .ocr: operation = .ocr(ocrAccuracy)
+        case .organize: operation = .organize(organizedPlan)
         }
         let inputs = documents.map(\.url)
         let sourcePages = document?.info?.pageCount
+        let sourceBytes = document?.info?.byteSize
+        let trackCompressionSize = action == .compress
         let name = PDFOutputName.make(inputs: inputs, operation: operation)
         let session = session
         error = nil
@@ -426,7 +632,7 @@ final class PDFToolModel {
                         ) { index, identity in sourceIdentities[index] = identity }
                         defer { for input in staged { try? FileManager.default.removeItem(at: input) } }
                         let sourceDigests = try staged.map { try PDFReplacement.digest($0) }
-                        try PDFProcessor.run(
+                        let outcome = try PDFProcessor.runWithOutcome(
                             inputs: staged, output: destination, operation: operation, progress: report)
                         let info = try? PDFDocumentInspector.info(at: destination)
                         let size = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -435,7 +641,9 @@ final class PDFToolModel {
                             sourceIdentities: sourceIdentities, sourceDigests: sourceDigests,
                             outputDigest: try PDFReplacement.digest(destination))
                         return PDFResult(
-                            url: destination, pageCount: pages, byteSize: size, replacementEvidence: evidence)
+                            url: destination, pageCount: pages, byteSize: size,
+                            originalByteSize: trackCompressionSize ? sourceBytes : nil,
+                            extractedText: outcome.extractedText, replacementEvidence: evidence)
                     }
                     finished = try await withTaskCancellationHandler {
                         try await worker.value
@@ -527,9 +735,13 @@ final class PDFToolModel {
     var progressText: String {
         if isReplacing { return "Replacing…" }
         guard let progress else { return "Working…" }
+        let step = min(progress.completed + 1, progress.total)
         switch action {
         case .lock: return "Locking…"
-        default: return "Page \(min(progress.completed + 1, progress.total)) of \(progress.total)"
+        case .compress: return "Compressing page \(step) of \(progress.total)"
+        case .ocr: return "Recognizing page \(step) of \(progress.total)"
+        case .organize: return "Organizing page \(step) of \(progress.total)"
+        default: return "Page \(step) of \(progress.total)"
         }
     }
 }

@@ -55,6 +55,9 @@ extension PDFAction {
         case .merge: "Merge PDFs"
         case .extract: "Extract PDF Pages"
         case .rotate: "Rotate PDF Pages"
+        case .compress: "Compress PDF"
+        case .ocr: "OCR PDF"
+        case .organize: "Organize PDF Pages"
         }
     }
 }

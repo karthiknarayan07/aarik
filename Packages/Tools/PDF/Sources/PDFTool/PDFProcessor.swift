@@ -2,6 +2,16 @@ import Darwin
 import Foundation
 import PDFKit
 
+public struct PDFPagePlan: Sendable, Equatable, Hashable {
+    public let sourceIndex: Int
+    public let rotation: Int
+
+    public init(sourceIndex: Int, rotation: Int = 0) {
+        self.sourceIndex = sourceIndex
+        self.rotation = rotation
+    }
+}
+
 public enum PDFOperation: Sendable {
     case protect(String)
     case unlock(String)
@@ -11,6 +21,19 @@ public enum PDFOperation: Sendable {
     /// Zero-based page index to the extra turn in degrees (a multiple of 90, clockwise). Pages that net no turn
     /// are left alone.
     case rotate([Int: Int])
+    case compress(PDFCompressOptions)
+    case ocr(PDFOCRAccuracy)
+    /// Ordered sequence of pages to keep, each with an optional clockwise extra turn in degrees (multiple of 90).
+    case organize([PDFPagePlan])
+}
+
+/// Additional outputs returned by PDF operations (recognized text for OCR, original size for compression).
+public struct PDFProcessorOutcome: Sendable, Equatable {
+    public let extractedText: String?
+
+    public init(extractedText: String? = nil) {
+        self.extractedText = extractedText
+    }
 }
 
 /// How far a run has come, in whole units (pages copied or rotated; one unit for a lock).
@@ -44,10 +67,21 @@ extension PDFOperation {
         guard !result.isEmpty else { throw PDFError.pages }
         return result
     }
+
+    static func normalizedPlan(_ plan: [PDFPagePlan], pageCount: Int) throws -> [PDFPagePlan] {
+        guard !plan.isEmpty else { throw PDFError.pages }
+        return try plan.map { entry in
+            guard (0..<pageCount).contains(entry.sourceIndex), entry.rotation % 90 == 0 else {
+                throw PDFError.pages
+            }
+            let net = ((entry.rotation % 360) + 360) % 360
+            return PDFPagePlan(sourceIndex: entry.sourceIndex, rotation: net)
+        }
+    }
 }
 
 public enum PDFError: LocalizedError, Equatable {
-    case invalidInput, password, passwordRequirements, permission, pages, write, exists
+    case invalidInput, password, passwordRequirements, permission, pages, write, exists, alreadySmall
     case unsupported([PDFFeature])
     case verification(String)
 
@@ -62,6 +96,7 @@ public enum PDFError: LocalizedError, Equatable {
         case .pages: "The page range is invalid."
         case .write: "The PDF could not be saved."
         case .exists: "A file already exists at the destination."
+        case .alreadySmall: "This PDF is already smaller than a compressed copy would be."
         case .verification(let reason): "The saved PDF could not be verified (\(reason))."
         }
     }
@@ -71,7 +106,16 @@ public enum PDFProcessor {
     public static func run(
         inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void = { _ in }
     ) throws {
-        try run(inputs: inputs, output: output, operation: operation, progress: progress) {
+        _ = try runWithOutcome(inputs: inputs, output: output, operation: operation, progress: progress) {
+            try Task.checkCancellation()
+        }
+    }
+
+    @discardableResult
+    public static func runWithOutcome(
+        inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void = { _ in }
+    ) throws -> PDFProcessorOutcome {
+        try runWithOutcome(inputs: inputs, output: output, operation: operation, progress: progress) {
             try Task.checkCancellation()
         }
     }
@@ -80,6 +124,15 @@ public enum PDFProcessor {
         inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void,
         checkpoint: () throws -> Void
     ) throws {
+        _ = try runWithOutcome(
+            inputs: inputs, output: output, operation: operation, progress: progress, checkpoint: checkpoint)
+    }
+
+    @discardableResult
+    static func runWithOutcome(
+        inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void,
+        checkpoint: () throws -> Void
+    ) throws -> PDFProcessorOutcome {
         try checkpoint()
         if case .protect(let password) = operation, !PDFPasswordPolicy.isValid(password) {
             throw PDFError.passwordRequirements
@@ -108,6 +161,23 @@ public enum PDFProcessor {
             guard unsupported.isEmpty else { throw PDFError.unsupported(unsupported) }
             documents.append(document)
         }
+
+        switch operation {
+        case .compress(let options):
+            let sourceSize = Int64((try? inputs[0].resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            try PDFCompressor.compress(
+                document: documents[0], sourceByteSize: sourceSize, output: output, options: options,
+                progress: progress, checkpoint: checkpoint)
+            return PDFProcessorOutcome()
+        case .ocr(let accuracy):
+            let text = try PDFOCRProcessor.run(
+                document: documents[0], output: output, accuracy: accuracy, progress: progress,
+                checkpoint: checkpoint)
+            return PDFProcessorOutcome(extractedText: text)
+        default:
+            break
+        }
+
         let result: PDFDocument
         switch operation {
         case .merge, .extract, .unlock:
@@ -143,9 +213,28 @@ public enum PDFProcessor {
                 done += 1
                 progress(PDFProgress(completed: done, total: turns.count))
             }
+        case .organize(let requestedPlan):
+            let source = documents[0]
+            let plan = try PDFOperation.normalizedPlan(requestedPlan, pageCount: source.pageCount)
+            result = PDFDocument()
+            result.documentAttributes = source.documentAttributes
+            progress(PDFProgress(completed: 0, total: plan.count))
+            for (position, entry) in plan.enumerated() {
+                try checkpoint()
+                guard let page = source.page(at: entry.sourceIndex)?.copy() as? PDFPage else {
+                    throw PDFError.invalidInput
+                }
+                if entry.rotation != 0 {
+                    page.rotation = (page.rotation + entry.rotation) % 360
+                }
+                result.insert(page, at: result.pageCount)
+                progress(PDFProgress(completed: position + 1, total: plan.count))
+            }
         case .protect:
             result = documents[0]
             progress(PDFProgress(completed: 0, total: 1))
+        case .compress, .ocr:
+            preconditionFailure("Handled above")
         }
         var options: [PDFDocumentWriteOption: Any] = [:]
         if case .protect(let password) = operation {
@@ -170,6 +259,7 @@ public enum PDFProcessor {
             throw errno == EEXIST ? PDFError.exists : PDFError.write
         }
         if case .protect = operation { progress(PDFProgress(completed: 1, total: 1)) }
+        return PDFProcessorOutcome()
     }
 }
 

@@ -17,6 +17,9 @@ enum PDFOutputName {
         case .merge: "Merged"
         case .rotate: "Rotated"
         case .extract(let pages): extractSuffix(pages)
+        case .compress: "Compressed"
+        case .ocr: "Searchable"
+        case .organize: "Organized"
         }
     }
 

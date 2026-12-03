@@ -7,17 +7,12 @@ final class PDFCatalogTests: AppTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    func testOverviewListsTheFiveActionsAndEachOpensAnEmptyScreen() {
+    func testOverviewListsAllActionsAndEachOpensAnEmptyScreen() {
         launch()
         selectTab("Browse")
         let tool = app.buttons["tool.pdf"].firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 15), "PDF is missing from Browse")
         tool.tap()
-        let actions = ["lock", "unlock", "merge", "extract", "rotate"]
-        for id in actions {
-            XCTAssertTrue(
-                element("pdf.action.\(id)").waitForExistence(timeout: 10), "\(id) is missing from the overview")
-        }
         snap("ios-overview")
         element("pdf.action.merge").tap()
         XCTAssertTrue(app.staticTexts["Choose PDFs"].waitForExistence(timeout: 10))
@@ -26,6 +21,18 @@ final class PDFCatalogTests: AppTestCase {
         snap("ios-empty")
         goBackToOverview()
         element("pdf.action.lock").tap()
+        XCTAssertTrue(app.staticTexts["Choose a PDF"].waitForExistence(timeout: 10))
+        goBackToOverview()
+
+        let actions = ["lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize"]
+        for id in actions {
+            let row = element("pdf.action.\(id)")
+            scrollToHittable(row)
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "\(id) is missing from the overview")
+        }
+        let compress = element("pdf.action.compress")
+        if !compress.isHittable { app.swipeDown() }
+        compress.tap()
         XCTAssertTrue(app.staticTexts["Choose a PDF"].waitForExistence(timeout: 10))
     }
 

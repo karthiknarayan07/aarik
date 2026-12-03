@@ -44,6 +44,13 @@ struct PDFOutputNameTests {
             PDFOutputName.make(inputs: [input], operation: .extract(pages: [0, 2, 4, 6, 8]))
                 == "Tax Return (Selected Pages).pdf")
         #expect(PDFOutputName.make(inputs: [input], operation: .rotate([0: 90, 1: 180])) == "Tax Return (Rotated).pdf")
+        #expect(
+            PDFOutputName.make(inputs: [input], operation: .compress(PDFCompressOptions()))
+                == "Tax Return (Compressed).pdf")
+        #expect(PDFOutputName.make(inputs: [input], operation: .ocr(.accurate)) == "Tax Return (Searchable).pdf")
+        #expect(
+            PDFOutputName.make(inputs: [input], operation: .organize([PDFPagePlan(sourceIndex: 0)]))
+                == "Tax Return (Organized).pdf")
         let second = URL(filePath: "/tmp/b.pdf")
         #expect(PDFOutputName.make(inputs: [input, second], operation: .merge) == "Tax Return (Merged).pdf")
     }
@@ -164,6 +171,30 @@ struct PDFDocumentInspectorTests {
 }
 
 struct PDFPageSelectionTests {
+    @Test func alternatingSelectionUsesVisiblePageNumbers() {
+        var selection = PDFPageSelection()
+        selection.selectAlternating(count: 5, odd: true)
+        #expect(selection.ordered == [0, 2, 4])
+        selection.selectAlternating(count: 5, odd: false)
+        #expect(selection.ordered == [1, 3])
+        selection.selectAlternating(count: 0, odd: true)
+        #expect(selection.isEmpty)
+        selection.selectAlternating(count: 1, odd: false)
+        #expect(selection.isEmpty)
+    }
+
+    @Test func invertSelectsOnlyPreviouslyUnselectedPages() {
+        var selection = PDFPageSelection()
+        selection.toggle(1)
+        selection.toggle(3)
+        selection.invert(count: 5)
+        #expect(selection.ordered == [0, 2, 4])
+        selection.invert(count: 5)
+        #expect(selection.ordered == [1, 3])
+        selection.invert(count: 0)
+        #expect(selection.isEmpty)
+    }
+
     @Test func plainClickPicksOnePage() {
         var selection = PDFPageSelection()
         selection.click(2, command: false, shift: false)
@@ -221,6 +252,26 @@ struct PDFToolModelTests {
         for _ in 0..<400 where model.isWorking || model.isReading { try? await Task.sleep(for: .milliseconds(25)) }
     }
 
+    @Test func extractingEvenPagesLeavesTheOriginalUnchanged() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "Report.pdf")
+        try makePDF(at: source, pages: 5)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .extract)
+        model.add([source])
+        await settle(model)
+        model.selectAlternating(odd: false)
+        #expect(model.selection.ordered == [1, 3])
+        model.start()
+        await settle(model)
+        let result = try #require(model.result)
+        #expect(result.url.lastPathComponent == "Report (Pages 2, 4).pdf")
+        #expect(PDFDocument(url: result.url)?.pageCount == 2)
+        #expect(PDFDocument(url: source)?.pageCount == 5)
+        await workspace.cancelAllAndWait()
+    }
+
     @Test func extractingScatteredPagesKeepsThemInDocumentOrder() async throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -250,6 +301,32 @@ struct PDFToolModelTests {
         }
         #expect(!FileManager.default.fileExists(atPath: result.url.path))
         #expect(model.documents.isEmpty && model.selection.isEmpty)
+    }
+
+    @Test func resettingSelectedRotationsPreservesOtherChanges() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "Scan.pdf")
+        try makePDF(at: source, pages: 3)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .rotate)
+        model.add([source])
+        await settle(model)
+        model.selectAll()
+        #expect(!model.canResetSelectedRotations)
+        model.turn(90)
+        #expect(model.canResetSelectedRotations)
+        model.click(1, command: false, shift: false)
+        model.resetSelectedRotations()
+        #expect(model.turns == [0: 90, 2: 90])
+        #expect(!model.canResetSelectedRotations)
+        model.start()
+        await settle(model)
+        let result = try #require(model.result)
+        let output = try #require(PDFDocument(url: result.url))
+        #expect((0..<3).map { output.page(at: $0)?.rotation } == [90, 0, 90])
+        #expect((0..<3).map { PDFDocument(url: source)?.page(at: $0)?.rotation } == [0, 0, 0])
+        await workspace.cancelAllAndWait()
     }
 
     @Test func rotatingTurnsOnlyThePagesThatChanged() async throws {
@@ -489,5 +566,109 @@ struct PDFToolModelTests {
         #expect(workspace.model(for: .extract).selection.count == 2)
         #expect(workspace.model(for: .rotate).selection.isEmpty)
         #expect(workspace.model(for: .lock).documents.isEmpty)
+    }
+
+    @Test func organizingPagesReordersRotatesRemovesAndSavesCleanly() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "Deck.pdf")
+        try makePDF(at: source, pages: 3)
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+        let model = workspace.model(for: .organize)
+        model.add([source])
+        await settle(model)
+
+        #expect(model.organizedSlots.count == 3)
+        #expect(!model.canStart, "no changes made yet")
+
+        model.reverseOrganizedOrder()
+        #expect(model.organizedSlots.map(\.sourceIndex) == [2, 1, 0])
+        #expect(model.canStart)
+
+        let middleID = model.organizedSlots[1].id
+        model.toggleRemoveOrganized(middleID)
+        #expect(model.keptOrganizedCount == 2)
+
+        let firstID = model.organizedSlots[0].id
+        model.toggleOrganizedSelection(firstID)
+        model.rotateSelectedOrganized(90)
+        #expect(model.turnedOrganizedCount == 1)
+
+        model.start()
+        await settle(model)
+        let result = try #require(model.result)
+        #expect(result.pageCount == 2)
+        let saved = try #require(PDFDocument(url: result.url))
+        #expect(saved.pageCount == 2)
+        #expect(saved.page(at: 0)?.rotation == 90)
+        await workspace.cancelAllAndWait()
+    }
+
+    @Test func modelRecordsOriginalByteSizeOnCompressAndTextOnOCR() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let scan = dir.appending(path: "Scan.pdf")
+
+        // Build a raster PDF large enough to compress (noisy photo-like region + crisp header text for OCR).
+        let width = 1600
+        let height = 2000
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<1400 {
+            for x in 0..<width {
+                let offset = (y * width + x) * 4
+                pixels[offset] = UInt8((x * 7 + y * 13) % 256)
+                pixels[offset + 1] = UInt8((x * 3 + y * 19) % 256)
+                pixels[offset + 2] = UInt8((x * 11 + y * 5) % 256)
+                pixels[offset + 3] = 255
+            }
+        }
+        let bitmap = try pixels.withUnsafeMutableBytes { bytes -> CGContext in
+            try #require(
+                CGContext(
+                    data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        }
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 96, nil)
+        let attributed = NSAttributedString(
+            string: "RECEIPT 9876",
+            attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(
+                    red: 0, green: 0, blue: 0, alpha: 1),
+            ])
+        bitmap.textPosition = CGPoint(x: 100, y: 1650)
+        CTLineDraw(CTLineCreateWithAttributedString(attributed), bitmap)
+        let cgImage = try #require(bitmap.makeImage())
+
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let writer = try #require(CGContext(scan as CFURL, mediaBox: &box, nil))
+        writer.beginPDFPage(nil)
+        writer.draw(cgImage, in: box)
+        writer.endPDFPage()
+        writer.closePDF()
+
+        let (workspace, _) = makeWorkspace(root: dir.appending(path: "work"))
+
+        let compress = workspace.model(for: .compress)
+        compress.add([scan])
+        await settle(compress)
+        compress.compressionPreset = .smaller
+        compress.start()
+        await settle(compress)
+        let compressedResult = try #require(compress.result)
+        let originalBytes = try #require(compressedResult.originalByteSize)
+        #expect(compressedResult.byteSize < originalBytes)
+
+        let ocr = workspace.model(for: .ocr)
+        ocr.add([scan])
+        await settle(ocr)
+        ocr.start()
+        await settle(ocr)
+        let ocrResult = try #require(ocr.result)
+        let text = try #require(ocrResult.extractedText)
+        #expect(text.localizedCaseInsensitiveContains("RECEIPT"))
+
+        await workspace.cancelAllAndWait()
     }
 }

@@ -125,6 +125,9 @@ struct PDFActionContent: View {
         case .lock, .unlock: passwordForm
         case .merge: mergeList
         case .extract, .rotate: pageScroll
+        case .compress: compressForm
+        case .ocr: ocrForm
+        case .organize: organizeScroll
         }
     }
 
@@ -224,6 +227,85 @@ struct PDFActionContent: View {
         #endif
     }
 
+    private var compressForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section {
+                Picker("Quality", selection: $model.compressionPreset) {
+                    ForEach(PDFCompressionPreset.allCases) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text(model.compressionPreset.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Toggle("Keep Existing Searchable Text", isOn: $model.keepSearchableText)
+            } header: {
+                Text("Compression")
+            } footer: {
+                Text("Downsamples embedded images and pages offline. If a PDF is already smaller, no copy is written.")
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var ocrForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section {
+                Picker("Recognition", selection: $model.ocrAccuracy) {
+                    ForEach(PDFOCRAccuracy.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text(model.ocrAccuracy.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Text Recognition")
+            } footer: {
+                Text(
+                    "Recognizes text on your device with Apple Vision and adds a selectable, searchable text layer without altering page visuals."
+                )
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var organizeScroll: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                noticeRow
+                #if !os(macOS)
+                    if model.document?.info?.isUsable == true {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack { PDFOrganizeButtons(model: model) }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                #endif
+                if let item = model.document, item.info?.isUsable == true {
+                    PDFOrganizeGrid(model: model, item: item)
+                } else if model.isReading {
+                    ProgressView("Reading the PDF…").frame(maxWidth: .infinity).padding(.top, 40)
+                }
+                PDFAboutNote(model: model)
+            }
+            .padding()
+        }
+    }
+
     private var pageScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -260,6 +342,16 @@ struct PDFActionContent: View {
     }
 
     private var selectionText: String? {
+        if model.action == .organize, model.pageCount > 0 {
+            var parts = ["\(model.keptOrganizedCount) of \(model.pageCount) pages kept"]
+            if model.turnedOrganizedCount > 0 {
+                parts.append("\(model.turnedOrganizedCount) turned")
+            }
+            if !model.organizedSelection.isEmpty {
+                parts.append("\(model.organizedSelection.count) selected")
+            }
+            return parts.joined(separator: " · ")
+        }
         guard model.action.usesPages, model.pageCount > 0 else { return nil }
         let base = "\(model.selection.count) of \(model.pageCount) pages selected"
         if model.action == .rotate, !model.turns.isEmpty { return base + " · \(model.turns.count) turned" }
@@ -308,9 +400,28 @@ struct PDFActionContent: View {
                         .keyboardShortcut("a")
                         .disabled(model.isWorking)
                 }
+                ToolbarItem {
+                    Button("Invert Selection", systemImage: "circle.lefthalf.filled") { model.invertSelection() }
+                        .disabled(model.isWorking)
+                }
+                ToolbarItem {
+                    Menu("Select Pages", systemImage: "checklist") {
+                        Button("Select Odd Pages") { model.selectAlternating(odd: true) }
+                        Button("Select Even Pages") { model.selectAlternating(odd: false) }
+                        Button("Select None") { model.selectNone() }
+                    }
+                    .disabled(model.isWorking)
+                }
                 if model.action == .rotate {
                     ToolbarItemGroup { PDFRotateButtons(model: model) }
                 }
+            } else if model.action == .organize, model.pageCount > 0, model.result == nil {
+                ToolbarItem {
+                    Button("Select All", systemImage: "checkmark.circle") { model.selectAllOrganized() }
+                        .keyboardShortcut("a")
+                        .disabled(model.isWorking)
+                }
+                ToolbarItemGroup { PDFOrganizeButtons(model: model) }
             }
         #else
             if model.action.usesPages, model.pageCount > 0, model.result == nil {
@@ -318,6 +429,21 @@ struct PDFActionContent: View {
                     Menu("Select", systemImage: "checkmark.circle") {
                         Button("Select All") { model.selectAll() }
                         Button("Select None") { model.selectNone() }
+                        Button("Invert Selection") { model.invertSelection() }
+                        Button("Select Odd Pages") { model.selectAlternating(odd: true) }
+                        Button("Select Even Pages") { model.selectAlternating(odd: false) }
+                    }
+                    .disabled(model.isWorking)
+                }
+            } else if model.action == .organize, model.pageCount > 0, model.result == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("Pages", systemImage: "ellipsis.circle") {
+                        Button("Select All") { model.selectAllOrganized() }
+                        Button("Select None") { model.selectNoOrganized() }
+                        Divider()
+                        Button("Reverse Order") { model.reverseOrganizedOrder() }
+                        Button("Restore All") { model.restoreAllOrganized() }
+                            .disabled(!model.hasOrganizeChanges)
                     }
                     .disabled(model.isWorking)
                 }

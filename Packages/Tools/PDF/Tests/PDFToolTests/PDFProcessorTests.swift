@@ -442,4 +442,200 @@ struct PDFProcessorTests {
         try PDFProcessor.run(inputs: [source], output: locked, operation: .protect("secret")) { lockLog.add($0) }
         #expect(lockLog.values == [PDFProgress(completed: 0, total: 1), PDFProgress(completed: 1, total: 1)])
     }
+
+    @Test func compressShrinksImageHeavyPDFAndPreservesMetadataAndText() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "heavy.pdf")
+
+        // Create a large high-resolution noisy image PDF so compression achieves substantial savings.
+        let imageWidth = 1800
+        let imageHeight = 2400
+        var pixels = [UInt8](repeating: 255, count: imageWidth * imageHeight * 4)
+        for y in 0..<imageHeight {
+            for x in 0..<imageWidth {
+                let offset = (y * imageWidth + x) * 4
+                pixels[offset] = UInt8((x * 7 + y * 13) % 256)
+                pixels[offset + 1] = UInt8((x * 3 + y * 19) % 256)
+                pixels[offset + 2] = UInt8((x * 11 + y * 5) % 256)
+                pixels[offset + 3] = 255
+            }
+        }
+        let image = try pixels.withUnsafeMutableBytes { bytes -> CGImage in
+            let context = try #require(
+                CGContext(
+                    data: bytes.baseAddress, width: imageWidth, height: imageHeight, bitsPerComponent: 8,
+                    bytesPerRow: imageWidth * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            return try #require(context.makeImage())
+        }
+
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let auxInfo: [CFString: Any] = [
+            kCGPDFContextTitle: "Annual Scan",
+            kCGPDFContextAuthor: "Alex",
+        ]
+        let writer = try #require(CGContext(source as CFURL, mediaBox: &box, auxInfo as CFDictionary))
+        writer.beginPDFPage(nil)
+        writer.draw(image, in: box)
+        let font = CTFontCreateWithName("Helvetica" as CFString, 18, nil)
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(
+                string: "Searchable Invoice Header",
+                attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+        writer.textPosition = CGPoint(x: 40, y: 700)
+        CTLineDraw(line, writer)
+        writer.endPDFPage()
+        writer.beginPDFPage(nil)
+        writer.draw(image, in: box)
+        writer.endPDFPage()
+        writer.closePDF()
+
+        // Rotate page 2 to verify rotation survives compression.
+        let rotatedSource = dir.appending(path: "heavy-rotated.pdf")
+        let loaded = try #require(PDFDocument(url: source))
+        loaded.page(at: 1)?.rotation = 90
+        #expect(loaded.write(to: rotatedSource))
+
+        let sourceSize = Int64((try rotatedSource.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let output = dir.appending(path: "compressed.pdf")
+        try PDFProcessor.run(
+            inputs: [rotatedSource], output: output,
+            operation: .compress(PDFCompressOptions(preset: .smaller, keepSearchableText: true)))
+        let outputSize = Int64((try output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        #expect(outputSize < sourceSize)
+        #expect(outputSize * 2 < sourceSize, "Expected >50% size reduction on uncompressed raster scan")
+
+        let result = try #require(PDFDocument(url: output))
+        #expect(result.pageCount == 2)
+        #expect(result.page(at: 0)?.rotation == 0)
+        #expect(result.page(at: 1)?.rotation == 90)
+        #expect(result.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "Annual Scan")
+        #expect(result.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String == "Alex")
+        let pageText = result.page(at: 0)?.string ?? ""
+        #expect(pageText.contains("Searchable Invoice Header"))
+    }
+
+    @Test func compressRefusesAlreadyMinimalPDFWithoutWritingOutput() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try makeSource(pages: 1, in: dir)
+        let output = dir.appending(path: "compressed.pdf")
+        #expect(throws: PDFError.alreadySmall) {
+            try PDFProcessor.run(
+                inputs: [source], output: output, operation: .compress(PDFCompressOptions(preset: .high)))
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+
+    @Test func ocrAddsSearchableTextLayerToBitmapOnlyPDF() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "scan.pdf")
+        let output = dir.appending(path: "searchable.pdf")
+
+        // Render high-contrast text into an off-screen CGImage so the source PDF has zero text objects.
+        let width = 1200
+        let height = 400
+        let bitmap = try #require(
+            CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        bitmap.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 72, nil)
+        let attributed = NSAttributedString(
+            string: "INVOICE 2026 TOTAL",
+            attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(
+                    red: 0, green: 0, blue: 0, alpha: 1),
+            ])
+        bitmap.textPosition = CGPoint(x: 60, y: 170)
+        CTLineDraw(CTLineCreateWithAttributedString(attributed), bitmap)
+        let cgImage = try #require(bitmap.makeImage())
+
+        var box = CGRect(x: 0, y: 0, width: 600, height: 200)
+        let writer = try #require(CGContext(source as CFURL, mediaBox: &box, nil))
+        writer.beginPDFPage(nil)
+        writer.draw(cgImage, in: box)
+        writer.endPDFPage()
+        writer.closePDF()
+
+        let beforeText =
+            PDFDocument(url: source)?.page(at: 0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        #expect(beforeText.isEmpty, "Source bitmap PDF should have no embedded text layer before OCR")
+
+        let outcome = try PDFProcessor.runWithOutcome(inputs: [source], output: output, operation: .ocr(.accurate))
+        let recognized = try #require(outcome.extractedText)
+        #expect(recognized.localizedCaseInsensitiveContains("INVOICE"))
+        #expect(recognized.localizedCaseInsensitiveContains("2026"))
+
+        let resultDoc = try #require(PDFDocument(url: output))
+        #expect(resultDoc.pageCount == 1)
+        let embedded = resultDoc.page(at: 0)?.string ?? ""
+        #expect(embedded.localizedCaseInsensitiveContains("INVOICE"))
+        #expect(embedded.localizedCaseInsensitiveContains("2026"))
+    }
+
+    @Test func organizeReordersDeletesAndRotatesPages() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "three.pdf")
+        var box = CGRect(x: 0, y: 0, width: 300, height: 300)
+        let writer = try #require(CGContext(source as CFURL, mediaBox: &box, nil))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 18, nil)
+        for label in ["First Page", "Second Page", "Third Page"] {
+            writer.beginPDFPage(nil)
+            let line = CTLineCreateWithAttributedString(
+                NSAttributedString(
+                    string: label, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+            writer.textPosition = CGPoint(x: 20, y: 150)
+            CTLineDraw(line, writer)
+            writer.endPDFPage()
+        }
+        writer.closePDF()
+
+        let output = dir.appending(path: "organized.pdf")
+        try PDFProcessor.run(
+            inputs: [source], output: output,
+            operation: .organize([
+                PDFPagePlan(sourceIndex: 2, rotation: 90),
+                PDFPagePlan(sourceIndex: 0, rotation: -90),
+            ]))
+        let result = try #require(PDFDocument(url: output))
+        #expect(result.pageCount == 2)
+        #expect(result.page(at: 0)?.string?.contains("Third Page") == true)
+        #expect(result.page(at: 0)?.rotation == 90)
+        #expect(result.page(at: 1)?.string?.contains("First Page") == true)
+        #expect(result.page(at: 1)?.rotation == 270)
+
+        for badPlan in [[], [PDFPagePlan(sourceIndex: 5)], [PDFPagePlan(sourceIndex: 0, rotation: 45)]] {
+            let badOut = dir.appending(path: "\(UUID().uuidString).pdf")
+            #expect(throws: PDFError.pages) {
+                try PDFProcessor.run(inputs: [source], output: badOut, operation: .organize(badPlan))
+            }
+            #expect(!FileManager.default.fileExists(atPath: badOut.path))
+        }
+    }
+
+    @Test func cancellationDuringNewOperationsCleansUpPartials() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try makeSource(pages: 2, in: dir)
+        let operations: [PDFOperation] = [
+            .ocr(.fast),
+            .organize([PDFPagePlan(sourceIndex: 1), PDFPagePlan(sourceIndex: 0)]),
+        ]
+        for op in operations {
+            let output = dir.appending(path: "\(UUID().uuidString).pdf")
+            #expect(throws: CancellationError.self) {
+                try PDFProcessor.run(inputs: [source], output: output, operation: op, progress: { _ in }) {
+                    throw CancellationError()
+                }
+            }
+            #expect(!FileManager.default.fileExists(atPath: output.path))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["source.pdf"])
+    }
 }

@@ -36,6 +36,16 @@ struct PDFPageSelection: Equatable {
         anchor = nil
     }
 
+    mutating func invert(count: Int) {
+        selected = Set(0..<max(count, 0)).subtracting(selected)
+        anchor = nil
+    }
+
+    mutating func selectAlternating(count: Int, odd: Bool) {
+        selected = Set((0..<max(count, 0)).filter { $0.isMultiple(of: 2) == odd })
+        anchor = nil
+    }
+
     mutating func clear() {
         selected = []
         anchor = nil

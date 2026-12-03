@@ -31,14 +31,24 @@ struct DocumentToolTests {
     }
 
     @Test func everyActionHasAColourfulSymbolAndASidebarPage() {
-        #expect(PDFAction.allCases.map(\.id) == ["lock", "unlock", "merge", "extract", "rotate"])
+        #expect(
+            PDFAction.allCases.map(\.id) == [
+                "lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize",
+            ])
         #expect(
             PDFAction.allCases.map(\.systemImage) == [
                 "lock.fill", "lock.open.fill", "doc.on.doc.fill", "doc.badge.plus", "rotate.right.fill",
+                "arrow.down.circle.fill", "doc.text.viewfinder", "square.grid.2x2.fill",
             ])
-        #expect(PDFAction.allCases.map(\.title) == ["Lock", "Unlock", "Merge", "Extract Pages", "Rotate Pages"])
+        #expect(
+            PDFAction.allCases.map(\.title) == [
+                "Lock", "Unlock", "Merge", "Extract Pages", "Rotate Pages", "Compress", "OCR & Text", "Organize Pages",
+            ])
         #expect(PDFAction.extract.sidebarPage.id == "extract")
         #expect(PDFAction.extract.primaryTitle(documents: 1, pages: 1) == "Extract 1 Page")
         #expect(PDFAction.merge.primaryTitle(documents: 3, pages: 0) == "Merge 3 PDFs")
+        #expect(PDFAction.compress.primaryTitle(documents: 1, pages: 0) == "Compress PDF")
+        #expect(PDFAction.ocr.primaryTitle(documents: 1, pages: 0) == "Run OCR")
+        #expect(PDFAction.organize.primaryTitle(documents: 1, pages: 2) == "Save 2 Pages")
     }
 }

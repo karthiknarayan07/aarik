@@ -7,6 +7,33 @@ enum PDFVerification {
     }
 
     static func mismatch(_ expected: PDFDocument, _ actual: PDFDocument) -> String? {
+        if let base = structuralMismatch(expected: expected, actual: actual) { return base }
+        for index in 0..<expected.pageCount {
+            guard let before = expected.page(at: index), let after = actual.page(at: index) else {
+                return "page access"
+            }
+            guard before.string == after.string else { return "page text" }
+        }
+        return nil
+    }
+
+    static func mismatchCompressed(expected: PDFDocument, actual: PDFDocument) -> String? {
+        structuralMismatch(expected: expected, actual: actual)
+    }
+
+    static func mismatchOCR(expected: PDFDocument, actual: PDFDocument, expectedNonEmptyText: Bool) -> String? {
+        if let base = structuralMismatch(expected: expected, actual: actual) { return base }
+        if expectedNonEmptyText {
+            let hasAnyText = (0..<actual.pageCount).contains {
+                let text = actual.page(at: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return !text.isEmpty
+            }
+            guard hasAnyText else { return "recognized text layer" }
+        }
+        return nil
+    }
+
+    private static func structuralMismatch(expected: PDFDocument, actual: PDFDocument) -> String? {
         guard expected.pageCount == actual.pageCount else { return "page count" }
         let attributes: [PDFDocumentAttribute] = [
             .titleAttribute, .authorAttribute, .subjectAttribute, .creatorAttribute, .keywordsAttribute,
@@ -23,7 +50,6 @@ enum PDFVerification {
                 return "page access"
             }
             guard before.rotation == after.rotation else { return "page rotation" }
-            guard before.string == after.string else { return "page text" }
             for box in boxes {
                 let a = before.bounds(for: box)
                 let b = after.bounds(for: box)

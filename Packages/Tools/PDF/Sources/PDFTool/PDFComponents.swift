@@ -1,3 +1,4 @@
+import AppCore
 import SwiftUI
 
 #if canImport(AppKit)
@@ -161,6 +162,156 @@ struct PDFRotateButtons: View {
         Button("Rotate Right", systemImage: "rotate.right") { model.turn(90) }
             .keyboardShortcut("r")
             .disabled(model.selection.isEmpty || model.isWorking)
+        Button("Reset Rotation", systemImage: "arrow.uturn.backward") { model.resetSelectedRotations() }
+            #if os(iOS)
+                .labelStyle(.iconOnly)
+            #endif
+            .disabled(!model.canResetSelectedRotations)
+    }
+}
+
+/// Visual page organizer grid: select, drag to reorder, rotate or remove pages.
+struct PDFOrganizeGrid: View {
+    let model: PDFToolModel
+    let item: PDFDocumentItem
+    #if os(macOS)
+        private let side: CGFloat = 112
+    #else
+        @ScaledMetric(relativeTo: .body) private var side: CGFloat = 92
+    #endif
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: side + 28), spacing: 12)], spacing: 12) {
+            ForEach(Array(model.organizedSlots.enumerated()), id: \.element.id) { position, slot in
+                PDFOrganizeCell(model: model, url: item.url, slot: slot, position: position, side: side)
+            }
+        }
+        .accessibilityIdentifier("pdf.organize.pages")
+    }
+}
+
+struct PDFOrganizeCell: View {
+    let model: PDFToolModel
+    let url: URL
+    let slot: PDFOrganizeSlot
+    let position: Int
+    let side: CGFloat
+    @State private var isDropTargeted = false
+
+    var body: some View {
+        let selected = model.organizedSelection.contains(slot.id)
+        let tint = model.action.color
+        VStack(spacing: 6) {
+            Button {
+                #if os(macOS)
+                    let flags = NSEvent.modifierFlags
+                    model.clickOrganized(slot.id, command: flags.contains(.command), shift: flags.contains(.shift))
+                #else
+                    model.toggleOrganizedSelection(slot.id)
+                #endif
+            } label: {
+                PDFThumbnailView(
+                    cache: model.thumbnails, url: url, page: slot.sourceIndex, side: side, turn: slot.turn
+                )
+                .opacity(slot.isRemoved ? 0.3 : 1)
+                .padding(8)
+                .background(selected ? tint.opacity(0.16) : Color.clear, in: .rect(cornerRadius: 12))
+                .overlay {
+                    if isDropTargeted {
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(
+                            .primary, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    } else if selected {
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(tint, lineWidth: 3)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, tint)
+                            .font(.title3)
+                            .padding(4)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if slot.turn != 0 && !slot.isRemoved {
+                        Label("\(slot.turn)°", systemImage: "rotate.right")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.regularMaterial, in: .capsule)
+                            .padding(6)
+                    }
+                }
+                .overlay {
+                    if slot.isRemoved {
+                        Image(systemName: "trash.slash.fill")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .draggable(slot.id.uuidString)
+            .dropDestination(for: String.self) { items, _ in
+                guard let raw = items.first, let sourceID = UUID(uuidString: raw) else { return false }
+                model.moveOrganizedSlot(sourceID, before: slot.id)
+                return true
+            } isTargeted: {
+                isDropTargeted = $0
+            }
+            .contextMenu {
+                Button(
+                    slot.isRemoved ? "Restore Page" : "Remove Page",
+                    systemImage: slot.isRemoved ? "arrow.uturn.backward" : "trash"
+                ) {
+                    model.toggleRemoveOrganized(slot.id)
+                }
+            }
+
+            HStack(spacing: 4) {
+                Text(
+                    slot.sourceIndex == position
+                        ? "\(slot.sourceIndex + 1)" : "\(position + 1) (was \(slot.sourceIndex + 1))"
+                )
+                .font(.caption)
+                .foregroundStyle(slot.isRemoved ? .tertiary : .secondary)
+                .strikethrough(slot.isRemoved)
+                Button {
+                    model.toggleRemoveOrganized(slot.id)
+                } label: {
+                    Image(systemName: slot.isRemoved ? "arrow.uturn.backward.circle" : "xmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(slot.isRemoved ? tint : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    slot.isRemoved ? "Restore page \(slot.sourceIndex + 1)" : "Remove page \(slot.sourceIndex + 1)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(model.organizedDescription(slot: slot, position: position))
+        .accessibilityIdentifier("pdf.organize.page.\(slot.sourceIndex + 1)")
+    }
+}
+
+struct PDFOrganizeButtons: View {
+    let model: PDFToolModel
+
+    var body: some View {
+        Button("Move Earlier", systemImage: "arrow.left") { model.moveSelectedOrganized(by: -1) }
+            .disabled(!model.canMoveSelectedOrganizedEarlier)
+        Button("Move Later", systemImage: "arrow.right") { model.moveSelectedOrganized(by: 1) }
+            .disabled(!model.canMoveSelectedOrganizedLater)
+        Button("Rotate Left", systemImage: "rotate.left") { model.rotateSelectedOrganized(-90) }
+            .disabled(model.organizedSelection.isEmpty || model.isWorking)
+        Button("Rotate Right", systemImage: "rotate.right") { model.rotateSelectedOrganized(90) }
+            .disabled(model.organizedSelection.isEmpty || model.isWorking)
+        Button("Remove", systemImage: "trash") { model.removeSelectedOrganized() }
+            .disabled(model.organizedSelection.isEmpty || model.isWorking)
+        Button("Reverse Order", systemImage: "arrow.up.arrow.down") { model.reverseOrganizedOrder() }
+            .disabled(model.pageCount < 2 || model.isWorking)
+        Button("Restore All", systemImage: "arrow.uturn.backward") { model.restoreAllOrganized() }
+            .disabled(!model.hasOrganizeChanges || model.isWorking)
     }
 }
 
@@ -192,6 +343,20 @@ struct PDFResultCard: View {
     var preview: () -> Void
     @State private var replacement: PDFDocumentItem?
     @State private var isConfirmingReplacement = false
+    @State private var didCopyText = false
+
+    private var savingsSummary: String? {
+        guard let original = result.originalByteSize, original > 0, result.byteSize < original else { return nil }
+        let percent = Int(((Double(original - result.byteSize) / Double(original)) * 100).rounded())
+        let beforeText = original.formatted(.byteCount(style: .file))
+        let afterText = result.byteSize.formatted(.byteCount(style: .file))
+        return "\(beforeText) → \(afterText) · \(percent)% smaller"
+    }
+
+    private var recognizedWordCount: Int {
+        guard let text = result.extractedText, !text.isEmpty else { return 0 }
+        return text.split(whereSeparator: \.isWhitespace).count
+    }
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -201,6 +366,21 @@ struct PDFResultCard: View {
                     Text(result.url.lastPathComponent).font(.headline).lineLimit(2)
                     Text(pdfDetail(pageCount: result.pageCount, byteSize: result.byteSize))
                         .font(.subheadline).foregroundStyle(.secondary)
+                    if let savingsSummary {
+                        Text(savingsSummary)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.teal)
+                            .monospacedDigit()
+                    }
+                    if result.extractedText != nil {
+                        Text(
+                            recognizedWordCount == 0
+                                ? "No text recognized in this PDF."
+                                : "\(recognizedWordCount) \(recognizedWordCount == 1 ? "word" : "words") recognized offline"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
                 }
             }
             Label(
@@ -264,6 +444,14 @@ struct PDFResultCard: View {
 
     @ViewBuilder private func others<Style: LabelStyle>(_ style: Style) -> some View {
         Group {
+            if let text = result.extractedText, !text.isEmpty {
+                Button(
+                    didCopyText ? "Copied" : "Copy Text", systemImage: didCopyText ? "checkmark" : "doc.on.clipboard"
+                ) {
+                    SystemPasteboard().copy(text: text)
+                    didCopyText = true
+                }
+            }
             ShareLink(item: result.url) { Label("Share", systemImage: "square.and.arrow.up") }
             Button("Quick Look", systemImage: "eye", action: preview)
             if !model.replaceableDocuments.isEmpty {

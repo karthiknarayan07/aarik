@@ -1,10 +1,10 @@
 import AppCore
 import SwiftUI
 
-/// The five things the PDF tool does. Each is also a destination: a sidebar row on the Mac, a row of the overview
+/// The actions the PDF tool does. Each is also a destination: a sidebar row on the Mac, a row of the overview
 /// on the iPhone.
 public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
-    case lock, unlock, merge, extract, rotate
+    case lock, unlock, merge, extract, rotate, compress, ocr, organize
 
     public var id: String { rawValue }
 
@@ -15,6 +15,9 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .merge: "Merge"
         case .extract: "Extract Pages"
         case .rotate: "Rotate Pages"
+        case .compress: "Compress"
+        case .ocr: "OCR & Text"
+        case .organize: "Organize Pages"
         }
     }
 
@@ -25,6 +28,9 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .merge: "doc.on.doc.fill"
         case .extract: "doc.badge.plus"
         case .rotate: "rotate.right.fill"
+        case .compress: "arrow.down.circle.fill"
+        case .ocr: "doc.text.viewfinder"
+        case .organize: "square.grid.2x2.fill"
         }
     }
 
@@ -35,6 +41,9 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .merge: .orange
         case .extract: .purple
         case .rotate: .pink
+        case .compress: .teal
+        case .ocr: .indigo
+        case .organize: .red
         }
     }
 
@@ -45,6 +54,9 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .merge: "Combine PDFs in the order you choose"
         case .extract: "Make a new PDF from selected pages"
         case .rotate: "Turn pages that are sideways or upside down"
+        case .compress: "Shrink large or scanned PDFs for email and uploads"
+        case .ocr: "Make scanned PDFs searchable and copy their text"
+        case .organize: "Reorder, remove and rotate pages in one PDF"
         }
     }
 
@@ -66,6 +78,9 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .merge: "Pick two or more PDFs, then put them in order."
         case .extract: "Pick a PDF, then choose the pages to keep."
         case .rotate: "Pick a PDF, then turn the pages that need it."
+        case .compress: "Pick a PDF to shrink its file size. A new copy is made."
+        case .ocr: "Pick a PDF to recognize text on your device. A searchable copy is made."
+        case .organize: "Pick a PDF, then reorder, remove or turn its pages."
         }
     }
 
@@ -77,6 +92,9 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .merge: "Merge \(max(documents, 2)) PDFs"
         case .extract: "Extract \(pages) \(pages == 1 ? "Page" : "Pages")"
         case .rotate: "Rotate \(pages) \(pages == 1 ? "Page" : "Pages")"
+        case .compress: "Compress PDF"
+        case .ocr: "Run OCR"
+        case .organize: "Save \(pages) \(pages == 1 ? "Page" : "Pages")"
         }
     }
 
@@ -88,6 +106,9 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .merge: "Merged copy ready. The originals are unchanged."
         case .extract: "Extracted copy ready. The original is unchanged."
         case .rotate: "Rotated copy ready. The original is unchanged."
+        case .compress: "Compressed copy ready. The original is unchanged."
+        case .ocr: "Searchable copy ready. The original is unchanged."
+        case .organize: "Organized copy ready. The original is unchanged."
         }
     }
 }
