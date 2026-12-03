@@ -228,7 +228,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard !isTerminating else { return .terminateLater }
         // Work under way: ask first, unless the system is logging out or restarting. The running job and the rest of
         // the queue are saved as queued below and continue next launch.
-        let hasIndependentWork = shell.pdf.hasWork || shell.audio.hasWork || shell.metadata.hasWork
+        let hasIndependentWork =
+            shell.pdf.hasWork || shell.audio.hasWork || shell.metadata.hasWork || shell.cleaner.hasWork
         if QuitPolicy.needsConfirmation(
             jobs: shell.services.jobs, isQueuePaused: shell.services.queuePause.isPaused,
             isSessionEnding: QuitConfirmation.isSessionEnding, hasIndependentWork: hasIndependentWork)
@@ -246,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             await shell.pdf.cancelAllAndWait()
             await shell.audio.cancelAllAndWait()
             await shell.metadata.cancelAllAndWait()
+            await shell.cleaner.cancelAllAndWait()
             await shell.prepareForTermination()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

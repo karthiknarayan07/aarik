@@ -1,6 +1,7 @@
 import AppCore
 import AppServices
 import AudioTool
+import CleanerTool
 import Convert
 import ConvertUI
 import Foundation
@@ -51,16 +52,18 @@ final class IOSShell {
         self.services = services
         self.convert = convert
         let tools = ToolRegistry.tools(
-            for: .iOS, from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool()])
+            for: .iOS, from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool()])
         let offered = Set(tools.map(\.id))
         self.tools = tools
         let audioWorkspace = AudioWorkspace(assistantClient: services.assistantClient)
         let metadataWorkspace = MetadataWorkspace()
+        let cleanerWorkspace = CleanerWorkspace()
         self.scenes = [
             AnyIOSToolScene(ConvertIOSScene(model: convert)),
             AnyIOSToolScene(PDFIOSScene()),
             AnyIOSToolScene(AudioIOSScene(workspace: audioWorkspace)),
             AnyIOSToolScene(MetadataIOSScene(workspace: metadataWorkspace)),
+            AnyIOSToolScene(CleanerIOSScene(workspace: cleanerWorkspace)),
         ].filter {
             offered.contains($0.id)
         }

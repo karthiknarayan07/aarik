@@ -10,6 +10,7 @@
 		B2000000000000000000010D /* PDFTool in Frameworks */ = {isa = PBXBuildFile; productRef = B2000000000000000000020D /* PDFTool */; };
 		B2000000000000000000010E /* AudioTool in Frameworks */ = {isa = PBXBuildFile; productRef = B2000000000000000000020E /* AudioTool */; };
 		B2000000000000000000010F /* MetadataTool in Frameworks */ = {isa = PBXBuildFile; productRef = B2000000000000000000020F /* MetadataTool */; };
+		B2000000000000000000011A /* CleanerTool in Frameworks */ = {isa = PBXBuildFile; productRef = B2000000000000000000021A /* CleanerTool */; };
 		B20000000000000000000071 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B20000000000000000000031 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B20000000000000000000072 /* Widgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B20000000000000000000032 /* Widgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B20000000000000000000412 /* ConvertActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000410 /* ConvertActivityAttributes.swift */; };
@@ -159,6 +160,7 @@
 				B2000000000000000000010D /* PDFTool in Frameworks */,
 				B2000000000000000000010E /* AudioTool in Frameworks */,
 				B2000000000000000000010F /* MetadataTool in Frameworks */,
+				B2000000000000000000011A /* CleanerTool in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -277,6 +279,7 @@
 				B2000000000000000000020D /* PDFTool */,
 				B2000000000000000000020E /* AudioTool */,
 				B2000000000000000000020F /* MetadataTool */,
+				B2000000000000000000021A /* CleanerTool */,
 			);
 			productName = App;
 			productReference = B20000000000000000000030 /* App.app */;
@@ -418,6 +421,7 @@
 				B20000000000000000000303 /* XCLocalSwiftPackageReference "../../Packages/Tools/PDF" */,
 				B20000000000000000000304 /* XCLocalSwiftPackageReference "../../Packages/Tools/Audio" */,
 				B20000000000000000000305 /* XCLocalSwiftPackageReference "../../Packages/Tools/Metadata" */,
+				B20000000000000000000306 /* XCLocalSwiftPackageReference "../../Packages/Tools/Cleaner" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B20000000000000000000003 /* Products */;
@@ -754,6 +758,7 @@
 		B20000000000000000000303 /* XCLocalSwiftPackageReference "../../Packages/Tools/PDF" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/PDF; };
 		B20000000000000000000304 /* XCLocalSwiftPackageReference "../../Packages/Tools/Audio" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/Audio; };
 		B20000000000000000000305 /* XCLocalSwiftPackageReference "../../Packages/Tools/Metadata" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/Metadata; };
+		B20000000000000000000306 /* XCLocalSwiftPackageReference "../../Packages/Tools/Cleaner" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/Cleaner; };
 		B20000000000000000000301 /* XCLocalSwiftPackageReference "../../Packages/Core" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../Packages/Core;
@@ -768,6 +773,7 @@
 		B2000000000000000000020D /* PDFTool */ = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000303 /* XCLocalSwiftPackageReference "../../Packages/Tools/PDF" */; productName = PDFTool; };
 		B2000000000000000000020E /* AudioTool */ = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000304 /* XCLocalSwiftPackageReference "../../Packages/Tools/Audio" */; productName = AudioTool; };
 		B2000000000000000000020F /* MetadataTool */ = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000305 /* XCLocalSwiftPackageReference "../../Packages/Tools/Metadata" */; productName = MetadataTool; };
+		B2000000000000000000021A /* CleanerTool */ = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000306 /* XCLocalSwiftPackageReference "../../Packages/Tools/Cleaner" */; productName = CleanerTool; };
 		B20000000000000000000201 /* AppCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = B20000000000000000000301 /* XCLocalSwiftPackageReference "../../Packages/Core" */;

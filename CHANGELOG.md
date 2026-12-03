@@ -4,6 +4,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Add an offline **Clean & Dedupe** tool on Mac and iPhone for exact SHA-256 duplicate finding, Apple Vision perceptual burst similarity clustering with resolution and sharpness best-pick ranking, and large-file/screenshot/screen-recording clutter scanning (moving confirmed selections strictly to Trash with guardrails keeping at least one copy).
 - Expand **PDF** into a full offline workbench on Mac and iPhone with **Split PDF** (every N pages or custom ranges), **Images to PDF** (Fit, A4, or US Letter sizing with drag reorder), **PDF to Images** (PNG/JPEG page export at 100–300 DPI), diagonal **Watermark**, and **Redact Text** (permanent bitmap flattening + text-layer verification for custom words, emails, and phone numbers).
 - Add an offline **Privacy & Files** tool on Mac and iPhone to scrub GPS, camera serials, author names and optional timestamps into verified copies (images via ImageIO, video/audio via passthrough container rewrite, and PDFs), inspect & diff file metadata side by side, fix or shift EXIF/QuickTime capture timestamps with Undo, and batch-rename files with collision-free dry-run previews and atomic Undo.
 - Add Universal Drop Routing in the Mac menu bar icon and popover to drop videos, images, PDFs or audio files and launch contextual quick actions, plus opt-in Clipboard Guard (shrink copied images, strip GPS/EXIF metadata, Undo restore) and 1-click Vision OCR on clipboard images.

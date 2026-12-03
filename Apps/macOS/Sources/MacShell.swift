@@ -3,6 +3,7 @@ import AppKit
 import AppServices
 import AppUI
 import AudioTool
+import CleanerTool
 import Convert
 import ConvertUI
 import Foundation
@@ -29,6 +30,7 @@ final class MacShell {
     let pdf: PDFWorkspace
     let audio: AudioWorkspace
     let metadata: MetadataWorkspace
+    let cleaner: CleanerWorkspace
     let clipboardGuard: ClipboardGuard
 
     /// The sidebar column; the View menu and the toolbar button both change it.
@@ -65,10 +67,11 @@ final class MacShell {
         self.convert = convert
         self.scene = ConvertMacScene(model: convert)
         self.tools = ToolRegistry.tools(
-            for: .macOS, from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool()])
+            for: .macOS, from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool()])
         self.pdf = PDFWorkspace(relaunchGate: services.relaunchGate)
         self.audio = AudioWorkspace(relaunchGate: services.relaunchGate, assistantClient: services.assistantClient)
         self.metadata = MetadataWorkspace(relaunchGate: services.relaunchGate)
+        self.cleaner = CleanerWorkspace(relaunchGate: services.relaunchGate)
         self.clipboardGuard = ClipboardGuard(pasteboard: SystemClipboardPasteboard(), defaults: defaults)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.

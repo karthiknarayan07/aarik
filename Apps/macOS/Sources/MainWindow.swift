@@ -2,6 +2,7 @@ import AppCore
 import AppKit
 import AppUI
 import AudioTool
+import CleanerTool
 import ConvertUI
 import MetadataTool
 import PDFTool
@@ -36,6 +37,14 @@ private struct MainWindowContent: View {
                     tool: metadataTool, tint: .green, pages: MetadataAction.allCases.map(\.sidebarPage)
                 ) { [metadata = shell.metadata] page, open in
                     AnyView(MetadataMacPage(workspace: metadata, page: page, open: open))
+                })
+        }
+        if let cleanerTool = shell.tools.first(where: { $0.id == CleanerTool().id }) {
+            entries.append(
+                MacExtraTool(
+                    tool: cleanerTool, tint: .pink, pages: CleanerAction.allCases.map(\.sidebarPage)
+                ) { [cleaner = shell.cleaner] page, open in
+                    AnyView(CleanerMacPage(workspace: cleaner, page: page, open: open))
                 })
         }
         return entries

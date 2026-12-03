@@ -1,0 +1,268 @@
+import AppCore
+import Foundation
+import Observation
+
+/// Shared workspace owning the Clean & Dedupe actions.
+@MainActor
+@Observable
+public final class CleanerWorkspace {
+    @ObservationIgnored private let relaunchGate: RelaunchGate?
+    @ObservationIgnored private let trasher: any FileTrasher
+    @ObservationIgnored private var models: [CleanerAction: CleanerToolModel] = [:]
+
+    public init(
+        relaunchGate: RelaunchGate? = nil,
+        trasher: any FileTrasher = SystemFileTrasher()
+    ) {
+        self.relaunchGate = relaunchGate
+        self.trasher = trasher
+        build()
+    }
+
+    private func build() {
+        for action in CleanerAction.allCases {
+            models[action] = CleanerToolModel(action: action, relaunchGate: relaunchGate, trasher: trasher)
+        }
+    }
+
+    public var hasWork: Bool {
+        models.values.contains(where: \.isWorking)
+    }
+
+    func model(for action: CleanerAction) -> CleanerToolModel {
+        guard let model = models[action] else { preconditionFailure("Missing model for \(action)") }
+        return model
+    }
+
+    public func cancelAllAndWait() async {
+        for model in models.values {
+            await model.cancelAndWait()
+        }
+    }
+}
+
+/// Observable state for scanning duplicates/bursts or folder clutter and confirming Trash moves.
+@MainActor
+@Observable
+final class CleanerToolModel {
+    let action: CleanerAction
+    @ObservationIgnored private let relaunchGate: RelaunchGate?
+    @ObservationIgnored private let trasher: any FileTrasher
+    @ObservationIgnored private var currentTask: Task<Void, Never>?
+
+    private(set) var targetURLs: [URL] = []
+    private(set) var isWorking = false
+    var error: String?
+
+    // Duplicates state
+    var sensitivity: SimilaritySensitivity = .balanced
+    private(set) var clusters: [DuplicateCluster] = []
+    private(set) var markedForTrashIDs: Set<String> = []
+
+    // Clutter state
+    var minLargeFileThreshold: ClutterSizeThreshold = .mb25
+    var includeScreenshots = true
+    var includeScreenRecordings = true
+    private(set) var clutterItems: [ClutterItem] = []
+
+    // Trash completion state
+    private(set) var lastTrashSummary: TrashBatchSummary?
+
+    init(
+        action: CleanerAction,
+        relaunchGate: RelaunchGate? = nil,
+        trasher: any FileTrasher = SystemFileTrasher()
+    ) {
+        self.action = action
+        self.relaunchGate = relaunchGate
+        self.trasher = trasher
+    }
+
+    // MARK: - Folder / File Selection
+
+    func addLocations(_ urls: [URL]) {
+        guard !isWorking else { return }
+        error = nil
+        var seen = Set(targetURLs.map { $0.standardizedFileURL.path })
+        for url in urls {
+            let path = url.standardizedFileURL.path
+            if seen.insert(path).inserted {
+                targetURLs.append(url)
+            }
+        }
+    }
+
+    func removeLocation(at offsets: IndexSet) {
+        guard !isWorking else { return }
+        targetURLs.remove(atOffsets: offsets)
+    }
+
+    func clearAll() {
+        currentTask?.cancel()
+        currentTask = nil
+        targetURLs = []
+        clusters = []
+        clutterItems = []
+        markedForTrashIDs = []
+        lastTrashSummary = nil
+        error = nil
+    }
+
+    func cancelAndWait() async {
+        currentTask?.cancel()
+        await currentTask?.value
+        currentTask = nil
+    }
+
+    // MARK: - Scanning
+
+    func startScan() {
+        guard !isWorking, !targetURLs.isEmpty else { return }
+        error = nil
+        lastTrashSummary = nil
+        isWorking = true
+        let roots = targetURLs
+        let token = relaunchGate?.beginIndependentWork()
+
+        if action == .duplicates {
+            let currentSensitivity = sensitivity
+            currentTask = Task { [weak self] in
+                defer {
+                    if let self, let token {
+                        Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                    }
+                }
+                do {
+                    let found = try await DuplicateFinder.scan(urls: roots, sensitivity: currentSensitivity)
+                    try Task.checkCancellation()
+                    let autoMarked = Set(
+                        found.flatMap { cluster in
+                            cluster.items.filter { $0.id != cluster.recommendedKeepID }.map(\.id)
+                        })
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.clusters = found
+                        self.markedForTrashIDs = autoMarked
+                        self.isWorking = false
+                    }
+                } catch is CancellationError {
+                    await MainActor.run { self?.isWorking = false }
+                } catch {
+                    await MainActor.run {
+                        self?.error = error.localizedDescription
+                        self?.isWorking = false
+                    }
+                }
+            }
+        } else {
+            let threshold = minLargeFileThreshold.rawValue
+            let screenshots = includeScreenshots
+            let recordings = includeScreenRecordings
+            currentTask = Task { [weak self] in
+                defer {
+                    if let self, let token {
+                        Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                    }
+                }
+                do {
+                    let found = try await FolderClutterScanner.scan(
+                        urls: roots,
+                        minLargeFileBytes: threshold,
+                        includeScreenshots: screenshots,
+                        includeScreenRecordings: recordings)
+                    try Task.checkCancellation()
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.clutterItems = found
+                        self.markedForTrashIDs = []
+                        self.isWorking = false
+                    }
+                } catch is CancellationError {
+                    await MainActor.run { self?.isWorking = false }
+                } catch {
+                    await MainActor.run {
+                        self?.error = error.localizedDescription
+                        self?.isWorking = false
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Safe Guarded Selection
+
+    /// Toggles trash mark on an item, refusing to mark the final remaining copy in a duplicate cluster.
+    func toggleTrashMark(itemID: String) {
+        if markedForTrashIDs.contains(itemID) {
+            markedForTrashIDs.remove(itemID)
+            return
+        }
+        if action == .duplicates,
+            let cluster = clusters.first(where: { $0.items.contains(where: { $0.id == itemID }) })
+        {
+            let remainingKept = cluster.items.filter { $0.id != itemID && !markedForTrashIDs.contains($0.id) }
+            guard !remainingKept.isEmpty else {
+                error = "Keep at least one copy from each duplicate group."
+                return
+            }
+        }
+        error = nil
+        markedForTrashIDs.insert(itemID)
+    }
+
+    var markedURLs: [URL] {
+        switch action {
+        case .duplicates:
+            clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.map(\.url)
+        case .clutter:
+            clutterItems.filter { markedForTrashIDs.contains($0.id) }.map(\.url)
+        }
+    }
+
+    var markedTotalBytes: Int64 {
+        switch action {
+        case .duplicates:
+            clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
+        case .clutter:
+            clutterItems.filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
+        }
+    }
+
+    // MARK: - Trash Execution (Requires Explicit User Confirmation)
+
+    func moveMarkedToTrash() {
+        let urls = markedURLs
+        guard !isWorking, !urls.isEmpty else { return }
+        error = nil
+        isWorking = true
+        let trasher = self.trasher
+
+        currentTask = Task { [weak self] in
+            do {
+                let summary = try await CleanerTrashService.moveToTrash(urls: urls, trasher: trasher)
+                let removedPaths = Set(urls.map { $0.standardizedFileURL.path })
+                await MainActor.run {
+                    guard let self else { return }
+                    self.lastTrashSummary = summary
+                    self.markedForTrashIDs.subtract(removedPaths)
+                    self.clusters = self.clusters.compactMap { cluster in
+                        let kept = cluster.items.filter { !removedPaths.contains($0.id) }
+                        guard kept.count >= 2 else { return nil }
+                        let keeperID =
+                            kept.contains(where: { $0.id == cluster.recommendedKeepID })
+                            ? cluster.recommendedKeepID : DuplicateFinder.chooseKeeper(from: kept).id
+                        return DuplicateCluster(
+                            id: cluster.id, kind: cluster.kind, items: kept, recommendedKeepID: keeperID)
+                    }
+                    self.clutterItems.removeAll { removedPaths.contains($0.id) }
+                    self.isWorking = false
+                }
+            } catch {
+                await MainActor.run {
+                    self?.error = error.localizedDescription
+                    self?.isWorking = false
+                }
+            }
+        }
+    }
+}
