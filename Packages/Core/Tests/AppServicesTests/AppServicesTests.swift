@@ -126,6 +126,20 @@ private struct InstantTool: Tool {
 
     // MARK: iOS: a run starts only when the person starts it
 
+    @Test func backgroundExpirationIsReportedUntilTheQueueResumes() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let services = makeServices(directory: directory, autoStartDefault: false)
+        await services.start()
+        services.startQueue()
+        await services.pauseForBackgroundExpiration()
+        #expect(services.wasPausedForBackgroundExpiration)
+        #expect(services.isQueuePaused)
+        services.startQueue()
+        #expect(!services.wasPausedForBackgroundExpiration)
+        await services.prepareForTermination()
+    }
+
     @Test func withTheIOSDefaultAddingDoesNotStartTheQueue() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

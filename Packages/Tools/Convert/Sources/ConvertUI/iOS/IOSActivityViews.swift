@@ -33,6 +33,13 @@
                     }
                 } else {
                     List {
+                        if model.services.wasPausedForBackgroundExpiration {
+                            Section {
+                                Label(
+                                    "iOS stopped the background run. Interrupted items return to the queue; use the button below to try again.",
+                                    systemImage: "info.circle")
+                            }
+                        }
                         ForEach(jobs) { job in
                             row(for: job, waitingText: waitingText)
                                 .swipeActions(edge: .trailing) {

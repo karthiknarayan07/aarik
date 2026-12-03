@@ -93,7 +93,7 @@ final class BackgroundRunCoordinator {
             return
         }
 
-        // The real stage in the system's own words for the task: "Converting 2 Videos" over "1 of 2 · Downloading from
+        // The real stage in the system's own words for the task: "Converting 2 Items" over "1 of 2 · Downloading from
         // iCloud · 42%", then the conversion's progress.
         let run = RunStatus(jobs: jobs, runBaselineFinished: runBaselineFinished)
         let title = run.title

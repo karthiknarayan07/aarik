@@ -6,7 +6,7 @@ struct ConvertActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable, Sendable {
         enum Status: String, Codable, Hashable, Sendable {
             case running
-            /// A video is being fetched (downloaded from iCloud, or waiting its turn to be): the run is under way.
+            /// An item is being fetched (downloaded from iCloud, or waiting its turn to be).
             case downloading
             case waitingThermal
             case finished
@@ -35,7 +35,7 @@ enum LiveActivityText {
     static func title(for state: ConvertActivityAttributes.ContentState) -> String {
         switch state.status {
         case .running, .downloading:
-            state.totalItems == 1 ? "Converting 1 Video" : "Converting \(state.totalItems) Videos"
+            state.totalItems == 1 ? "Converting 1 Item" : "Converting \(state.totalItems) Items"
         case .waitingThermal: "Paused to Cool Down"
         case .finished: "Finished Converting"
         }
@@ -50,7 +50,14 @@ enum LiveActivityText {
                 state.detail.isEmpty ? "Converting" : state.detail
             }
         case .waitingThermal: "Waiting for device temperature to drop"
-        case .finished: "All videos converted"
+        case .finished: "Run complete"
+        }
+    }
+
+    static func count(for state: ConvertActivityAttributes.ContentState) -> String {
+        switch state.status {
+        case .finished: state.totalItems == 1 ? "1 item" : "\(state.totalItems) items"
+        case .running, .downloading, .waitingThermal: "\(state.itemsRemaining) left"
         }
     }
 }

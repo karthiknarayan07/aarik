@@ -29,7 +29,7 @@ struct RunStatusTests {
         #expect(state.detail == "Downloading from iCloud · 42%")
         #expect(state.itemsRemaining == 1)
         #expect(state.totalItems == 1)
-        #expect(LiveActivityText.title(for: state) == "Converting 1 Video")
+        #expect(LiveActivityText.title(for: state) == "Converting 1 Item")
         #expect(LiveActivityText.subtitle(for: state) == "Downloading from iCloud · 42%")
     }
 
@@ -64,7 +64,7 @@ struct RunStatusTests {
         #expect(state.status == .downloading)
         #expect(state.itemsRemaining == 2)
         #expect(state.totalItems == 3)
-        #expect(LiveActivityText.title(for: state) == "Converting 3 Videos")
+        #expect(LiveActivityText.title(for: state) == "Converting 3 Items")
     }
 
     @Test func videosOnlyQueuedStillShowAsAnActiveRun() {
@@ -79,7 +79,7 @@ struct RunStatusTests {
         let jobs = [finished("old1"), finished("old2"), job("a", state: .running(progress: 0.5), phase: "Converting…")]
         let state = LiveActivityController.makeState(jobs: jobs, pause: notPaused, runBaselineFinished: 2)
         #expect(state.totalItems == 1)
-        #expect(LiveActivityText.title(for: state) == "Converting 1 Video")
+        #expect(LiveActivityText.title(for: state) == "Converting 1 Item")
     }
 
     @Test func heatPausesStillShowTheirOwnState() {
@@ -101,12 +101,22 @@ struct RunStatusTests {
     @Test func theSystemTaskSaysTheStageInItsTitleAndSubtitle() {
         let jobs = [job("a", state: .running(progress: 0.42), phase: "Downloading from iCloud…"), job("b")]
         let run = RunStatus(jobs: jobs, runBaselineFinished: 0)
-        #expect(run.title == "Converting 2 Videos")
+        #expect(run.title == "Converting 2 Items")
         #expect(run.subtitle == "1 of 2 · Downloading from iCloud · 42%")
         #expect(run.isDownloading)
         let single = RunStatus(jobs: [jobs[0]], runBaselineFinished: 0)
-        #expect(single.title == "Converting 1 Video")
+        #expect(single.title == "Converting 1 Item")
         #expect(single.subtitle == "Downloading from iCloud · 42%")
+    }
+
+    @Test func finishedRunDoesNotClaimAllItemsWereConverted() {
+        let state = ConvertActivityAttributes.ContentState(
+            itemsRemaining: 0, totalItems: 2, progress: 1, savedBytes: 0, status: .finished)
+        #expect(LiveActivityText.subtitle(for: state) == "Run complete")
+        #expect(LiveActivityText.count(for: state) == "2 items")
+        var single = state
+        single.totalItems = 1
+        #expect(LiveActivityText.count(for: single) == "1 item")
     }
 
     @Test func noWordingNamesATool() {

@@ -48,8 +48,13 @@ public final class AppServices {
     /// The user's pause (the Pause button, auto-start off). The queue is also held, apart from this, while the device
     /// is hot: see `queuePause`. A low battery only warns.
     public var isQueuePaused: Bool {
-        didSet { refreshQueuePause() }
+        didSet {
+            if !isQueuePaused { wasPausedForBackgroundExpiration = false }
+            refreshQueuePause()
+        }
     }
+    /// The system stopped a background run in this session; cleared when the queue resumes.
+    public private(set) var wasPausedForBackgroundExpiration = false
     /// Whether the queue is paused and why, user and automatic together; its `statusText` is the status line.
     public private(set) var queuePause = QueuePause(isPausedByUser: false, automatic: nil)
     /// How hard conversion works (Settings); thermal rules apply on top.
@@ -231,6 +236,7 @@ public final class AppServices {
 
     /// Pauses the queue and cancels running jobs so their partial output is discarded and they return to `.queued`.
     public func pauseForBackgroundExpiration() async {
+        wasPausedForBackgroundExpiration = true
         isQueuePaused = true
         let previous = lastQueueCommand
         let queue = self.queue

@@ -5,7 +5,7 @@ import Foundation
 /// the real stage ("Downloading from iCloud · 42%", then "Converting · 63%"), not a generic "processing". Pure, so
 /// the wording and the "still under way" rule are tested without ActivityKit.
 struct RunStatus: Equatable {
-    /// "Converting 3 Videos".
+    /// "Converting 3 Items".
     var title: String
     /// "2 of 3 · Downloading from iCloud · 42%": the item among the run's and its stage.
     var subtitle: String
@@ -13,11 +13,11 @@ struct RunStatus: Equatable {
     var stageProgress: Double
     /// Whole-run progress, 0 to 1.
     var progress: Double
-    /// Videos in the run still to finish, the running one included.
+    /// Items in the run still to finish, the running one included.
     var itemsRemaining: Int
-    /// Videos in the run, finished or not.
+    /// Items in the run, finished or not.
     var totalItems: Int
-    /// A video is being fetched (downloaded, or waiting its turn to be).
+    /// An item is being fetched (downloaded, or waiting its turn to be).
     var isDownloading: Bool
     /// What the stage says on its own: "Downloading from iCloud · 42%".
     var detail: String
@@ -52,7 +52,7 @@ struct RunStatus: Equatable {
         self.totalItems = total
         self.progress = min(max((Double(runFinished) + (summary.runningProgress ?? 0)) / Double(total), 0), 1)
         self.detail = detail
-        self.title = total == 1 ? "Converting 1 Video" : "Converting \(total) Videos"
+        self.title = total == 1 ? "Converting 1 Item" : "Converting \(total) Items"
         self.subtitle = total > 1 ? "\(index) of \(total) · \(detail)" : detail
     }
 

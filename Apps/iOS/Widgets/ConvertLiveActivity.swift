@@ -142,12 +142,7 @@ private struct LockScreenView: View {
     private var subtitleText: String { LiveActivityText.subtitle(for: state) }
 
     private var countText: String {
-        switch state.status {
-        case .finished:
-            state.totalItems == 1 ? "1 video" : "\(state.totalItems) videos"
-        case .running, .downloading, .waitingThermal:
-            "\(state.itemsRemaining) left"
-        }
+        LiveActivityText.count(for: state)
     }
 
     private var symbolName: String {
