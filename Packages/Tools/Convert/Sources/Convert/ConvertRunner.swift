@@ -84,6 +84,36 @@ public struct ConvertRunner: JobRunner {
         let byteSize = identity.size
         let inventory = try await MediaInspector().inventory(of: source)
 
+        if let action = settings.videoAction {
+            guard settings.saveTo != .replace else { throw VideoActionError.copyDestinationRequired }
+            guard Set(action.lossDescriptions).isSubset(of: Set(settings.predictedLost ?? [])) else {
+                throw VideoActionError.changesNotAcknowledged
+            }
+            let folder = try Self.outputFolder(
+                for: settings.saveTo, source: source, documentsDirectory: documentsDirectory)
+            defer { folder.stop() }
+            let output = try await VideoActionService(diskSpace: diskSpace).run(
+                source: source, destination: folder.url, action: action, progress: progress)
+            do {
+                try Task.checkCancellation()
+                let outputSize = try sizeOf(output)
+                let report: MetadataReport
+                if case .gif = action {
+                    report = MetadataReport(lost: inventory.items)
+                } else {
+                    report = MetadataDiff.report(source: inventory, output: try await inspect(output))
+                }
+                try Task.checkCancellation()
+                return .completed(
+                    JobOutcome(
+                        output: output, bytesBefore: byteSize, bytesAfter: outputSize, report: report,
+                        replacedOriginal: false, source: source))
+            } catch {
+                try? FileManager.default.removeItem(at: output)
+                throw error
+            }
+        }
+
         let docs = documentsDirectory
         let result = try await convert(
             source: source, byteSize: byteSize, inventory: inventory, settings: settings, reservingFor: job.id,

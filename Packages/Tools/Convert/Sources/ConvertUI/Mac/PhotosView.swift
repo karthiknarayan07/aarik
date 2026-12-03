@@ -355,8 +355,9 @@
                             .font(.headline)
                         }
                     }
-                    if let prediction = LibraryInsight.prediction(
-                        for: items, preset: model.effectivePreset(for:), imageSpec: model.imageAdvanced.spec)
+                    if model.videoActionOptions.mode == .convert,
+                        let prediction = LibraryInsight.prediction(
+                            for: items, preset: model.effectivePreset(for:), imageSpec: model.imageAdvanced.spec)
                     {
                         Section {
                             PredictedSavingsGauge(
@@ -369,7 +370,12 @@
                             singleItem: items.count == 1 ? items[0] : nil,
                             items: images)
                     }
-                    if !videos.isEmpty {
+                    if !videos.isEmpty || model.videoActionOptions.mode != .convert {
+                        VideoActionSection(
+                            options: $model.videoActionOptions, items: items, isPhotos: true,
+                            usesCopyDestination: model.photosSaveLocation.choice == .folder)
+                    }
+                    if !videos.isEmpty, model.videoActionOptions.mode == .convert {
                         Section {
                             Picker("Quality preset for the selected videos", selection: preset) {
                                 if preset.wrappedValue == nil { Text("Mixed").tag(Preset?.none) }
@@ -380,6 +386,12 @@
                             Text(images.isEmpty ? "Quality" : "Video Quality")
                         } footer: {
                             Text("Details are checked when each video is converted.")
+                        }
+                        Section {
+                            AdvancedSettingsView(
+                                options: $model.advanced, decision: nil, byteSize: 0,
+                                locksFrameRate: videos.contains { $0.badges.contains(.sloMo) },
+                                isMultiple: videos.count > 1)
                         }
                     }
                     Section {

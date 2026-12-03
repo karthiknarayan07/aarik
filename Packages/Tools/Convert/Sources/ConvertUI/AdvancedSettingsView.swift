@@ -23,6 +23,7 @@ struct AdvancedSettingsView: View {
                 Picker("Resolution", selection: $options.resolution) {
                     ForEach(AdvancedOptions.Resolution.allCases) { Text($0.title).tag($0) }
                 }
+                ShareTargetPicker(options: $options)
                 LabeledContent("Bit Rate") {
                     HStack(spacing: 4) {
                         TextField(
@@ -35,6 +36,7 @@ struct AdvancedSettingsView: View {
                         Text("Mbps").foregroundStyle(.secondary)
                     }
                 }
+                .disabled(options.shareTarget != .none)
                 Picker("Frame Rate", selection: $options.frameRate) {
                     ForEach(AdvancedOptions.FrameRate.allCases) { Text($0.title).tag($0) }
                 }

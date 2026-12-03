@@ -16,6 +16,8 @@ public struct VideoDownscaler: Sendable {
     /// Test seam: runs with the reader once video is finished, before the remaining passthrough samples are drained,
     /// to make the reader stop early (as a read failure would).
     var beforePassthroughDrain: (@Sendable (AVAssetReader) -> Void)?
+    /// Test seam for forcing an oversized pass without changing or corrupting its partial file.
+    var measureTargetPartial: (@Sendable (URL) throws -> Int)?
 
     /// Test seam: where to force a stall (see `StallPoint`).
     var forceStall: StallPoint?
@@ -74,31 +76,75 @@ public struct VideoDownscaler: Sendable {
             throw DownscaleError.unsupportedSource("no video track")
         }
         let naturalSize = try await videoTrack.load(.naturalSize)
+        var encodingSpec = spec
         if let target = spec.targetShortSide, Int(min(naturalSize.width, naturalSize.height).rounded()) <= target {
-            throw DownscaleError.sourceAlreadySmall
+            if spec.targetByteSize == nil { throw DownscaleError.sourceAlreadySmall }
+            encodingSpec.targetShortSide = nil
+        }
+        let attempts = spec.targetByteSize == nil ? 1 : 3
+        if let target = spec.targetByteSize {
+            let duration = try await asset.load(.duration).seconds
+            let sourceBytes = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            let videoRate = Double(try await videoTrack.load(.estimatedDataRate))
+            let videoBytes = max(0, videoRate * duration / 8)
+            let remaining = max(0, Double(sourceBytes) - videoBytes)
+            guard remaining.isFinite, remaining < Double(Int64.max),
+                let rate = VideoTargetSize.videoBitRate(
+                    targetBytes: target, duration: duration, passthroughBytes: Int64(remaining))
+            else { throw DownscaleError.targetSizeUnreachable }
+            encodingSpec.averageBitRate = rate
+            encodingSpec.keepsSourceBitRate = false
+            encodingSpec.maxBitRate = nil
         }
 
-        let partial = AtomicOutput.partialURL(for: output)
-
-        let job = try await DownscaleJob(
-            asset: asset, videoTrack: videoTrack, output: partial, fileType: OutputContainer.fileType(for: output),
-            spec: spec,
-            isTenBit: Self.encodesTenBit(bitDepth: inventory["video.bitDepth"]?.value),
-            preservesDolbyVision: inventory["hdr.dolbyVision"] != nil, beforeStartWriting: beforeStartWriting,
-            beforePassthroughDrain: beforePassthroughDrain, progress: progress, limits: stallLimits,
-            forceStall: forceStall, heartbeat: heartbeat)
-        heartbeat.register(partial: partial, abort: job.abortHandle())
-        do {
-            try await job.run()
-            // The watchdog gave up on this run while it was stuck: it has already failed the caller, so commit nothing.
-            if heartbeat.hasStalled { throw DownscaleError.stalled }
-            try FileAttributes.copy(from: source, to: partial)
-            try AtomicOutput.commit(partial: partial, to: output)
-        } catch {
-            // The partial's name is unique to this run, so removing it never touches anyone else's file.
-            job.abort()
-            try? FileManager.default.removeItem(at: partial)
-            throw error
+        for attempt in 0..<attempts {
+            try Task.checkCancellation()
+            let partial = AtomicOutput.partialURL(for: output)
+            var partialHandled = false
+            defer {
+                if !partialHandled { try? FileManager.default.removeItem(at: partial) }
+            }
+            let job = try await DownscaleJob(
+                asset: asset, videoTrack: videoTrack, output: partial, fileType: OutputContainer.fileType(for: output),
+                spec: encodingSpec,
+                isTenBit: Self.encodesTenBit(bitDepth: inventory["video.bitDepth"]?.value),
+                preservesDolbyVision: inventory["hdr.dolbyVision"] != nil, beforeStartWriting: beforeStartWriting,
+                beforePassthroughDrain: beforePassthroughDrain,
+                progress: { fraction in progress((Double(attempt) + fraction) / Double(attempts)) },
+                limits: stallLimits, forceStall: forceStall, heartbeat: heartbeat)
+            heartbeat.register(partial: partial, abort: job.abortHandle())
+            heartbeat.beat()
+            do {
+                try await job.run()
+                if heartbeat.hasStalled { throw DownscaleError.stalled }
+                try Task.checkCancellation()
+                if let target = spec.targetByteSize {
+                    let bytes: Int
+                    if let measureTargetPartial {
+                        bytes = try measureTargetPartial(partial)
+                    } else {
+                        bytes = try partial.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    }
+                    guard bytes > 0 else { throw DownscaleError.encoderFailed("Empty output") }
+                    if Int64(bytes) > target {
+                        guard attempt + 1 < attempts else {
+                            throw DownscaleError.targetSizeUnreachable
+                        }
+                        let ratio = min(0.8, Double(target) / Double(bytes) * 0.9)
+                        encodingSpec.averageBitRate = max(1, Int(Double(encodingSpec.averageBitRate) * ratio))
+                        try FileManager.default.removeItem(at: partial)
+                        partialHandled = true
+                        continue
+                    }
+                }
+                try FileAttributes.copy(from: source, to: partial)
+                try AtomicOutput.commit(partial: partial, to: output)
+                partialHandled = true
+            } catch {
+                job.abort()
+                throw error
+            }
+            break
         }
         progress(1.0)
     }

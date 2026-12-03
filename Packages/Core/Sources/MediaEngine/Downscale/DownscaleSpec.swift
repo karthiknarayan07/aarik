@@ -24,10 +24,13 @@ public struct DownscaleSpec: Sendable, Hashable, Codable {
     /// Optional hard bit-rate cap over a 1-second window (`kVTCompressionPropertyKey_DataRateLimits`); `nil` leaves
     /// it uncapped.
     public var maxBitRate: Int? = nil
+    /// Maximum output size in bytes, or nil for an unconstrained encode.
+    public var targetByteSize: Int64? = nil
 
     public init(
         targetShortSide: Int? = 1080, averageBitRate: Int = 20_000_000, keepsSourceBitRate: Bool = false,
-        maxFrameRate: Double? = nil, codec: VideoCodec = .hevcKeepHDR, maxBitRate: Int? = nil
+        maxFrameRate: Double? = nil, codec: VideoCodec = .hevcKeepHDR, maxBitRate: Int? = nil,
+        targetByteSize: Int64? = nil
     ) {
         self.targetShortSide = targetShortSide
         self.averageBitRate = averageBitRate
@@ -35,6 +38,7 @@ public struct DownscaleSpec: Sendable, Hashable, Codable {
         self.maxFrameRate = maxFrameRate
         self.codec = codec
         self.maxBitRate = maxBitRate
+        self.targetByteSize = targetByteSize
     }
 
     /// Job JSON written before `codec`, `maxBitRate`, or `keepsSourceBitRate` existed decodes with safe defaults.
@@ -46,6 +50,7 @@ public struct DownscaleSpec: Sendable, Hashable, Codable {
         maxFrameRate = try container.decodeIfPresent(Double.self, forKey: .maxFrameRate)
         codec = try container.decodeIfPresent(VideoCodec.self, forKey: .codec) ?? .hevcKeepHDR
         maxBitRate = try container.decodeIfPresent(Int.self, forKey: .maxBitRate)
+        targetByteSize = try container.decodeIfPresent(Int64.self, forKey: .targetByteSize)
     }
 
     /// Encoded (pre-transform) output size: short side = target, aspect kept, both even.
@@ -63,6 +68,7 @@ public enum DownscaleError: Error, Equatable, Sendable {
     case sourceAlreadySmall
     case unsupportedSource(String)
     case encoderFailed(String)
+    case targetSizeUnreachable
     /// Nothing moved for too long (`StallLimits`): the writer or encoder stopped responding.
     case stalled
 }
@@ -74,6 +80,7 @@ extension DownscaleError: LocalizedError {
         case .sourceAlreadySmall: "The video is already small."
         case .unsupportedSource: "This kind of video can't be converted yet."
         case .encoderFailed: "The video couldn't be converted."
+        case .targetSizeUnreachable: "The video couldn't fit the target size. Choose a larger size."
         case .stalled: "The encoder stopped responding."
         }
     }
@@ -85,7 +92,7 @@ extension DownscaleError: OutcomeCoded {
         case .outputExists: .outputNameTaken
         case .sourceAlreadySmall: .alreadySmall
         case .unsupportedSource: .unsupportedVideo
-        case .encoderFailed, .stalled: .conversionFailed
+        case .encoderFailed, .stalled, .targetSizeUnreachable: .conversionFailed
         }
     }
 }

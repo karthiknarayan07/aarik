@@ -78,6 +78,7 @@ public final class ConvertModel {
     /// Kept for the session.
     public var presetOverrides = PresetOverrides<UUID>()
     public var advanced: AdvancedOptions
+    public var videoActionOptions = VideoActionOptions()
     public var imageAdvanced: ImageAdvancedOptions
     public var saveLocation: SaveLocation
     /// Where the Videos page puts converted copies.

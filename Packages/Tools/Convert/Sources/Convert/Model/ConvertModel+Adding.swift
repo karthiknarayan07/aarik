@@ -57,6 +57,20 @@ extension ConvertModel {
     public var queueableItems: [LibraryItem] { selectedItems.filter { $0.isAvailable && $0.fileURL != nil } }
 
     public var canAddSelectionToQueue: Bool {
+        if videoActionOptions.mode != .convert {
+            let items = isPhotosPage ? selectedPhotoItems : queueableItems
+            guard videoActionOptions.isValid, !items.isEmpty, items.allSatisfy(\.isVideo) else { return false }
+            if videoActionOptions.mode == .trim,
+                items.contains(where: { $0.duration > 0 && videoActionOptions.endSeconds > $0.duration })
+            {
+                return false
+            }
+            if isPhotosPage {
+                guard case .folder = photosSaveLocation.destination else { return false }
+            } else if effectiveFileDestination == .replace {
+                return false
+            }
+        }
         if isPhotosPage { return canAddPhotosToQueue }
         return !queueableItems.isEmpty && effectiveFileDestination != nil
     }
@@ -72,6 +86,7 @@ extension ConvertModel {
 
     public var addToQueueTitle: String {
         let items = queueableItems
+        if videoActionOptions.mode != .convert { return "Add to queue · \(videoActionOptions.mode.title)" }
         if !items.isEmpty, items.allSatisfy(\.isImage) {
             if items.count == 1 { return "Add to queue · \(imageAdvanced.resolution.title)" }
             return "Add \(items.count) to queue"
@@ -83,7 +98,7 @@ extension ConvertModel {
 
     /// Opens the Compress picker sheet for the current selection.
     public func presentCompress() {
-        guard canAddSelectionToQueue else { return }
+        guard canAddSelectionToQueue, videoActionOptions.mode == .convert else { return }
         isCompressPresented = true
     }
 
@@ -128,12 +143,16 @@ extension ConvertModel {
     /// MPEG-4 file has to be saved as QuickTime) are listed for the user first (`lossReview`); the rest go
     /// straight in.
     public func addSelectionToQueue(kind: ConvertJobKind = .shrink) {
+        if kind == .shrink, videoActionOptions.mode != .convert, !canAddSelectionToQueue { return }
         guard let destination = effectiveFileDestination else {
             replaceConsent.abandon()
             return
         }
         let custom = kind == .shrink ? advanced.spec : nil
-        let settings = ConvertJobSettings(kind: kind, preset: preset, saveTo: destination, custom: custom)
+        let action = kind == .shrink ? videoActionOptions.action : nil
+        let actionLosses = videoActionOptions.lossDescriptions
+        let settings = ConvertJobSettings(
+            kind: kind, preset: preset, saveTo: destination, custom: custom, videoAction: action)
         let imgSpec = imageAdvanced.spec
         let imageSettings = ConvertJobSettings(
             kind: .shrink, preset: preset, saveTo: destination, imageSpec: imgSpec)
@@ -156,11 +175,16 @@ extension ConvertModel {
                 ? Set<UUID>()
                 : await LossCheck.quickTimeFallbacks(
                     among: videoItems.compactMap { item in item.fileURL.map { (id: item.id, url: $0) } })
-            let videoLosses = LossCheck.losses(
-                for: videoItems.map {
-                    (id: $0.id, source: $0.savingsSource, preset: presets[$0.id] ?? settings.preset)
-                },
-                kind: kind, custom: settings.custom, quickTimeFallbacks: fallbacks)
+            let videoLosses: [PredictedLoss<UUID>]
+            if action != nil {
+                videoLosses = videoItems.map { PredictedLoss(id: $0.id, lost: actionLosses, keys: []) }
+            } else {
+                videoLosses = LossCheck.losses(
+                    for: videoItems.map {
+                        (id: $0.id, source: $0.savingsSource, preset: presets[$0.id] ?? settings.preset)
+                    },
+                    kind: kind, custom: settings.custom, quickTimeFallbacks: fallbacks)
+            }
             let imageLosses = ImageLossCheck.losses(
                 for: imageItems.map {
                     (
@@ -289,6 +313,7 @@ extension ConvertModel {
                 if freed > 0 { result[item.id] = freed }
                 continue
             }
+            if settings.videoAction != nil { continue }
             let freed: Int64
             switch settings.kind {
             case .shrink:

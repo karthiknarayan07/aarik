@@ -148,6 +148,14 @@ extension ConvertModel {
             } else {
                 ConvertTool.isPhotosJob(job.toolID)
             }
+        if existing.videoAction != nil {
+            if replacement?.isImage == true { return }
+            if isPhotos {
+                guard case .folder = photosSaveLocation.destination else { return }
+            } else if fileSaveLocation.destination == .replace {
+                return
+            }
+        }
         let custom = options.spec
         var updated = existing
         updated.kind = .shrink
@@ -193,6 +201,12 @@ extension ConvertModel {
                 updated.predictedLost = lost?.lost ?? []
                 updated.predictedLostKeys = lost?.keys ?? []
             }
+        }
+
+        if let action = updated.videoAction {
+            updated.predictedLost = action.lossDescriptions
+            updated.predictedLostKeys = nil
+            updated.estimatedSavedBytes = nil
         }
 
         var newToolID = job.toolID

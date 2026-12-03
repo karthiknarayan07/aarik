@@ -108,7 +108,7 @@
                 let isMixed = !images.isEmpty && !videos.isEmpty
 
                 let videoDecision: PlanDecision? =
-                    if let single, single.isVideo {
+                    if let single, single.isVideo, model.videoActionOptions.mode == .convert {
                         SavingsCalculator.decision(
                             byteSize: single.savingsSource.byteSize,
                             inventory: single.savingsSource.inventory,
@@ -172,7 +172,17 @@
                             sectionTitle: isMixed ? "Image Resolution" : "Resolution")
                     }
 
-                    if !videos.isEmpty {
+                    if !videos.isEmpty || model.videoActionOptions.mode != .convert {
+                        VideoActionSection(
+                            options: $model.videoActionOptions, items: items, isPhotos: model.isPhotosPage,
+                            usesCopyDestination: model.isPhotosPage
+                                ? model.photosSaveLocation.choice == .folder
+                                : model.effectiveFileDestination != .replace)
+                    }
+                    if !videos.isEmpty, model.videoActionOptions.mode == .convert {
+                        Section("Share-Ready Size") {
+                            ShareTargetPicker(options: optionsBinding)
+                        }
                         IOSQualitySections(
                             resolution: optionsBinding.resolution,
                             bitRateMbps: optionsBinding.bitRateMbps,

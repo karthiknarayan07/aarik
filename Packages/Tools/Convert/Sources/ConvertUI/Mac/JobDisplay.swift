@@ -23,6 +23,7 @@ extension Job {
     /// "Balanced", "1080p · HEVC", or "Compress · Balanced"; nil for a job of another tool.
     var presetLabel: String? {
         downscaleSettings.map { settings in
+            if let action = settings.videoAction { return action.title }
             switch settings.kind {
             case .shrink:
                 guard let custom = settings.custom else { return settings.preset.displayName }

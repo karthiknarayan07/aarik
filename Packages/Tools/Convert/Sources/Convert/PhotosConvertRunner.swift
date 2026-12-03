@@ -131,6 +131,12 @@ public struct PhotosConvertRunner: JobRunner {
         _ job: Job, progress: @escaping @Sendable (Double) -> Void, phase: @escaping @Sendable (String?) -> Void
     ) async throws -> JobState {
         let settings = try JSONDecoder().decode(ConvertJobSettings.self, from: job.settings)
+        if let action = settings.videoAction {
+            guard case .folder = settings.photosDestination else { throw VideoActionError.copyDestinationRequired }
+            guard Set(action.lossDescriptions).isSubset(of: Set(settings.predictedLost ?? [])) else {
+                throw VideoActionError.changesNotAcknowledged
+            }
+        }
         guard let id = PhotoAssetURL.identifier(from: job.source) else { throw PhotosRunnerError.notAPhotosJob }
         defer { core.diskSpace.release(owner: job.id) }
         let destination = settings.photosDestination ?? .newAsset
@@ -174,6 +180,35 @@ public struct PhotosConvertRunner: JobRunner {
         // checked against and what "unchanged" means. A re-read now could already include an edit made while the
         // download ran.
         let current = input.asset
+
+        if let action = settings.videoAction, case .folder(let bookmark) = destination {
+            phase(Self.convertingPhase)
+            let folder = try ConvertRunner.outputFolder(for: .folder(bookmark: bookmark), source: input.url)
+            defer { folder.stop() }
+            let name = URL(filePath: PhotoInputFetcher.fileName(for: current, isEdited: false))
+            let output = try await VideoActionService(diskSpace: core.diskSpace).run(
+                source: input.url, destination: folder.url, action: action, nameAfter: name, reservationOwner: job.id,
+                additionalSpace: [SpaceNeed(url: input.url, bytes: input.bytes)], progress: progress)
+            do {
+                try Task.checkCancellation()
+                let bytes = try core.sizeOf(output)
+                let report: MetadataReport
+                if case .gif = action {
+                    report = MetadataReport(lost: inventory.items)
+                } else {
+                    report = MetadataDiff.report(
+                        source: inventory, output: try await MediaInspector().inventory(of: output))
+                }
+                try Task.checkCancellation()
+                return .completed(
+                    JobOutcome(
+                        output: output, bytesBefore: input.bytes, bytesAfter: bytes, report: report,
+                        replacedOriginal: false, source: job.source))
+            } catch {
+                try? FileManager.default.removeItem(at: output)
+                throw error
+            }
+        }
 
         // 2. Plan, downscale and check, in the job's folder (or the chosen one).
         phase(Self.convertingPhase)

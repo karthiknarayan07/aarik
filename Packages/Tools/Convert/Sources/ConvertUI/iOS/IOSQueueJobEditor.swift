@@ -50,7 +50,7 @@
         }
 
         private var decision: PlanDecision? {
-            guard !isImage else { return nil }
+            guard !isImage, existing.videoAction == nil else { return nil }
             return activeItem.map { item in
                 let source = item.savingsSource
                 return SavingsCalculator.decision(
@@ -84,7 +84,15 @@
         }
 
         private var canSave: Bool {
-            isPhotos ? photosSaveLocation.destination != nil : fileSaveLocation.destination != nil
+            if existing.videoAction != nil {
+                if isPhotos {
+                    guard case .folder = photosSaveLocation.destination else { return false }
+                    return true
+                }
+                guard let destination = fileSaveLocation.destination else { return false }
+                return destination != .replace
+            }
+            return isPhotos ? photosSaveLocation.destination != nil : fileSaveLocation.destination != nil
         }
 
         var body: some View {
@@ -115,7 +123,7 @@
                                 }
                             }
                         }
-                        if !model.photos.items.isEmpty || !model.library.items.isEmpty {
+                        if existing.videoAction == nil, !model.photos.items.isEmpty || !model.library.items.isEmpty {
                             Button("Change Selected Item…", systemImage: "arrow.triangle.2.circlepath") {
                                 isPickingVideo = true
                             }
@@ -128,7 +136,18 @@
                             estimates: imageResolutionEstimates,
                             sourceUTI: activeItem?.imageSourceUTI ?? "public.heic",
                             showsLivePhotoOption: activeItem?.badges.contains(.livePhoto) ?? true)
+                    } else if let action = existing.videoAction {
+                        Section("Video Action") {
+                            Text(action.title)
+                            Text(
+                                "The action and its reviewed changes are kept. Remove this job to choose a different action."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
                     } else {
+                        Section("Share-Ready Size") {
+                            ShareTargetPicker(options: $options)
+                        }
                         IOSQualitySections(
                             resolution: $options.resolution,
                             bitRateMbps: $options.bitRateMbps,

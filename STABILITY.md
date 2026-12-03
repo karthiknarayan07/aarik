@@ -43,6 +43,16 @@ How the app keeps long batches and user files safe. Every rule here is enforced 
    atomically; an unreadable file is moved to `jobs.json.corrupt-<time>`, or, if that fails, left alone and
    the session's queue is not saved (`mustNotSave`).
 
+## Video action copies
+
+Trim, mute, audio extraction and GIF actions create separate copies; they never replace a file or a Photos asset.
+Photos inputs are fetched read-only into the work folder and these actions save to a user-selected folder. Before
+queueing, the app shows the footage, audio or metadata the chosen action omits, and a saved job without that review is
+refused. Outputs use exclusive atomic naming. A shared directory lock allows actions to run concurrently while a sole
+action cleans stale partials for its output name; it skips cleanup while another action holds the directory. Trim and
+mute reopen their partials and check the retained tracks and metadata; audio and GIF outputs are reopened and checked
+before publication. Cancellation removes the action's own partial or completed copy.
+
 ## PDF copies
 
 The iPhone document scanner writes pages one at a time to a private, marked temporary output. It checks the finished

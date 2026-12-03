@@ -26,6 +26,92 @@ import Testing
     /// A small spec for the 720p fixtures: 720 → 360 keeps the tests fast.
     private let smallSpec = DownscaleSpec(targetShortSide: 360, averageBitRate: 2_000_000)
 
+    @Test func impossibleTargetLeavesNoOutputOrPartial() async throws {
+        let source = try await FixtureFactory.makeClip(clip { $0.seconds = 1 })
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let output = outputURL(next: source)
+        do {
+            try await VideoDownscaler().downscale(
+                source: source, output: output,
+                spec: DownscaleSpec(targetShortSide: nil, targetByteSize: 1)
+            ) { _ in }
+            Issue.record("An impossible target must fail")
+        } catch let error as DownscaleError {
+            #expect(error == .targetSizeUnreachable)
+            #expect(!FileManager.default.fileExists(atPath: output.path))
+            try expectNoPartial(beside: output)
+        }
+    }
+
+    // Full software-HEVC re-encode: too slow on the Simulator, whose encoder is not representative (a smoke encode stays).
+    @Test(.timeLimit(.minutes(5)), .enabled(if: EncoderEnvironment.isRepresentative))
+    func targetSizeProducesVerifiedMetadataWithinLimit() async throws {
+        let source = try await FixtureFactory.makeClip(
+            clip {
+                $0.hdr = .sdr
+                $0.quickTimeMetadata = ["com.apple.quicktime.make": "Fixture"]
+            })
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let output = outputURL(next: source)
+        let limit: Int64 = 1_000_000
+        try await VideoDownscaler().downscale(
+            source: source, output: output,
+            spec: DownscaleSpec(targetShortSide: 1080, targetByteSize: limit)
+        ) { _ in }
+        let bytes = try #require(try output.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        #expect(bytes > 0 && bytes <= limit)
+        let before = try await MediaInspector().inventory(of: source)
+        let after = try await MediaInspector().inventory(of: output)
+        let report = MetadataDiff.report(source: before, output: after)
+        #expect(report.lost.isEmpty, "lost: \(report.lost.map(\.key))")
+        try expectNoPartial(beside: output)
+    }
+
+    // Full software-HEVC re-encode: too slow on the Simulator, whose encoder is not representative (a smoke encode stays).
+    @Test(.timeLimit(.minutes(5)), .enabled(if: EncoderEnvironment.isRepresentative))
+    func targetRetriesAnOversizedFirstPassBeforePublishing() async throws {
+        let source = try await FixtureFactory.makeClip(clip { $0.hdr = .sdr })
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let output = outputURL(next: source)
+        let attempts = Mutex(0)
+        var downscaler = VideoDownscaler()
+        downscaler.measureTargetPartial = { url in
+            let pass = attempts.withLock { value in
+                value += 1; return value
+            }
+            let actual = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            return pass == 1 ? 2_000_000 : actual
+        }
+        try await downscaler.downscale(
+            source: source, output: output, spec: DownscaleSpec(targetShortSide: nil, targetByteSize: 1_000_000)
+        ) { _ in }
+        #expect(attempts.withLock { $0 } == 2)
+        #expect(try #require(output.resourceValues(forKeys: [.fileSizeKey]).fileSize) <= 1_000_000)
+        try expectNoPartial(beside: output)
+    }
+
+    // Full software-HEVC re-encode: too slow on the Simulator, whose encoder is not representative (a smoke encode stays).
+    @Test(.timeLimit(.minutes(5)), .enabled(if: EncoderEnvironment.isRepresentative))
+    func targetNeverPublishesWhenAllPassesAreOversized() async throws {
+        let source = try await FixtureFactory.makeClip(clip { $0.hdr = .sdr })
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let output = outputURL(next: source)
+        let attempts = Mutex(0)
+        var downscaler = VideoDownscaler()
+        downscaler.measureTargetPartial = { _ in
+            attempts.withLock { $0 += 1 }
+            return 2_000_000
+        }
+        await #expect(throws: DownscaleError.targetSizeUnreachable) {
+            try await downscaler.downscale(
+                source: source, output: output, spec: DownscaleSpec(targetShortSide: nil, targetByteSize: 1_000_000)
+            ) { _ in }
+        }
+        #expect(attempts.withLock { $0 } == 3)
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        try expectNoPartial(beside: output)
+    }
+
     private func downscale(_ source: URL, spec: DownscaleSpec) async throws -> URL {
         let output = outputURL(next: source)
         try await VideoDownscaler().downscale(source: source, output: output, spec: spec) { _ in }

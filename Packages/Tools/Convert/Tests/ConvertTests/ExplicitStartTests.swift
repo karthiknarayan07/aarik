@@ -131,4 +131,61 @@ import Testing
         let settings = try JSONDecoder().decode(ConvertJobSettings.self, from: Data(old.utf8))
         #expect(settings.estimatedSavedBytes == nil)
     }
+
+    @Test func photosActionRequiresFolderAndShowsChangesBeforeQueueing() async throws {
+        let rig = try await rig()
+        defer { rig.cleanUp() }
+        rig.model.videoActionOptions.mode = .gif
+        #expect(!rig.model.canAddSelectionToQueue)
+        try rig.model.photosSaveLocation.setFolder(rig.directory)
+        #expect(rig.model.canAddSelectionToQueue)
+        rig.model.requestAddSelectionToQueue(startsQueue: false)
+        let review = try #require(rig.model.lossReview)
+        #expect(review.entries.first?.lost.contains("Audio and video metadata") == true)
+        rig.model.confirmLossReview()
+        await settle(rig.model)
+        let job = try #require(rig.model.queuedJobs.first)
+        let settings = try JSONDecoder().decode(ConvertJobSettings.self, from: job.settings)
+        #expect(settings.videoAction == .gif(GIFOptions()))
+        #expect(settings.estimatedSavedBytes == nil)
+
+        let destination = PhotosSaveLocation(destination: settings.photosDestination)
+        rig.model.updateQueuedJob(
+            job, existing: settings, options: AdvancedOptions(from: settings.custom),
+            photosSaveLocation: destination, fileSaveLocation: rig.model.saveLocation)
+        await settle(rig.model)
+        let edited = try #require(rig.model.queuedJobs.first)
+        let editedSettings = try JSONDecoder().decode(ConvertJobSettings.self, from: edited.settings)
+        #expect(editedSettings.videoAction == settings.videoAction)
+        #expect(editedSettings.predictedLost == settings.predictedLost)
+        #expect(editedSettings.estimatedSavedBytes == nil)
+    }
+
+    @Test func fileActionShowsChangesAndKeepsThemInTheQueuedJob() async throws {
+        let rig = try await rig()
+        defer { rig.cleanUp() }
+        let source = try await RunnerFixture.smallSource()
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        rig.model.selection = .localFiles
+        rig.model.library.add([source])
+        await rig.model.library.waitUntilIdle()
+        let item = try #require(rig.model.library.items.first { $0.fileURL == source })
+        rig.model.browser.selection = [item.id]
+        rig.model.saveLocation.choice = .nextToOriginal
+        rig.model.videoActionOptions.mode = .mute
+        #expect(rig.model.canAddSelectionToQueue)
+        rig.model.requestAddSelectionToQueue(startsQueue: false)
+        for _ in 0..<100 where rig.model.lossReview == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let review = try #require(rig.model.lossReview)
+        #expect(review.entries.first?.lost == ["Audio"])
+        rig.model.confirmLossReview()
+        await settle(rig.model)
+        let job = try #require(rig.model.queuedJobs.first)
+        let settings = try JSONDecoder().decode(ConvertJobSettings.self, from: job.settings)
+        #expect(settings.videoAction == .mute)
+        #expect(settings.predictedLost == ["Audio"])
+        #expect(settings.estimatedSavedBytes == nil)
+    }
 }

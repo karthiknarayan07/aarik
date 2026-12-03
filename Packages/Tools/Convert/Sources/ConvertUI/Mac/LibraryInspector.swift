@@ -32,8 +32,9 @@
                             ItemSummaryHeader(item: items[0], thumbnails: model.thumbnailSource)
                         }
                     }
-                    if let prediction = LibraryInsight.prediction(
-                        for: items, preset: model.effectivePreset(for:), imageSpec: model.imageAdvanced.spec)
+                    if model.videoActionOptions.mode == .convert,
+                        let prediction = LibraryInsight.prediction(
+                            for: items, preset: model.effectivePreset(for:), imageSpec: model.imageAdvanced.spec)
                     {
                         Section {
                             PredictedSavingsGauge(
@@ -46,11 +47,20 @@
                             singleItem: items.count == 1 ? items[0] : nil,
                             items: images)
                     }
+                    if !videos.isEmpty || model.videoActionOptions.mode != .convert {
+                        VideoActionSection(
+                            options: $model.videoActionOptions, items: items, isPhotos: false,
+                            usesCopyDestination: model.effectiveFileDestination != .replace)
+                    }
                     if !videos.isEmpty {
-                        ConvertInspector(
-                            sources: videos.map(model.inspectorSource(for:)), preset: $model.selectionPreset,
-                            advanced: $model.advanced,
-                            saveLocation: $model.saveLocation)
+                        if model.videoActionOptions.mode == .convert {
+                            ConvertInspector(
+                                sources: videos.map(model.inspectorSource(for:)), preset: $model.selectionPreset,
+                                advanced: $model.advanced,
+                                saveLocation: $model.saveLocation)
+                        } else {
+                            Section("Save To") { SaveDestinationPicker(location: $model.saveLocation) }
+                        }
                     } else {
                         Section("Save To") {
                             SaveDestinationPicker(location: $model.saveLocation)

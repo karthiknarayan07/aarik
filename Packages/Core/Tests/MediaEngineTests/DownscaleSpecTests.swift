@@ -29,6 +29,7 @@ import Testing
             DownscaleSpec(), DownscaleSpec(targetShortSide: nil, averageBitRate: 5, maxFrameRate: 30),
             DownscaleSpec(targetShortSide: 720, averageBitRate: 8, codec: .h264Compatible),
             DownscaleSpec(targetShortSide: nil, averageBitRate: 16_000_000, maxBitRate: 32_000_000),
+            DownscaleSpec(targetShortSide: nil, targetByteSize: 10_000_000),
         ] {
             let data = try JSONEncoder().encode(spec)
             #expect(try JSONDecoder().decode(DownscaleSpec.self, from: data) == spec)
@@ -41,6 +42,7 @@ import Testing
         #expect(spec == DownscaleSpec(targetShortSide: 1080, averageBitRate: 9_000_000))
         #expect(spec.codec == .hevcKeepHDR)
         #expect(spec.maxBitRate == nil)
+        #expect(spec.targetByteSize == nil)
     }
 
     @Test func keepingResolutionOnlyEvensTheSize() {

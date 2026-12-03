@@ -23,6 +23,37 @@ import Testing
     /// A file of `megabits` per second for 60 s.
     private func bytes(mbps: Double) -> Int64 { Int64(mbps * 1_000_000 * 60 / 8) }
 
+    @Test func targetSizeIsUsedForPlanningInsteadOfFixedBitRate() {
+        let spec = DownscaleSpec(targetShortSide: nil, targetByteSize: 10_000_000)
+        let decision = ConvertPlanner.decide(
+            inventory: inventory(size: "1920x1080"), byteSize: bytes(mbps: 40), spec: spec)
+        guard case .convert(let planned, let estimate, _) = decision else {
+            Issue.record("expected a target-size conversion, got \(decision)")
+            return
+        }
+        #expect(planned.targetByteSize == 10_000_000)
+        #expect(planned.averageBitRate < spec.averageBitRate)
+        #expect(estimate <= 10_000_000)
+    }
+
+    @Test func targetSmallerThanPassthroughTracksIsRefused() {
+        let spec = DownscaleSpec(targetShortSide: nil, targetByteSize: 1)
+        let decision = ConvertPlanner.decide(
+            inventory: inventory(size: "1920x1080"), byteSize: bytes(mbps: 40), spec: spec)
+        guard case .keptAsIs = decision else { Issue.record("impossible target should be refused"); return }
+    }
+
+    @Test func targetSizeKeepsResolutionWhenSourceIsSmallerThanSelectedResolution() {
+        let spec = DownscaleSpec(targetShortSide: 1080, targetByteSize: 10_000_000)
+        let decision = ConvertPlanner.decide(
+            inventory: inventory(size: "1280x720"), byteSize: bytes(mbps: 40), spec: spec)
+        guard case .convert(let planned, _, _) = decision else {
+            Issue.record("expected conversion at the source resolution")
+            return
+        }
+        #expect(planned.targetShortSide == nil)
+    }
+
     @Test func presetBitratesScaleWithPixelRate() {
         let hd = inventory(size: "1920x1080")
         let balanced = Preset.balanced.spec(for: hd, byteSize: bytes(mbps: 40))

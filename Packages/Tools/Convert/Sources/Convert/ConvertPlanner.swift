@@ -73,10 +73,22 @@ public enum ConvertPlanner {
         }
         if let target = spec.targetShortSide {
             if source.shortSide > 0, source.shortSide <= target {
-                return .keptAsIs(reason: alreadySmallReason, code: .alreadySmall)
+                if spec.targetByteSize == nil {
+                    return .keptAsIs(reason: alreadySmallReason, code: .alreadySmall)
+                }
+                spec.targetShortSide = nil
             }
         }
-        if spec.keepsSourceBitRate {
+        if let target = spec.targetByteSize {
+            let passthrough = max(0, Double(byteSize) - source.videoBitRate * source.durationSeconds / 8)
+            guard passthrough.isFinite, passthrough < Double(Int64.max),
+                let rate = VideoTargetSize.videoBitRate(
+                    targetBytes: target, duration: source.durationSeconds, passthroughBytes: Int64(passthrough))
+            else { return .keptAsIs(reason: "Target size is too small for the copied tracks") }
+            spec.averageBitRate = rate
+            spec.keepsSourceBitRate = false
+            spec.maxBitRate = nil
+        } else if spec.keepsSourceBitRate {
             spec.averageBitRate = max(1_000_000, Int(source.videoBitRate.rounded()))
         } else if spec.targetShortSide == nil, source.videoBitRate <= Double(spec.averageBitRate) {
             return .keptAsIs(reason: alreadySmallReason, code: .alreadySmall)

@@ -11,7 +11,7 @@ struct ConvertPrimaryToolbar: ToolbarContent {
             Button("Compress…", systemImage: "rectangle.compress.vertical") {
                 model.presentCompress()
             }
-            .disabled(!model.canAddSelectionToQueue)
+            .disabled(!model.canAddSelectionToQueue || model.videoActionOptions.mode != .convert)
             .help("Compress the selected videos without changing resolution")
         }
         // The inspector's main action sits in the toolbar, as Xcode and Photos put theirs. ⌘⏎ belongs to the

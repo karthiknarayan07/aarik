@@ -11,6 +11,9 @@ not in the code yet.
 - **Bounded concurrency.** `WorkSlots` (an actor) admits half the cores, at least 2, concurrent downscales; waiters
   hold no thread. Blocking reads run on a `BlockingWorkExecutor` of their own, off the shared Swift pool, and
   `downscale` is `@concurrent` so a main-actor caller never blocks.
+- **Video action copies.** Trim, mute, audio extraction and GIF export share the downscale work slots. GIF generation
+  requests frames one at a time, off the main actor, and reserves a conservative output-space estimate before writing.
+  Actions in the same folder may run together; stale-partial cleanup runs only while that folder has no active action.
 - **Speed setting and thermal rules.** Settings has Quiet, Balanced (default) and Fastest. `PressureState` turns
   the choice, the thermal state and the core counts into a limit, and the app applies it to `WorkSlots` at runtime
   (`DownscaleThrottle.apply`): Quiet is 1 with the encoder's blocking work at background priority; Balanced is half

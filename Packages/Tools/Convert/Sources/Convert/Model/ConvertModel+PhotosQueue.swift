@@ -77,6 +77,7 @@ extension ConvertModel {
 
     public var addPhotosToQueueTitle: String {
         let items = selectedPhotoItems
+        if videoActionOptions.mode != .convert { return "Add to queue · \(videoActionOptions.mode.title)" }
         if !items.isEmpty, items.allSatisfy(\.isImage) {
             if items.count == 1 { return "Add to queue · \(imageAdvanced.resolution.title)" }
             return "Add \(items.count) to queue"
@@ -88,9 +89,11 @@ extension ConvertModel {
     /// Adds the selected Photos videos and images. Nothing is downloaded now: each item is fetched when its turn comes.
     /// Items Photos says will lose something (Cinematic depth, RAW data, Live Photo motion) are listed first.
     public func addPhotosSelectionToQueue(kind: ConvertJobKind = .shrink) {
+        if kind == .shrink, videoActionOptions.mode != .convert, !canAddSelectionToQueue { return }
         guard let destination = photosSaveLocation.destination else { return }
         let settings = ConvertJobSettings(
-            kind: kind, preset: preset, saveTo: .nextToOriginal, custom: kind == .shrink ? advanced.spec : nil)
+            kind: kind, preset: preset, saveTo: .nextToOriginal, custom: kind == .shrink ? advanced.spec : nil,
+            videoAction: kind == .shrink ? videoActionOptions.action : nil)
         let imgSpec = imageAdvanced.spec
         let imageSettings = ConvertJobSettings(
             kind: .shrink, preset: preset, saveTo: .nextToOriginal, imageSpec: imgSpec)
@@ -110,9 +113,13 @@ extension ConvertModel {
                     sourceUTI: item.imageSourceUTI,
                     spec: imgSpec)
             } else {
-                lost[identifier] = PhotosLossCheck.lostNames(
-                    isCinematic: item.badges.contains(.cinematic),
-                    isHDR: item.badges.contains(.hdr) || item.badges.contains(.dolbyVision), custom: settings.custom)
+                lost[identifier] =
+                    settings.videoAction != nil
+                    ? videoActionOptions.lossDescriptions
+                    : PhotosLossCheck.lostNames(
+                        isCinematic: item.badges.contains(.cinematic),
+                        isHDR: item.badges.contains(.hdr) || item.badges.contains(.dolbyVision), custom: settings.custom
+                    )
             }
         }
         let batch = PhotosBatch(destination: destination, lost: lost)

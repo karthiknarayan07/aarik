@@ -10,7 +10,8 @@
         let convert: () -> Void
 
         private var title: String {
-            review.entries.count == 1
+            if review.settings.videoAction != nil { return "Review Changes to the Copy" }
+            return review.entries.count == 1
                 ? "1 Video Will Lose Metadata" : "\(review.entries.count) Videos Will Lose Metadata"
         }
 
@@ -33,7 +34,9 @@
                         }
                     } header: {
                         Text(
-                            "Converting can't keep everything in these videos. Turn on Skip for any you'd rather leave as they are."
+                            review.settings.videoAction == nil
+                                ? "Converting can't keep everything in these videos. Turn on Skip for any you'd rather leave as they are."
+                                : "The original stays unchanged. These items won't be included in the copy."
                         )
                         .textCase(nil)
                     }

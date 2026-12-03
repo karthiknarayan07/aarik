@@ -4,6 +4,34 @@ import MediaEngine
 
 /// The Advanced controls: when on, they replace the preset with a custom spec.
 public struct AdvancedOptions: Sendable, Equatable {
+    public enum ShareTarget: String, CaseIterable, Sendable, Identifiable {
+        case none, discord, whatsApp, email, custom
+
+        public var id: Self { self }
+        public var title: String {
+            switch self {
+            case .none: "No limit"
+            case .discord: "Discord · 10 MB"
+            case .whatsApp: "WhatsApp · 16 MB"
+            case .email: "Email · 25 MB"
+            case .custom: "Custom"
+            }
+        }
+
+        public func bytes(customMB: Double) -> Int64? {
+            switch self {
+            case .none: return nil
+            case .discord: return 10_000_000
+            case .whatsApp: return 16_000_000
+            case .email: return 25_000_000
+            case .custom:
+                let bytes = (customMB * 1_000_000).rounded(.down)
+                guard bytes.isFinite, bytes >= 1, bytes < Double(Int64.max) else { return 0 }
+                return Int64(bytes)
+            }
+        }
+    }
+
     public enum Resolution: String, CaseIterable, Sendable, Identifiable {
         case p720, p1080, p1440, keep
 
@@ -78,6 +106,8 @@ public struct AdvancedOptions: Sendable, Equatable {
     public var bitRateMbps = Self.suggestedHEVCMbps
     /// When true, conversion encodes at the video's original bit rate instead of `bitRateMbps`.
     public var keepOriginalBitRate = false
+    public var shareTarget = ShareTarget.none
+    public var customTargetMB = 10.0
     public var frameRate = FrameRate.keep
     /// Switching format while the bit rate still holds the old format's suggestion moves it to the new one's, so an
     /// untouched field follows the format and a typed value is left alone.
@@ -111,6 +141,16 @@ public struct AdvancedOptions: Sendable, Equatable {
                 default: .keep
                 }
             self.keepOriginalBitRate = custom.keepsSourceBitRate
+            if let target = custom.targetByteSize {
+                self.shareTarget =
+                    switch target {
+                    case 10_000_000: .discord
+                    case 16_000_000: .whatsApp
+                    case 25_000_000: .email
+                    default: .custom
+                    }
+                self.customTargetMB = Double(target) / 1_000_000
+            }
             self.bitRateMbps = max(
                 Self.minimumMbps, (Double(custom.averageBitRate) / 1_000_000 * 10).rounded() / 10)
         } else {
@@ -139,7 +179,8 @@ public struct AdvancedOptions: Sendable, Equatable {
         let mbps = max(bitRateMbps.isFinite ? bitRateMbps : Self.minimumMbps, Self.minimumMbps)
         return DownscaleSpec(
             targetShortSide: resolution.shortSide, averageBitRate: Int((mbps * 1_000_000).rounded()),
-            keepsSourceBitRate: keepOriginalBitRate, maxFrameRate: frameRate.cap, codec: codec)
+            keepsSourceBitRate: keepOriginalBitRate, maxFrameRate: frameRate.cap, codec: codec,
+            targetByteSize: shareTarget.bytes(customMB: customTargetMB))
     }
 
     /// Plain-English quality band for a chosen bit rate relative to the resolution's recommended mark.

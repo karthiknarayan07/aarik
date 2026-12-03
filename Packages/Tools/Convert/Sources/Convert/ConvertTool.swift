@@ -47,12 +47,14 @@ public struct ConvertJobSettings: Codable, Sendable, Equatable {
     /// What the planner estimated converting would save, when the job was added; the Queue's Start button adds
     /// these up. Nil when unknown (an older job, or a video that would be kept as it is).
     public var estimatedSavedBytes: Int64?
+    /// Optional copy-only video action; absent in older queue entries.
+    public var videoAction: VideoAction?
 
     public init(
         kind: ConvertJobKind = .shrink, preset: Preset = .balanced, saveTo: SaveDestination,
         custom: DownscaleSpec? = nil, imageSpec: ImageSpec? = nil, predictedLost: [String]? = nil,
         predictedLostKeys: [String]? = nil, photosDestination: PhotosDestination? = nil,
-        photosFileName: String? = nil, estimatedSavedBytes: Int64? = nil
+        photosFileName: String? = nil, estimatedSavedBytes: Int64? = nil, videoAction: VideoAction? = nil
     ) {
         self.kind = kind
         self.preset = preset
@@ -64,6 +66,7 @@ public struct ConvertJobSettings: Codable, Sendable, Equatable {
         self.photosDestination = photosDestination
         self.photosFileName = photosFileName
         self.estimatedSavedBytes = estimatedSavedBytes
+        self.videoAction = videoAction
     }
 
     public var isImage: Bool { imageSpec != nil }
@@ -81,6 +84,7 @@ public struct ConvertJobSettings: Codable, Sendable, Equatable {
         photosDestination = try container.decodeIfPresent(PhotosDestination.self, forKey: .photosDestination)
         photosFileName = try container.decodeIfPresent(String.self, forKey: .photosFileName)
         estimatedSavedBytes = try container.decodeIfPresent(Int64.self, forKey: .estimatedSavedBytes)
+        videoAction = try container.decodeIfPresent(VideoAction.self, forKey: .videoAction)
     }
 
     public func spec(for inventory: MetadataInventory, byteSize: Int64) -> DownscaleSpec {

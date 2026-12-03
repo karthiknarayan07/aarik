@@ -9,7 +9,10 @@ public struct MediaInspector: Sendable {
 
     /// File-level metadata, then per-track items in track order, then file-system attributes.
     public func inventory(of url: URL) async throws -> MetadataInventory {
-        let asset = AVURLAsset(url: url)
+        try await inventory(of: url, asset: AVURLAsset(url: url))
+    }
+
+    func inventory(of url: URL, asset: AVURLAsset) async throws -> MetadataInventory {
         var items = try await AssetMetadataReader.items(of: asset)
         items += try await TrackInspector.items(of: asset)
         items += try FileAttributes.read(url)
