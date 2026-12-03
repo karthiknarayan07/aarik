@@ -4,6 +4,7 @@ import AudioTool
 import Convert
 import ConvertUI
 import Foundation
+import MetadataTool
 import Observation
 import PDFTool
 import PhotosLibrary
@@ -49,14 +50,17 @@ final class IOSShell {
         let convert = ConvertModel(services: services)
         self.services = services
         self.convert = convert
-        let tools = ToolRegistry.tools(for: .iOS, from: [convert.tool, DocumentTool(), AudioTool()])
+        let tools = ToolRegistry.tools(
+            for: .iOS, from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool()])
         let offered = Set(tools.map(\.id))
         self.tools = tools
         let audioWorkspace = AudioWorkspace(assistantClient: services.assistantClient)
+        let metadataWorkspace = MetadataWorkspace()
         self.scenes = [
             AnyIOSToolScene(ConvertIOSScene(model: convert)),
             AnyIOSToolScene(PDFIOSScene()),
             AnyIOSToolScene(AudioIOSScene(workspace: audioWorkspace)),
+            AnyIOSToolScene(MetadataIOSScene(workspace: metadataWorkspace)),
         ].filter {
             offered.contains($0.id)
         }

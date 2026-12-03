@@ -4,6 +4,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Add an offline **Privacy & Files** tool on Mac and iPhone to scrub GPS, camera serials, author names and optional timestamps into verified copies (images via ImageIO, video/audio via passthrough container rewrite, and PDFs), inspect & diff file metadata side by side, fix or shift EXIF/QuickTime capture timestamps with Undo, and batch-rename files with collision-free dry-run previews and atomic Undo.
 - Add Universal Drop Routing in the Mac menu bar icon and popover to drop videos, images, PDFs or audio files and launch contextual quick actions, plus opt-in Clipboard Guard (shrink copied images, strip GPS/EXIF metadata, Undo restore) and 1-click Vision OCR on clipboard images.
 - Add an offline **Audio** tool on Mac and iPhone for on-device speech transcription (`SpeechAnalyzer` with `.txt`, `.md`, `.srt` and `.vtt` export, Copy Text, and optional Apple Intelligence summaries), audio format conversion (M4A AAC, Apple Lossless, WAV, AIFF), time-range trimming, and automatic silence removal, plus Transcribe Audio and Convert Audio Shortcuts.
 - Add video target-size options for Discord, WhatsApp, email and custom limits on Mac and iPhone, with adaptive encoding and a size check before saving.

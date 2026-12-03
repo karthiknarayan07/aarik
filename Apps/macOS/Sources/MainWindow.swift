@@ -3,6 +3,7 @@ import AppKit
 import AppUI
 import AudioTool
 import ConvertUI
+import MetadataTool
 import PDFTool
 import QuickRunService
 import SwiftUI
@@ -27,6 +28,14 @@ private struct MainWindowContent: View {
                     tool: audioTool, tint: .teal, pages: AudioAction.allCases.map(\.sidebarPage)
                 ) { [audio = shell.audio] page, open in
                     AnyView(AudioMacPage(workspace: audio, page: page, open: open))
+                })
+        }
+        if let metadataTool = shell.tools.first(where: { $0.id == MetadataTool().id }) {
+            entries.append(
+                MacExtraTool(
+                    tool: metadataTool, tint: .green, pages: MetadataAction.allCases.map(\.sidebarPage)
+                ) { [metadata = shell.metadata] page, open in
+                    AnyView(MetadataMacPage(workspace: metadata, page: page, open: open))
                 })
         }
         return entries

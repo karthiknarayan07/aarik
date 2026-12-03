@@ -1,0 +1,431 @@
+import AppCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Main workspace view shared across Mac and iPhone for each Privacy & Files action.
+public struct MetadataActionView: View {
+    private let workspace: MetadataWorkspace
+    private let action: MetadataAction
+
+    public init(workspace: MetadataWorkspace, action: MetadataAction) {
+        self.workspace = workspace
+        self.action = action
+    }
+
+    public var body: some View {
+        MetadataActionContent(model: workspace.model(for: action))
+    }
+}
+
+private struct MetadataActionContent: View {
+    @Bindable var model: MetadataToolModel
+    @State private var isImporting = false
+    @State private var isImportingSecondCompare = false
+    @State private var exportURLs: [URL] = []
+    @State private var isExportingFolder = false
+    @State private var isTargeted = false
+
+    private var isEmpty: Bool { model.inputURLs.isEmpty }
+
+    var body: some View {
+        Group {
+            if isEmpty {
+                emptyState
+            } else {
+                mainForm
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tint(model.action.color)
+        .safeAreaBar(edge: .bottom) {
+            if !isEmpty { bottomBar.padding(.horizontal).padding(.vertical, 12) }
+        }
+        .overlay { dropHighlight }
+        .dropDestination(for: URL.self) { urls, _ in
+            let valid = urls.filter(MetadataWorkspace.isSupported)
+            guard !valid.isEmpty else { return false }
+            model.addFiles(valid)
+            return true
+        } isTargeted: {
+            isTargeted = $0
+        }
+        #if os(iOS)
+            .navigationTitle(model.action.title)
+        #endif
+        .fileImporter(
+            isPresented: $isImporting,
+            allowedContentTypes: MetadataAction.allowedContentTypes,
+            allowsMultipleSelection: model.action != .inspect
+        ) { result in
+            if case .success(let urls) = result {
+                model.addFiles(urls)
+            }
+        }
+        .fileImporter(
+            isPresented: $isImportingSecondCompare,
+            allowedContentTypes: MetadataAction.allowedContentTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let first = urls.first {
+                model.setSecondComparisonFile(first)
+            }
+        }
+        .fileImporter(
+            isPresented: $isExportingFolder,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let folders) = result, let folder = folders.first {
+                copyExportFiles(to: folder)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label(model.action.title, systemImage: model.action.systemImage)
+        } description: {
+            Text(model.action.summary)
+        } actions: {
+            Button("Choose Files…") { isImporting = true }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private var mainForm: some View {
+        Form {
+            filesSection
+
+            switch model.action {
+            case .scrub:
+                scrubOptionsSection
+                if !model.scrubResults.isEmpty {
+                    scrubResultsSection
+                }
+            case .inspect:
+                inspectSection
+                if let comparison = model.comparison {
+                    compareDiffSection(comparison)
+                }
+            case .fixDates:
+                dateOptionsSection
+                if !model.datePreviews.isEmpty {
+                    datePreviewSection
+                }
+            case .rename:
+                renameOptionsSection
+                if !model.renamePlan.isEmpty {
+                    renamePreviewSection
+                }
+            }
+
+            if let error = model.error {
+                Section {
+                    Text(error).foregroundStyle(.red)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var filesSection: some View {
+        Section("Selected Files (\(model.inputURLs.count))") {
+            ForEach(model.inputURLs, id: \.standardizedFileURL.path) { url in
+                HStack {
+                    Image(systemName: iconName(for: url))
+                        .foregroundStyle(.secondary)
+                    Text(url.lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                }
+            }
+            .onDelete { model.removeFile(at: $0) }
+
+            HStack {
+                Button("Add Files…") { isImporting = true }
+                Spacer()
+                Button("Clear", role: .destructive) { model.clearAll() }
+            }
+        }
+    }
+
+    // MARK: - Scrub
+
+    private var scrubOptionsSection: some View {
+        Section("What to Remove") {
+            Toggle("GPS & Location Coordinates", isOn: $model.scrubOptions.stripLocation)
+            Toggle("Camera Model, Serial & Maker Notes", isOn: $model.scrubOptions.stripCameraAndDevice)
+            Toggle("Author, Creator App & Keywords", isOn: $model.scrubOptions.stripAuthorAndDocument)
+            Toggle("Creation & Capture Timestamps", isOn: $model.scrubOptions.stripDates)
+        }
+    }
+
+    private var scrubResultsSection: some View {
+        Section("Verified Clean Copies") {
+            ForEach(model.scrubResults, id: \.outputURL.standardizedFileURL.path) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Label(item.outputURL.lastPathComponent, systemImage: "checkmark.shield.fill")
+                            .foregroundStyle(.green)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text("\(item.removedItems.count) tags stripped")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 12) {
+                        #if os(macOS)
+                            Button("Reveal in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([item.outputURL])
+                            }
+                            .buttonStyle(.borderless)
+                        #else
+                            ShareLink(item: item.outputURL) {
+                                Label("Share Clean Copy", systemImage: "square.and.arrow.up")
+                            }
+                        #endif
+                    }
+                    .font(.caption)
+                }
+            }
+
+            Button {
+                exportURLs = model.scrubResults.map(\.outputURL)
+                isExportingFolder = true
+            } label: {
+                Label("Save All Clean Copies to Folder…", systemImage: "folder.badge.plus")
+            }
+        }
+    }
+
+    // MARK: - Inspect & Compare
+
+    private var inspectSection: some View {
+        Section {
+            if let inventory = model.inspectedInventory {
+                ForEach(inventory.items, id: \.key) { item in
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(item.displayName).font(.callout.weight(.medium))
+                                if MetadataInspectorService.isPrivacySensitive(item) {
+                                    Text("Private")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(.orange.opacity(0.18), in: .capsule)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            Text(item.key).font(.caption2).foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                        Text(item.value)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            } else if model.isWorking {
+                ProgressView("Reading metadata…")
+            }
+
+            Button(model.compareSecondURL == nil ? "Compare With Another File…" : "Change Second File…") {
+                isImportingSecondCompare = true
+            }
+        } header: {
+            Text("Metadata Inventory")
+        }
+    }
+
+    private func compareDiffSection(_ comparison: MetadataComparisonResult) -> some View {
+        Section("Compare vs. \(comparison.secondURL.lastPathComponent)") {
+            if comparison.diff.lost.isEmpty && comparison.diff.changed.isEmpty && comparison.addedItems.isEmpty {
+                Text("All inspected metadata tags match.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(comparison.diff.lost, id: \.key) { item in
+                    LabeledContent("- \(item.displayName)", value: item.value)
+                        .foregroundStyle(.red)
+                }
+                ForEach(comparison.diff.changed, id: \.key) { change in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(change.displayName).font(.callout.weight(.medium))
+                        Text("\(change.from) → \(change.to)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(comparison.addedItems, id: \.key) { item in
+                    LabeledContent("+ \(item.displayName)", value: item.value)
+                        .foregroundStyle(.green)
+                }
+            }
+        }
+    }
+
+    // MARK: - Fix Capture Dates
+
+    private var dateOptionsSection: some View {
+        Section("Timestamp Mode") {
+            Toggle("Shift Timestamps Instead of Syncing", isOn: $model.useShiftHours)
+            if model.useShiftHours {
+                Stepper(
+                    value: $model.shiftHours,
+                    in: -24...24,
+                    step: 0.5
+                ) {
+                    Text("Shift: \(model.shiftHours, specifier: "%+.1f") hours")
+                }
+            } else {
+                Text("Aligns file creation & modified timestamps to embedded EXIF/QuickTime capture dates.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let status = model.dateStatusMessage {
+                Text(status).font(.caption).foregroundStyle(.green)
+            }
+            if model.lastDateUndoReceipt != nil {
+                Button("Undo Last Date Fix") { model.undoLastDateFix() }
+            }
+        }
+    }
+
+    private var datePreviewSection: some View {
+        Section("Date Preview") {
+            ForEach(model.datePreviews) { item in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.url.lastPathComponent).font(.callout.weight(.medium))
+                    HStack {
+                        Text(item.origin.rawValue).font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(item.proposedDate, format: .dateTime.year().month().day().hour().minute())
+                            .font(.caption.monospacedDigit())
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Batch Rename
+
+    private var renameOptionsSection: some View {
+        Section("Naming Pattern") {
+            Picker("Recipe", selection: $model.renamePreset) {
+                ForEach(RenamePreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+            TextField("Pattern", text: $model.customTemplate)
+                .font(.system(.body, design: .monospaced))
+            Text("Tokens: {Date}, {Year}, {Month}, {Day}, {Name}, {CleanName}, {Counter}, {Resolution}")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Stepper("Start Counter at \(model.startingCounter)", value: $model.startingCounter, in: 0...9999)
+            Picker("Letter Case", selection: $model.caseStyle) {
+                ForEach(RenameCaseStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            if let status = model.renameStatusMessage {
+                Text(status).font(.caption).foregroundStyle(.green)
+            }
+            if model.lastRenameUndoReceipt != nil {
+                Button("Undo Last Rename") { model.undoLastRename() }
+            }
+        }
+    }
+
+    private var renamePreviewSection: some View {
+        Section("Dry-Run Preview") {
+            ForEach(model.renamePlan) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.originalName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .strikethrough(item.needsRename)
+                    HStack {
+                        Text(item.proposedName)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(item.needsRename ? .primary : .secondary)
+                        Spacer()
+                        if item.status == .collisionResolved {
+                            Text("Unique suffix")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Bottom Action Bar & Helpers
+
+    @ViewBuilder private var bottomBar: some View {
+        HStack {
+            if model.isWorking {
+                ProgressView().controlSize(.small)
+                Text("Working…").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                Spacer()
+                switch model.action {
+                case .scrub:
+                    Button("Create Clean Copies") { model.runScrub() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.inputURLs.isEmpty)
+                case .inspect:
+                    Button("Compare File…") { isImportingSecondCompare = true }
+                        .buttonStyle(.bordered)
+                case .fixDates:
+                    Button("Apply Date Changes") { model.applyDateFixes() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.datePreviews.isEmpty)
+                case .rename:
+                    Button("Rename \(model.renamePlan.filter(\.needsRename).count) Files") {
+                        model.applyBatchRename()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.renamePlan.filter(\.needsRename).isEmpty)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var dropHighlight: some View {
+        if isTargeted {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(model.action.color, lineWidth: 3)
+                .padding(8)
+        }
+    }
+
+    private func copyExportFiles(to folder: URL) {
+        let accessed = folder.startAccessingSecurityScopedResource()
+        defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
+        for url in exportURLs {
+            var target = folder.appending(path: url.lastPathComponent)
+            var index = 2
+            while FileManager.default.fileExists(atPath: target.path) {
+                let stem = url.deletingPathExtension().lastPathComponent
+                let ext = url.pathExtension
+                target = folder.appending(path: "\(stem)-\(index).\(ext)")
+                index += 1
+            }
+            try? FileManager.default.copyItem(at: url, to: target)
+        }
+    }
+
+    private func iconName(for url: URL) -> String {
+        switch MetadataFileKind.detect(for: url) {
+        case .image: "photo"
+        case .video: "film"
+        case .audio: "waveform"
+        case .pdf: "doc.richtext"
+        case .other: "doc"
+        }
+    }
+}
