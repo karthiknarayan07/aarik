@@ -10,16 +10,23 @@
         let module: Module
         let services: AppServices
         @Binding var sidebarVisibility: NavigationSplitViewVisibility
-        @State private var showsExtraTool = false
+        @State private var activeExtraToolID: String?
         /// The independent tool's page that is showing; nil is its overview.
         @State private var extraToolPage: String?
-        let extraTool: (any Tool)?
-        let extraToolPages: [ExtraToolPage]
-        /// Builds the independent tool's page for the selected page id (nil for its overview); the second argument
-        /// opens another of its pages.
-        let extraToolView: ((String?, @escaping (String) -> Void) -> AnyView)?
-        /// A page the app asks to show (a Finder service, for one): taken, then cleared back to nil.
-        @Binding var requestedExtraToolPage: String?
+        let extraTools: [MacExtraTool]
+        @Binding var requestedToolRoute: MacToolRoute?
+
+        public init(
+            module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
+            extraTools: [MacExtraTool] = [],
+            requestedToolRoute: Binding<MacToolRoute?> = .constant(nil)
+        ) {
+            self.module = module
+            self.services = services
+            self._sidebarVisibility = sidebarVisibility
+            self.extraTools = extraTools
+            self._requestedToolRoute = requestedToolRoute
+        }
 
         public init(
             module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
@@ -27,16 +34,28 @@
             extraToolView: ((String?, @escaping (String) -> Void) -> AnyView)? = nil,
             requestedExtraToolPage: Binding<String?> = .constant(nil)
         ) {
-            self._requestedExtraToolPage = requestedExtraToolPage
-            self.module = module
-            self.services = services
-            self.extraTool = extraTool
-            self.extraToolPages = extraToolPages
-            self.extraToolView = extraToolView
-            self._sidebarVisibility = sidebarVisibility
+            let tools: [MacExtraTool] =
+                if let extraTool, let extraToolView {
+                    [MacExtraTool(tool: extraTool, tint: .orange, pages: extraToolPages, view: extraToolView)]
+                } else {
+                    []
+                }
+            let route = Binding<MacToolRoute?> {
+                guard let extraTool, let page = requestedExtraToolPage.wrappedValue else { return nil }
+                return MacToolRoute(toolID: extraTool.id, page: page)
+            } set: { newValue in
+                requestedExtraToolPage.wrappedValue = newValue?.page
+            }
+            self.init(
+                module: module, services: services, sidebarVisibility: sidebarVisibility,
+                extraTools: tools, requestedToolRoute: route)
         }
 
         private var showsAsk: Bool { services.assistantAvailability.isAvailable }
+        private var showsExtraTool: Bool {
+            guard let activeExtraToolID else { return false }
+            return extraTools.contains { $0.tool.id == activeExtraToolID }
+        }
 
         /// The inspector is the person's choice for the whole window, never the page's. Showing or hiding it with the
         /// page made macOS resize the window, and the content jump, on every switch to or from a page without one.
@@ -51,8 +70,8 @@
         public var body: some View {
             NavigationSplitView(columnVisibility: $sidebarVisibility) {
                 MacSidebarView(
-                    module: module, showsAsk: showsAsk, showsExtraTool: $showsExtraTool, extraTool: extraTool,
-                    extraToolPages: extraToolPages, extraToolPage: $extraToolPage)
+                    module: module, showsAsk: showsAsk, activeExtraToolID: $activeExtraToolID,
+                    extraToolPage: $extraToolPage, extraTools: extraTools)
             } detail: {
                 page
                     .navigationTitle(AppInfo.displayName)
@@ -66,20 +85,23 @@
             }
             .modifier(module.dialogs)
             .onChange(of: module.selection) { _, selection in
-                if selection != nil { showsExtraTool = false }
+                if selection != nil { activeExtraToolID = nil }
             }
-            .onChange(of: requestedExtraToolPage, initial: true) { _, page in
-                guard let page, extraTool != nil, extraToolPages.contains(where: { $0.id == page }) else { return }
+            .onChange(of: requestedToolRoute, initial: true) { _, route in
+                guard let route,
+                    let entry = extraTools.first(where: { $0.tool.id == route.toolID }),
+                    route.page == nil || entry.pages.contains(where: { $0.id == route.page })
+                else { return }
                 module.selection = nil
-                showsExtraTool = true
-                extraToolPage = page
-                requestedExtraToolPage = nil
+                activeExtraToolID = entry.tool.id
+                extraToolPage = route.page
+                requestedToolRoute = nil
             }
         }
 
         @ViewBuilder private var page: some View {
-            if showsExtraTool, let extraToolView {
-                extraToolView(extraToolPage) { extraToolPage = $0 }
+            if let activeExtraToolID, let entry = extraTools.first(where: { $0.tool.id == activeExtraToolID }) {
+                entry.view(extraToolPage) { extraToolPage = $0 }
             } else {
                 toolPage
             }

@@ -2,58 +2,91 @@
     import AppCore
     import SwiftUI
 
-    /// The sidebar, as in Mail and Xcode: the shell's Home and Ask, then a Tools section with the hosted tool's pages
-    /// nested under its own disclosure row. The tool lists only its pages, through `ToolSidebarModel`.
+    public struct MacExtraTool {
+        public let tool: any Tool
+        public let tint: SidebarTint
+        public let pages: [ExtraToolPage]
+        public let view: (String?, @escaping (String) -> Void) -> AnyView
+
+        public init(
+            tool: any Tool, tint: SidebarTint = .orange, pages: [ExtraToolPage] = [],
+            view: @escaping (String?, @escaping (String) -> Void) -> AnyView
+        ) {
+            self.tool = tool
+            self.tint = tint
+            self.pages = pages
+            self.view = view
+        }
+
+        var descriptor: MacExtraToolDescriptor {
+            MacExtraToolDescriptor(id: tool.id, pageIDs: pages.map(\.id))
+        }
+    }
+
+    /// The sidebar, as in Mail and Xcode: the shell's Home and Ask, then a Tools section with the hosted tools' pages
+    /// nested under their own disclosure rows. The primary tool lists only its pages, through `ToolSidebarModel`.
     public struct MacSidebarView<Module: MacToolScene>: View {
         let module: Module
         /// Whether Ask is listed: only while the on-device model can be asked.
         let showsAsk: Bool
-        @Binding var showsExtraTool: Bool
-        let extraTool: (any Tool)?
-        let extraToolPages: [ExtraToolPage]
+        @Binding var activeExtraToolID: String?
         @Binding var extraToolPage: String?
+        let extraTools: [MacExtraTool]
         @AppStorage private var isToolExpanded: Bool
-        @AppStorage private var isExtraToolExpanded: Bool
+
+        public init(
+            module: Module, showsAsk: Bool, activeExtraToolID: Binding<String?> = .constant(nil),
+            extraToolPage: Binding<String?> = .constant(nil), extraTools: [MacExtraTool] = []
+        ) {
+            self.module = module
+            self.showsAsk = showsAsk
+            self._activeExtraToolID = activeExtraToolID
+            self._extraToolPage = extraToolPage
+            self.extraTools = extraTools
+            self._isToolExpanded = AppStorage(wrappedValue: true, "sidebar.tool.\(module.tool.id).expanded")
+        }
 
         public init(
             module: Module, showsAsk: Bool, showsExtraTool: Binding<Bool> = .constant(false),
             extraTool: (any Tool)? = nil, extraToolPages: [ExtraToolPage] = [],
             extraToolPage: Binding<String?> = .constant(nil)
         ) {
-            self.module = module
-            self.showsAsk = showsAsk
-            self._showsExtraTool = showsExtraTool
-            self.extraTool = extraTool
-            self.extraToolPages = extraToolPages
-            self._extraToolPage = extraToolPage
-            self._isExtraToolExpanded = AppStorage(
-                wrappedValue: true, "sidebar.tool.\(extraTool?.id ?? "extra").expanded")
-            self._isToolExpanded = AppStorage(wrappedValue: true, "sidebar.tool.\(module.tool.id).expanded")
+            let activeID = Binding<String?> {
+                showsExtraTool.wrappedValue ? extraTool?.id : nil
+            } set: { newID in
+                showsExtraTool.wrappedValue = newID != nil
+            }
+            let tools: [MacExtraTool] =
+                extraTool.map {
+                    [MacExtraTool(tool: $0, tint: .orange, pages: extraToolPages) { _, _ in AnyView(EmptyView()) }]
+                } ?? []
+            self.init(
+                module: module, showsAsk: showsAsk, activeExtraToolID: activeID, extraToolPage: extraToolPage,
+                extraTools: tools)
         }
 
         public var body: some View {
             let sidebar = MacSidebarModel(showsAsk: showsAsk, tool: module.sidebar)
             let selection = Binding<MacSidebarSelection<Module.Destination>?> {
-                if showsExtraTool, let extraTool {
-                    return extraToolPage.map { .toolPage(tool: extraTool.id, page: $0) } ?? .tool(extraTool.id)
+                if let activeID = activeExtraToolID, extraTools.contains(where: { $0.tool.id == activeID }) {
+                    return extraToolPage.map { .toolPage(tool: activeID, page: $0) } ?? .tool(activeID)
                 }
                 return module.selection.map(MacSidebarSelection.page)
             } set: { newValue in
                 guard let newValue,
-                    sidebar.accepts(
-                        newValue, additionalToolID: extraTool?.id, additionalToolPages: extraToolPages.map(\.id))
+                    sidebar.accepts(newValue, additionalTools: extraTools.map(\.descriptor))
                 else { return }
                 switch newValue {
                 case .page(let page):
                     module.selection = page
-                    showsExtraTool = false
-                case .tool:
+                    activeExtraToolID = nil
+                case .tool(let id):
                     module.selection = nil
-                    showsExtraTool = true
+                    activeExtraToolID = id
                     extraToolPage = nil
-                case .toolPage(_, let page):
+                case .toolPage(let id, let page):
                     module.selection = nil
-                    showsExtraTool = true
+                    activeExtraToolID = id
                     extraToolPage = page
                 }
             }
@@ -73,25 +106,39 @@
                         SidebarRowLabel(
                             title: module.tool.title, systemImage: module.tool.systemImage, tint: module.sidebarTint)
                     }
-                    if let extraTool, extraToolPages.isEmpty {
-                        SidebarRowLabel(title: extraTool.title, systemImage: extraTool.systemImage, tint: .orange)
-                            .tag(MacSidebarSelection<Module.Destination>.tool(extraTool.id))
-                    } else if let extraTool {
-                        DisclosureGroup(isExpanded: $isExtraToolExpanded) {
-                            ForEach(extraToolPages) { page in
-                                SidebarRowLabel(title: page.title, systemImage: page.systemImage, tint: page.tint)
-                                    .tag(
-                                        MacSidebarSelection<Module.Destination>.toolPage(
-                                            tool: extraTool.id, page: page.id))
-                            }
-                        } label: {
-                            SidebarRowLabel(title: extraTool.title, systemImage: extraTool.systemImage, tint: .orange)
-                                .tag(MacSidebarSelection<Module.Destination>.tool(extraTool.id))
-                        }
+                    ForEach(extraTools, id: \.tool.id) { entry in
+                        ExtraToolSidebarGroup<Module.Destination>(entry: entry)
                     }
                 }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+        }
+    }
+
+    private struct ExtraToolSidebarGroup<Destination: Hashable & Sendable>: View {
+        let entry: MacExtraTool
+        @AppStorage private var isExpanded: Bool
+
+        init(entry: MacExtraTool) {
+            self.entry = entry
+            self._isExpanded = AppStorage(wrappedValue: true, "sidebar.tool.\(entry.tool.id).expanded")
+        }
+
+        var body: some View {
+            if entry.pages.isEmpty {
+                SidebarRowLabel(title: entry.tool.title, systemImage: entry.tool.systemImage, tint: entry.tint)
+                    .tag(MacSidebarSelection<Destination>.tool(entry.tool.id))
+            } else {
+                DisclosureGroup(isExpanded: $isExpanded) {
+                    ForEach(entry.pages) { page in
+                        SidebarRowLabel(title: page.title, systemImage: page.systemImage, tint: page.tint)
+                            .tag(MacSidebarSelection<Destination>.toolPage(tool: entry.tool.id, page: page.id))
+                    }
+                } label: {
+                    SidebarRowLabel(title: entry.tool.title, systemImage: entry.tool.systemImage, tint: entry.tint)
+                        .tag(MacSidebarSelection<Destination>.tool(entry.tool.id))
+                }
+            }
         }
     }
 

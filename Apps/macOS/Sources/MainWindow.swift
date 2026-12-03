@@ -1,6 +1,7 @@
 import AppCore
 import AppKit
 import AppUI
+import AudioTool
 import ConvertUI
 import PDFTool
 import QuickRunService
@@ -10,15 +11,32 @@ import SwiftUI
 private struct MainWindowContent: View {
     @Bindable var shell: MacShell
 
+    private var extraTools: [MacExtraTool] {
+        var entries: [MacExtraTool] = []
+        if let pdfTool = shell.tools.first(where: { $0.id == DocumentTool().id }) {
+            entries.append(
+                MacExtraTool(
+                    tool: pdfTool, tint: .orange, pages: PDFAction.allCases.map(\.sidebarPage)
+                ) { [pdf = shell.pdf] page, open in
+                    AnyView(PDFMacPage(workspace: pdf, page: page, open: open))
+                })
+        }
+        if let audioTool = shell.tools.first(where: { $0.id == AudioTool().id }) {
+            entries.append(
+                MacExtraTool(
+                    tool: audioTool, tint: .teal, pages: AudioAction.allCases.map(\.sidebarPage)
+                ) { [audio = shell.audio] page, open in
+                    AnyView(AudioMacPage(workspace: audio, page: page, open: open))
+                })
+        }
+        return entries
+    }
+
     var body: some View {
         MacRootView(
             module: shell.scene, services: shell.services, sidebarVisibility: $shell.sidebarVisibility,
-            extraTool: shell.tools.first(where: { $0.id == DocumentTool().id }),
-            extraToolPages: PDFAction.allCases.map(\.sidebarPage),
-            extraToolView: { [pdf = shell.pdf] page, open in
-                AnyView(PDFMacPage(workspace: pdf, page: page, open: open))
-            },
-            requestedExtraToolPage: $shell.requestedPDFPage)
+            extraTools: extraTools,
+            requestedToolRoute: $shell.requestedToolRoute)
     }
 }
 

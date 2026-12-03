@@ -1,5 +1,6 @@
 import AppCore
 import AppServices
+import AudioTool
 import Convert
 import ConvertUI
 import Foundation
@@ -48,10 +49,15 @@ final class IOSShell {
         let convert = ConvertModel(services: services)
         self.services = services
         self.convert = convert
-        let tools = ToolRegistry.tools(for: .iOS, from: [convert.tool, DocumentTool()])
+        let tools = ToolRegistry.tools(for: .iOS, from: [convert.tool, DocumentTool(), AudioTool()])
         let offered = Set(tools.map(\.id))
         self.tools = tools
-        self.scenes = [AnyIOSToolScene(ConvertIOSScene(model: convert)), AnyIOSToolScene(PDFIOSScene())].filter {
+        let audioWorkspace = AudioWorkspace(assistantClient: services.assistantClient)
+        self.scenes = [
+            AnyIOSToolScene(ConvertIOSScene(model: convert)),
+            AnyIOSToolScene(PDFIOSScene()),
+            AnyIOSToolScene(AudioIOSScene(workspace: audioWorkspace)),
+        ].filter {
             offered.contains($0.id)
         }
         self.backgroundRun = BackgroundRunCoordinator(services: services)

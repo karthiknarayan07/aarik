@@ -4,10 +4,19 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Add an offline **Audio** tool on Mac and iPhone for on-device speech transcription (`SpeechAnalyzer` with `.txt`, `.md`, `.srt` and `.vtt` export, Copy Text, and optional Apple Intelligence summaries), audio format conversion (M4A AAC, Apple Lossless, WAV, AIFF), time-range trimming, and automatic silence removal, plus Transcribe Audio and Convert Audio Shortcuts.
+- Add video target-size options for Discord, WhatsApp, email and custom limits on Mac and iPhone, with adaptive encoding and a size check before saving.
+- Trim or mute a video without re-encoding, extract its audio as M4A, or make an animated GIF with frame-rate and width choices on Mac and iPhone. These actions create separate verified copies and show what the copy omits before queueing.
+- Add offline PDF **Compress** (Smaller, Balanced, High presets with searchable text preservation and live before/after savings), **OCR & Text** (Apple Vision searchable text layer + Copy Text), and **Organize Pages** (visual drag-and-drop reorder, remove/restore, reverse order, and rotate) on Mac and iPhone, plus Compress PDF and OCR PDF Shortcuts and Finder Services (`Compress PDF`, `OCR PDF`, `Organize PDF Pages`).
 - Add a Merge PDFs action to Shortcuts on Mac and iPhone; the verified result can be passed to another action.
 - Let people replace an original after a PDF operation has created and verified its copy, including a chosen input for merges.
 - Scan paper documents into PDFs on iPhone, then save, preview or share the finished scan.
 - Describe images and videos accurately in the iPhone queue widget and its VoiceOver summary.
+- Describe image, video and mixed runs accurately in the iPhone Live Activity and background task status.
+- Reset pending rotation on selected PDF pages without changing the other pages, on Mac and iPhone.
+- Add odd- and even-page selection to PDF extraction and rotation on Mac and iPhone.
+- Add Invert Selection for PDF page extraction and rotation on Mac and iPhone.
+- Explain in the iPhone queue when iOS has stopped a background run and returned interrupted items to the queue.
 - Add an offline PDF tool to lock, unlock, merge, extract and rotate PDF pages on Mac and iPhone: a sidebar group on Mac and an overview list on iPhone, page thumbnails to pick pages to extract or rotate, drag and drop, Quick Look, Share, and a one-time note about what a PDF copy keeps.
 - Add the PDF actions to Finder's Services menu on Mac (right-click PDFs, Services): Lock PDF, Unlock PDF, Merge PDFs, Extract PDF Pages and Rotate PDF Pages open the app on that action with the files already chosen.
 

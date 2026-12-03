@@ -124,6 +124,19 @@ import Testing
             #expect(MacSidebarSelection<FakeModule.Page>.toolPage(tool: "pdf", page: "lock") != .tool("pdf"))
         }
 
+        @Test func multipleAdditionalToolsAreAcceptedIndependently() {
+            let sidebar = MacSidebarModel(showsAsk: false, tool: FakeModule().sidebar)
+            let extras = [
+                MacExtraToolDescriptor(id: "pdf", pageIDs: ["lock", "merge"]),
+                MacExtraToolDescriptor(id: "audio", pageIDs: ["transcribe", "convert"]),
+            ]
+            #expect(sidebar.accepts(.tool("pdf"), additionalTools: extras))
+            #expect(sidebar.accepts(.tool("audio"), additionalTools: extras))
+            #expect(sidebar.accepts(.toolPage(tool: "audio", page: "transcribe"), additionalTools: extras))
+            #expect(!sidebar.accepts(.toolPage(tool: "audio", page: "lock"), additionalTools: extras))
+            #expect(!sidebar.accepts(.tool("other"), additionalTools: extras))
+        }
+
         @Test func homeAndAskAlwaysHaveAnInspectorColumn() {
             let module = FakeModule()
             #expect(!module.hasInspector(on: .home))

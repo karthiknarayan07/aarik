@@ -1,3 +1,4 @@
+import AppCore
 import PDFTool
 
 extension MacShell {
@@ -5,7 +6,7 @@ extension MacShell {
     /// already added.
     func openPDF(_ request: PDFServiceRequest) {
         pdf.receive(request)
-        requestedPDFPage = request.action.id
+        requestedToolRoute = MacToolRoute(toolID: DocumentTool().id, page: request.action.id)
         showMainWindow()
     }
 }

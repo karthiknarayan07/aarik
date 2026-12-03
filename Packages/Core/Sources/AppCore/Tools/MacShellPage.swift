@@ -30,6 +30,26 @@ public struct ExtraToolPage: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct MacExtraToolDescriptor: Equatable, Sendable {
+    public let id: String
+    public let pageIDs: [String]
+
+    public init(id: String, pageIDs: [String]) {
+        self.id = id
+        self.pageIDs = pageIDs
+    }
+}
+
+public struct MacToolRoute: Equatable, Hashable, Sendable {
+    public let toolID: String
+    public let page: String?
+
+    public init(toolID: String, page: String? = nil) {
+        self.toolID = toolID
+        self.page = page
+    }
+}
+
 /// The selection of a sidebar that also hosts an independent tool: one of the hosted tool's pages, the independent
 /// tool itself (its overview), or one page of the independent tool.
 public enum MacSidebarSelection<Destination: Hashable & Sendable>: Hashable, Sendable {
@@ -58,15 +78,24 @@ public struct MacSidebarModel<Destination: Hashable & Sendable>: Equatable {
         [.home] + (showsAsk ? [.ask] : []) + tool.selectableDestinations.map(MacShellPage.page)
     }
 
+    /// Accept only the hosted pages and the additional tools offered by this shell.
+    public func accepts(
+        _ selection: MacSidebarSelection<Destination>, additionalTools: [MacExtraToolDescriptor]
+    ) -> Bool {
+        switch selection {
+        case .page(let page): accepts(page)
+        case .tool(let id): additionalTools.contains { $0.id == id }
+        case .toolPage(let id, let page):
+            additionalTools.contains { $0.id == id && $0.pageIDs.contains(page) }
+        }
+    }
+
     /// Accept only the hosted pages and the additional tool offered by this shell.
     public func accepts(
         _ selection: MacSidebarSelection<Destination>, additionalToolID: String?, additionalToolPages: [String] = []
     ) -> Bool {
-        switch selection {
-        case .page(let page): accepts(page)
-        case .tool(let id): id == additionalToolID
-        case .toolPage(let id, let page): id == additionalToolID && additionalToolPages.contains(page)
-        }
+        let extra = additionalToolID.map { [MacExtraToolDescriptor(id: $0, pageIDs: additionalToolPages)] } ?? []
+        return accepts(selection, additionalTools: extra)
     }
 
     /// Whether a click may change the selection to this: a listed row, or nothing.

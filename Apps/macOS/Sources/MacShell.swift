@@ -2,6 +2,7 @@ import AppCore
 import AppKit
 import AppServices
 import AppUI
+import AudioTool
 import Convert
 import ConvertUI
 import Foundation
@@ -25,11 +26,12 @@ final class MacShell {
     let scene: ConvertMacScene
     let tools: [any Tool]
     let pdf: PDFWorkspace
+    let audio: AudioWorkspace
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
-    /// The PDF page the window should show next (set by a Finder service; the window clears it once it has).
-    var requestedPDFPage: String?
+    /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
+    var requestedToolRoute: MacToolRoute?
     /// The main window, owned by `AppDelegate` (see `MainWindowController`).
     @ObservationIgnored weak var mainWindow: NSWindow?
 
@@ -56,8 +58,9 @@ final class MacShell {
         self.services = services
         self.convert = convert
         self.scene = ConvertMacScene(model: convert)
-        self.tools = ToolRegistry.tools(for: .macOS, from: [convert.tool, DocumentTool()])
+        self.tools = ToolRegistry.tools(for: .macOS, from: [convert.tool, DocumentTool(), AudioTool()])
         self.pdf = PDFWorkspace(relaunchGate: services.relaunchGate)
+        self.audio = AudioWorkspace(relaunchGate: services.relaunchGate, assistantClient: services.assistantClient)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
