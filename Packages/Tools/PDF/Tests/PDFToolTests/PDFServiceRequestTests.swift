@@ -82,7 +82,8 @@ struct PDFServiceRequestTests {
                 let entry = try #require(matches.first)
                 let menu = entry["NSMenuItem"] as? [String: String]
                 #expect(menu?["default"] == action.serviceTitle)
-                #expect(entry["NSSendFileTypes"] as? [String] == ["com.adobe.pdf"])
+                let expectedTypes = action == .imagesToPDF ? ["public.image"] : ["com.adobe.pdf"]
+                #expect(entry["NSSendFileTypes"] as? [String] == expectedTypes)
                 #expect((entry["NSRequiredContext"] as? [String: Any])?.isEmpty == true)
                 #expect(entry["NSPortName"] as? String == "$(PRODUCT_NAME)")
             }

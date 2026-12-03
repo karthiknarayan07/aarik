@@ -25,6 +25,8 @@ public enum PDFOperation: Sendable {
     case ocr(PDFOCRAccuracy)
     /// Ordered sequence of pages to keep, each with an optional clockwise extra turn in degrees (multiple of 90).
     case organize([PDFPagePlan])
+    case watermark(PDFWatermarkOptions)
+    case redact(PDFRedactionOptions)
 }
 
 /// Additional outputs returned by PDF operations (recognized text for OCR, original size for compression).
@@ -174,6 +176,16 @@ public enum PDFProcessor {
                 document: documents[0], output: output, accuracy: accuracy, progress: progress,
                 checkpoint: checkpoint)
             return PDFProcessorOutcome(extractedText: text)
+        case .watermark(let options):
+            try PDFWatermarker.apply(
+                document: documents[0], output: output, options: options, progress: progress,
+                checkpoint: checkpoint)
+            return PDFProcessorOutcome()
+        case .redact(let options):
+            try PDFRedactor.redact(
+                document: documents[0], output: output, options: options, progress: progress,
+                checkpoint: checkpoint)
+            return PDFProcessorOutcome()
         default:
             break
         }
@@ -233,7 +245,7 @@ public enum PDFProcessor {
         case .protect:
             result = documents[0]
             progress(PDFProgress(completed: 0, total: 1))
-        case .compress, .ocr:
+        case .compress, .ocr, .watermark, .redact:
             preconditionFailure("Handled above")
         }
         var options: [PDFDocumentWriteOption: Any] = [:]

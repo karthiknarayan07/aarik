@@ -18,6 +18,10 @@ struct PDFResult: Equatable {
     var originalByteSize: Int64? = nil
     var extractedText: String? = nil
     var replacementEvidence: PDFReplacementEvidence? = nil
+    var extraURLs: [URL] = []
+    var batchDirectory: URL? = nil
+
+    var allURLs: [URL] { extraURLs.isEmpty ? [url] : extraURLs }
 }
 
 struct PDFOrganizeSlot: Identifiable, Equatable, Sendable {
@@ -118,6 +122,20 @@ final class PDFToolModel {
     var compressionPreset: PDFCompressionPreset = .balanced
     var keepSearchableText = true
     var ocrAccuracy: PDFOCRAccuracy = .accurate
+    var watermarkText = "CONFIDENTIAL"
+    var watermarkOpacity = 0.28
+    var watermarkColor: PDFWatermarkColor = .gray
+    var redactTermsText = ""
+    var redactEmails = false
+    var redactPhones = false
+    var redactCaseSensitive = false
+    var splitEveryPagesMode = true
+    var splitEveryNPages = 1
+    var splitRangesText = "1-2"
+    private(set) var imageInputs: [URL] = []
+    var imagePageSize: PDFImagePageSize = .fitImage
+    var pdfToImageFormat: PDFImageExportFormat = .png
+    var pdfToImageDPI: Double = 150
     private(set) var organizedSlots: [PDFOrganizeSlot] = []
     private(set) var organizedSelection: Set<UUID> = []
     @ObservationIgnored private var organizedAnchorID: UUID?
@@ -189,7 +207,23 @@ final class PDFToolModel {
         }
     }
 
-    var primaryTitle: String { action.primaryTitle(documents: documents.count, pages: unitCount) }
+    var primaryTitle: String {
+        let count = action == .imagesToPDF ? imageInputs.count : documents.count
+        return action.primaryTitle(documents: count, pages: unitCount)
+    }
+
+    var redactionOptions: PDFRedactionOptions {
+        let terms =
+            redactTermsText
+            .split { $0 == "\n" || $0 == "," }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return PDFRedactionOptions(
+            terms: terms,
+            redactEmails: redactEmails,
+            redactPhoneNumbers: redactPhones,
+            caseSensitive: redactCaseSensitive)
+    }
 
     var passwordsMatch: Bool { !confirmation.isEmpty && password == confirmation }
     var passwordIsAllowed: Bool { PDFPasswordPolicy.isValid(password) }
@@ -210,6 +244,9 @@ final class PDFToolModel {
     }
 
     var canStart: Bool {
+        if action == .imagesToPDF {
+            return !imageInputs.isEmpty && !isWorking && result == nil
+        }
         guard
             PDFCopyPolicy.canStart(
                 inputCount: documents.count, isMerge: action == .merge, isWorking: isWorking, hasResult: result != nil,
@@ -218,10 +255,16 @@ final class PDFToolModel {
         switch action {
         case .lock: return passwordIsAllowed && password == confirmation
         case .unlock: return !password.isEmpty
-        case .merge, .compress, .ocr: return true
+        case .merge, .compress, .ocr, .pdfToImages: return true
         case .extract: return !selection.isEmpty
         case .rotate: return !turns.isEmpty
         case .organize: return keptOrganizedCount > 0 && hasOrganizeChanges
+        case .watermark: return !watermarkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .redact: return redactionOptions.hasAnyRule
+        case .split:
+            return splitEveryPagesMode
+                ? splitEveryNPages >= 1 : !splitRangesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .imagesToPDF: return true
         }
     }
 
@@ -229,10 +272,24 @@ final class PDFToolModel {
 
     var canTakeFiles: Bool { result == nil && !isWorking }
 
-    /// Merge adds to the list; every other action takes the first file.
+    /// Merge & Images to PDF add to the list; every other action takes the first PDF.
     func add(_ urls: [URL]) {
+        guard result == nil, !isWorking else { return }
+        if action == .imagesToPDF {
+            let images = urls.filter(PDFImageConverter.isSupportedImage)
+            guard !images.isEmpty else { return }
+            error = nil
+            var seen = Set(imageInputs.map { $0.standardizedFileURL.path })
+            for url in images {
+                let path = url.standardizedFileURL.path
+                if seen.insert(path).inserted {
+                    imageInputs.append(url)
+                }
+            }
+            return
+        }
         let pdfs = urls.filter { $0.pathExtension.lowercased() == "pdf" }
-        guard !pdfs.isEmpty, result == nil, !isWorking else { return }
+        guard !pdfs.isEmpty else { return }
         error = nil
         if !action.takesSeveralFiles { removeAll() }
         for url in (action.takesSeveralFiles ? pdfs : [pdfs[0]]) {
@@ -240,6 +297,16 @@ final class PDFToolModel {
             documents.append(item)
             read(item)
         }
+    }
+
+    func removeImage(at offsets: IndexSet) {
+        guard !isWorking, result == nil else { return }
+        imageInputs.remove(atOffsets: offsets)
+    }
+
+    func moveImages(from source: IndexSet, to destination: Int) {
+        guard !isWorking, result == nil else { return }
+        imageInputs.move(fromOffsets: source, toOffset: destination)
     }
 
     func remove(at offsets: IndexSet) {
@@ -292,6 +359,7 @@ final class PDFToolModel {
     private func removeAll() {
         for item in documents { forget(item) }
         documents = []
+        imageInputs = []
         selection.clear()
         turns = [:]
         organizedSlots = []
@@ -545,6 +613,9 @@ final class PDFToolModel {
     func removeResult() async {
         guard let old = result else { return }
         result = nil
+        if let batchDir = old.batchDirectory {
+            try? FileManager.default.removeItem(at: batchDir)
+        }
         await session.discard(old.url)
     }
 
@@ -555,6 +626,9 @@ final class PDFToolModel {
         let old = result
         result = nil
         if let old {
+            if let batchDir = old.batchDirectory {
+                try? FileManager.default.removeItem(at: batchDir)
+            }
             let session = session
             Task { await session.discard(old.url) }
         }
@@ -590,6 +664,17 @@ final class PDFToolModel {
             isShowingConsent = true
             return
         }
+        error = nil
+        progress = PDFProgress(completed: 0, total: 1)
+        let report: @Sendable (PDFProgress) -> Void = { [weak self] value in
+            Task { @MainActor in self?.advance(to: value) }
+        }
+
+        if action == .imagesToPDF || action == .split || action == .pdfToImages {
+            startWorkbenchAction(report: report)
+            return
+        }
+
         let operation: PDFOperation
         switch action {
         case .lock: operation = .protect(password)
@@ -601,6 +686,14 @@ final class PDFToolModel {
             operation = .compress(PDFCompressOptions(preset: compressionPreset, keepSearchableText: keepSearchableText))
         case .ocr: operation = .ocr(ocrAccuracy)
         case .organize: operation = .organize(organizedPlan)
+        case .watermark:
+            operation = .watermark(
+                PDFWatermarkOptions(
+                    text: watermarkText, opacity: watermarkOpacity, color: watermarkColor))
+        case .redact:
+            operation = .redact(redactionOptions)
+        case .split, .imagesToPDF, .pdfToImages:
+            preconditionFailure("Handled above")
         }
         let inputs = documents.map(\.url)
         let sourcePages = document?.info?.pageCount
@@ -608,11 +701,6 @@ final class PDFToolModel {
         let trackCompressionSize = action == .compress
         let name = PDFOutputName.make(inputs: inputs, operation: operation)
         let session = session
-        error = nil
-        progress = PDFProgress(completed: 0, total: 1)
-        let report: @Sendable (PDFProgress) -> Void = { [weak self] value in
-            Task { @MainActor in self?.advance(to: value) }
-        }
         guard
             let id = coordinator.start({ [weak self] in
                 var output: URL?
@@ -666,6 +754,116 @@ final class PDFToolModel {
                 progress = nil
                 processingID = nil
                 if finished != nil { passwordCheck = .idle }
+            })
+        else {
+            progress = nil
+            error = "The app is closing."
+            return
+        }
+        processingID = id
+    }
+
+    private func startWorkbenchAction(report: @escaping @Sendable (PDFProgress) -> Void) {
+        let currentAction = action
+        let imageURLs = imageInputs
+        let pageSize = imagePageSize
+        let sourceURL = documents.first?.url
+        let splitMode: PDFSplitMode =
+            splitEveryPagesMode
+            ? .everyNPages(max(1, splitEveryNPages)) : .customRanges(splitRangesText)
+        let imageFormat = pdfToImageFormat
+        let dpi = CGFloat(pdfToImageDPI)
+        let session = session
+
+        guard
+            let id = coordinator.start({ [weak self] in
+                var singleOutput: URL?
+                var batchDir: URL?
+                var failure: String?
+                var finished: PDFResult?
+
+                do {
+                    switch currentAction {
+                    case .imagesToPDF:
+                        let stem = PDFOutputName.sanitizedStem(
+                            imageURLs.first?.deletingPathExtension().lastPathComponent ?? "")
+                        let destination = try await session.makeOutput(named: "\(stem) (Images).pdf")
+                        singleOutput = destination
+                        let worker = Task.detached(priority: .userInitiated) { () -> PDFResult in
+                            try PDFImageConverter.imagesToPDF(
+                                images: imageURLs, output: destination, pageSize: pageSize, progress: report)
+                            let info = try? PDFDocumentInspector.info(at: destination)
+                            let size = Int64(
+                                (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                            return PDFResult(url: destination, pageCount: info?.pageCount, byteSize: size)
+                        }
+                        finished = try await withTaskCancellationHandler {
+                            try await worker.value
+                        } onCancel: {
+                            worker.cancel()
+                        }
+
+                    case .split, .pdfToImages:
+                        guard let inputURL = sourceURL else { throw PDFError.invalidInput }
+                        let dir = URL.temporaryDirectory.appending(
+                            path: "pdf-batch-\(UUID().uuidString)", directoryHint: .isDirectory)
+                        batchDir = dir
+                        let worker = Task.detached(priority: .userInitiated) { () -> PDFResult in
+                            let accessed = inputURL.startAccessingSecurityScopedResource()
+                            defer { if accessed { inputURL.stopAccessingSecurityScopedResource() } }
+                            let outputs: [URL] =
+                                if currentAction == .split {
+                                    try PDFSplitter.split(
+                                        input: inputURL, outputDirectory: dir, mode: splitMode, progress: report)
+                                } else {
+                                    try PDFImageConverter.pdfToImages(
+                                        input: inputURL, outputDirectory: dir, format: imageFormat, dpi: dpi,
+                                        progress: report)
+                                }
+                            guard let first = outputs.first else { throw PDFError.invalidInput }
+                            let totalBytes: Int64 = outputs.reduce(0) { sum, url in
+                                sum + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                            }
+                            return PDFResult(
+                                url: first,
+                                pageCount: currentAction == .split ? nil : outputs.count,
+                                byteSize: totalBytes,
+                                extraURLs: outputs,
+                                batchDirectory: dir)
+                        }
+                        finished = try await withTaskCancellationHandler {
+                            try await worker.value
+                        } onCancel: {
+                            worker.cancel()
+                        }
+
+                    default:
+                        preconditionFailure("Unexpected workbench action")
+                    }
+                    try Task.checkCancellation()
+                } catch {
+                    finished = nil
+                    failure = error is CancellationError ? "Cancelled." : Self.message(for: error)
+                }
+
+                if finished == nil {
+                    if let singleOutput { await session.discard(singleOutput) }
+                    if let batchDir { try? FileManager.default.removeItem(at: batchDir) }
+                }
+                guard let self else {
+                    if let finished {
+                        if let batchDir = finished.batchDirectory {
+                            try? FileManager.default.removeItem(at: batchDir)
+                        } else {
+                            await session.discard(finished.url)
+                        }
+                    }
+                    return
+                }
+                result = finished
+                error = failure
+                progress = nil
+                processingID = nil
             })
         else {
             progress = nil
@@ -741,6 +939,11 @@ final class PDFToolModel {
         case .compress: return "Compressing page \(step) of \(progress.total)"
         case .ocr: return "Recognizing page \(step) of \(progress.total)"
         case .organize: return "Organizing page \(step) of \(progress.total)"
+        case .split: return "Splitting part \(step) of \(progress.total)"
+        case .imagesToPDF: return "Adding image \(step) of \(progress.total)"
+        case .pdfToImages: return "Rendering page \(step) of \(progress.total)"
+        case .watermark: return "Watermarking page \(step) of \(progress.total)"
+        case .redact: return "Redacting page \(step) of \(progress.total)"
         default: return "Page \(step) of \(progress.total)"
         }
     }

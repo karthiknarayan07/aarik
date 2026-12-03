@@ -24,7 +24,10 @@ final class PDFCatalogTests: AppTestCase {
         XCTAssertTrue(app.staticTexts["Choose a PDF"].waitForExistence(timeout: 10))
         goBackToOverview()
 
-        let actions = ["lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize"]
+        let actions = [
+            "lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize",
+            "split", "imagesToPDF", "pdfToImages", "watermark", "redact",
+        ]
         for id in actions {
             let row = element("pdf.action.\(id)")
             scrollToHittable(row)

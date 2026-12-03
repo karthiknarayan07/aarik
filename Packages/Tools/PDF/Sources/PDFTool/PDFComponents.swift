@@ -363,9 +363,15 @@ struct PDFResultCard: View {
             HStack(spacing: 12) {
                 PDFThumbnailView(cache: model.thumbnails, url: result.url, side: 52, symbol: "lock.doc")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(result.url.lastPathComponent).font(.headline).lineLimit(2)
-                    Text(pdfDetail(pageCount: result.pageCount, byteSize: result.byteSize))
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    if result.extraURLs.count > 1 {
+                        Text("\(result.extraURLs.count) Files Ready").font(.headline)
+                        Text(result.byteSize.formatted(.byteCount(style: .file)))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text(result.url.lastPathComponent).font(.headline).lineLimit(2)
+                        Text(pdfDetail(pageCount: result.pageCount, byteSize: result.byteSize))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                     if let savingsSummary {
                         Text(savingsSummary)
                             .font(.caption.weight(.medium))
@@ -452,9 +458,11 @@ struct PDFResultCard: View {
                     didCopyText = true
                 }
             }
-            ShareLink(item: result.url) { Label("Share", systemImage: "square.and.arrow.up") }
-            Button("Quick Look", systemImage: "eye", action: preview)
-            if !model.replaceableDocuments.isEmpty {
+            ShareLink(items: result.allURLs) { Label("Share", systemImage: "square.and.arrow.up") }
+            if result.extraURLs.count <= 1 {
+                Button("Quick Look", systemImage: "eye", action: preview)
+            }
+            if result.extraURLs.count <= 1, !model.replaceableDocuments.isEmpty {
                 if model.replaceableDocuments.count == 1, let original = model.replaceableDocuments.first {
                     Button("Replace Original…", systemImage: "arrow.triangle.2.circlepath") {
                         replacement = original

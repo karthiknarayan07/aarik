@@ -23,10 +23,14 @@ struct PDFActionContent: View {
     @Bindable var model: PDFToolModel
     @State private var isImporting = false
     @State private var isExporting = false
+    @State private var isExportingFolder = false
     @State private var isTargeted = false
     @State private var previewURL: URL?
 
-    private var isEmpty: Bool { model.documents.isEmpty && model.result == nil }
+    private var isEmpty: Bool {
+        let noInputs = model.action == .imagesToPDF ? model.imageInputs.isEmpty : model.documents.isEmpty
+        return noInputs && model.result == nil
+    }
 
     var body: some View {
         Group {
@@ -55,12 +59,24 @@ struct PDFActionContent: View {
         #endif
         .toolbar { toolbar }
         .fileImporter(
-            isPresented: $isImporting, allowedContentTypes: [.pdf],
+            isPresented: $isImporting,
+            allowedContentTypes: model.action == .imagesToPDF ? [.image] : [.pdf],
             allowsMultipleSelection: model.action.takesSeveralFiles
         ) {
             switch $0 {
             case .success(let urls): model.add(urls)
             case .failure(let failure): model.error = failure.localizedDescription
+            }
+        }
+        .fileImporter(
+            isPresented: $isExportingFolder,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let folders) = result, let folder = folders.first,
+                let files = model.result?.allURLs
+            {
+                copyBatchFiles(files, to: folder)
             }
         }
         .fileExporter(
@@ -128,6 +144,11 @@ struct PDFActionContent: View {
         case .compress: compressForm
         case .ocr: ocrForm
         case .organize: organizeScroll
+        case .split: splitForm
+        case .imagesToPDF: imagesToPDFList
+        case .pdfToImages: pdfToImagesForm
+        case .watermark: watermarkForm
+        case .redact: redactForm
         }
     }
 
@@ -335,7 +356,15 @@ struct PDFActionContent: View {
             PDFProgressBar(model: model)
         } else if let result = model.result {
             PDFResultCard(
-                model: model, result: result, save: { isExporting = true }, preview: { previewURL = result.url })
+                model: model, result: result,
+                save: {
+                    if model.action == .split || model.action == .pdfToImages {
+                        isExportingFolder = true
+                    } else {
+                        isExporting = true
+                    }
+                },
+                preview: { previewURL = result.url })
         } else {
             primaryBar
         }
@@ -449,5 +478,164 @@ struct PDFActionContent: View {
                 }
             }
         #endif
+    }
+
+    // MARK: Workbench Forms
+
+    private var splitForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section("Split Method") {
+                Picker("Mode", selection: $model.splitEveryPagesMode) {
+                    Text("Every N Pages").tag(true)
+                    Text("Custom Ranges").tag(false)
+                }
+                .pickerStyle(.segmented)
+                if model.splitEveryPagesMode {
+                    Stepper("Pages per file: \(model.splitEveryNPages)", value: $model.splitEveryNPages, in: 1...500)
+                } else {
+                    TextField("Ranges (e.g. 1-3, 4-5, 6)", text: $model.splitRangesText)
+                }
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var imagesToPDFList: some View {
+        List {
+            if model.notice != nil {
+                noticeRow.listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+            Section {
+                ForEach(model.imageInputs, id: \.standardizedFileURL.path) { url in
+                    HStack(spacing: 10) {
+                        Image(systemName: "photo")
+                            .foregroundStyle(.secondary)
+                        Text(url.lastPathComponent)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .onMove { model.moveImages(from: $0, to: $1) }
+                .onDelete { model.removeImage(at: $0) }
+            } header: {
+                Text("\(model.imageInputs.count) \(model.imageInputs.count == 1 ? "Image" : "Images"), in this order")
+            }
+            Section("Page Size") {
+                Picker("Page Sizing", selection: $model.imagePageSize) {
+                    ForEach(PDFImagePageSize.allCases) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
+                Button("Add Images…", systemImage: "plus") { isImporting = true }
+                    .keyboardShortcut("o")
+                PDFAboutNote(model: model)
+            }
+        }
+        #if os(iOS)
+            .environment(\.editMode, .constant(.active))
+        #endif
+    }
+
+    private var pdfToImagesForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section("Export Settings") {
+                Picker("Format", selection: $model.pdfToImageFormat) {
+                    ForEach(PDFImageExportFormat.allCases) { fmt in
+                        Text(fmt.title).tag(fmt)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Picker("Resolution", selection: $model.pdfToImageDPI) {
+                    Text("100 DPI (Compact)").tag(100.0)
+                    Text("150 DPI (Standard)").tag(150.0)
+                    Text("300 DPI (High Detail)").tag(300.0)
+                }
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var watermarkForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section("Watermark") {
+                TextField("Watermark Text", text: $model.watermarkText)
+                Picker("Ink Color", selection: $model.watermarkColor) {
+                    ForEach(PDFWatermarkColor.allCases) { color in
+                        Text(color.title).tag(color)
+                    }
+                }
+                HStack {
+                    Text("Opacity")
+                    Slider(value: $model.watermarkOpacity, in: 0.1...0.8, step: 0.05)
+                    Text("\(Int((model.watermarkOpacity * 100).rounded()))%")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var redactForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section("Words or Phrases to Redact") {
+                TextField(
+                    "Comma or line separated (e.g. Account ID, Jane Doe)", text: $model.redactTermsText, axis: .vertical
+                )
+                .lineLimit(2...5)
+                Toggle("Match Case", isOn: $model.redactCaseSensitive)
+            }
+            Section("Pattern Detectors") {
+                Toggle("Redact Email Addresses", isOn: $model.redactEmails)
+                Toggle("Redact Phone Numbers", isOn: $model.redactPhones)
+            }
+            Section {
+                Text(
+                    "Pages with matches are rendered flat with opaque black boxes and verified to guarantee hidden text cannot be selected or copied."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private func copyBatchFiles(_ files: [URL], to folder: URL) {
+        let accessed = folder.startAccessingSecurityScopedResource()
+        defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
+        for file in files {
+            var dest = folder.appending(path: file.lastPathComponent)
+            var counter = 2
+            while FileManager.default.fileExists(atPath: dest.path) {
+                let stem = file.deletingPathExtension().lastPathComponent
+                let ext = file.pathExtension
+                dest = folder.appending(path: "\(stem)-\(counter).\(ext)")
+                counter += 1
+            }
+            try? FileManager.default.copyItem(at: file, to: dest)
+        }
     }
 }

@@ -20,6 +20,8 @@ enum PDFOutputName {
         case .compress: "Compressed"
         case .ocr: "Searchable"
         case .organize: "Organized"
+        case .watermark: "Watermarked"
+        case .redact: "Redacted"
         }
     }
 

@@ -34,15 +34,19 @@ struct DocumentToolTests {
         #expect(
             PDFAction.allCases.map(\.id) == [
                 "lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize",
+                "split", "imagesToPDF", "pdfToImages", "watermark", "redact",
             ])
         #expect(
             PDFAction.allCases.map(\.systemImage) == [
                 "lock.fill", "lock.open.fill", "doc.on.doc.fill", "doc.badge.plus", "rotate.right.fill",
                 "arrow.down.circle.fill", "doc.text.viewfinder", "square.grid.2x2.fill",
+                "rectangle.split.2x1.fill", "photo.on.rectangle.angled", "photo.stack.fill",
+                "drop.triangle.fill", "eye.slash.fill",
             ])
         #expect(
             PDFAction.allCases.map(\.title) == [
                 "Lock", "Unlock", "Merge", "Extract Pages", "Rotate Pages", "Compress", "OCR & Text", "Organize Pages",
+                "Split PDF", "Images to PDF", "PDF to Images", "Watermark", "Redact Text",
             ])
         #expect(PDFAction.extract.sidebarPage.id == "extract")
         #expect(PDFAction.extract.primaryTitle(documents: 1, pages: 1) == "Extract 1 Page")

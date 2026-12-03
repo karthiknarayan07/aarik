@@ -5,6 +5,7 @@ import SwiftUI
 /// on the iPhone.
 public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     case lock, unlock, merge, extract, rotate, compress, ocr, organize
+    case split, imagesToPDF, pdfToImages, watermark, redact
 
     public var id: String { rawValue }
 
@@ -18,6 +19,11 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .compress: "Compress"
         case .ocr: "OCR & Text"
         case .organize: "Organize Pages"
+        case .split: "Split PDF"
+        case .imagesToPDF: "Images to PDF"
+        case .pdfToImages: "PDF to Images"
+        case .watermark: "Watermark"
+        case .redact: "Redact Text"
         }
     }
 
@@ -31,6 +37,11 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .compress: "arrow.down.circle.fill"
         case .ocr: "doc.text.viewfinder"
         case .organize: "square.grid.2x2.fill"
+        case .split: "rectangle.split.2x1.fill"
+        case .imagesToPDF: "photo.on.rectangle.angled"
+        case .pdfToImages: "photo.stack.fill"
+        case .watermark: "drop.triangle.fill"
+        case .redact: "eye.slash.fill"
         }
     }
 
@@ -44,6 +55,11 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .compress: .teal
         case .ocr: .indigo
         case .organize: .red
+        case .split: .yellow
+        case .imagesToPDF: .blue
+        case .pdfToImages: .teal
+        case .watermark: .purple
+        case .redact: .red
         }
     }
 
@@ -57,6 +73,11 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .compress: "Shrink large or scanned PDFs for email and uploads"
         case .ocr: "Make scanned PDFs searchable and copy their text"
         case .organize: "Reorder, remove and rotate pages in one PDF"
+        case .split: "Split a PDF by page count or custom page ranges"
+        case .imagesToPDF: "Combine images into one multi-page PDF with Fit, A4 or Letter sizing"
+        case .pdfToImages: "Export PDF pages as PNG or JPEG images"
+        case .watermark: "Stamp a translucent diagonal watermark across every page"
+        case .redact: "Permanently black out matching text so nothing hidden can be copied"
         }
     }
 
@@ -66,10 +87,16 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     }
 
     var usesPages: Bool { self == .extract || self == .rotate }
-    public var takesSeveralFiles: Bool { self == .merge }
+    public var takesSeveralFiles: Bool { self == .merge || self == .imagesToPDF }
 
     /// "Choose a PDF" or "Choose PDFs".
-    var emptyTitle: String { takesSeveralFiles ? "Choose PDFs" : "Choose a PDF" }
+    var emptyTitle: String {
+        switch self {
+        case .imagesToPDF: "Choose Images"
+        case .merge: "Choose PDFs"
+        default: "Choose a PDF"
+        }
+    }
 
     var emptyDetail: String {
         switch self {
@@ -81,6 +108,11 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .compress: "Pick a PDF to shrink its file size. A new copy is made."
         case .ocr: "Pick a PDF to recognize text on your device. A searchable copy is made."
         case .organize: "Pick a PDF, then reorder, remove or turn its pages."
+        case .split: "Pick a PDF to split into smaller verified PDFs."
+        case .imagesToPDF: "Pick one or more images, put them in order and save one PDF."
+        case .pdfToImages: "Pick a PDF to render each page as an image."
+        case .watermark: "Pick a PDF and enter watermark text to stamp across each page."
+        case .redact: "Pick a PDF and list words or patterns to permanently erase."
         }
     }
 
@@ -95,6 +127,11 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .compress: "Compress PDF"
         case .ocr: "Run OCR"
         case .organize: "Save \(pages) \(pages == 1 ? "Page" : "Pages")"
+        case .split: "Split PDF"
+        case .imagesToPDF: "Make PDF from \(max(documents, 1)) \(documents == 1 ? "Image" : "Images")"
+        case .pdfToImages: "Export Images"
+        case .watermark: "Add Watermark"
+        case .redact: "Redact PDF"
         }
     }
 
@@ -109,6 +146,11 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .compress: "Compressed copy ready. The original is unchanged."
         case .ocr: "Searchable copy ready. The original is unchanged."
         case .organize: "Organized copy ready. The original is unchanged."
+        case .split: "Split PDFs ready. The original is unchanged."
+        case .imagesToPDF: "PDF created from images. The originals are unchanged."
+        case .pdfToImages: "Page images ready. The original PDF is unchanged."
+        case .watermark: "Watermarked copy ready. The original is unchanged."
+        case .redact: "Redacted copy verified. Hidden text in redacted areas cannot be recovered."
         }
     }
 }

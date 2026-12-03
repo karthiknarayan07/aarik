@@ -29,9 +29,24 @@ public struct PDFServiceRequest: Equatable, Sendable {
     /// file are left out; with none left the call fails. Actions that take one file keep only the first PDF.
     public static func make(urls: [URL], userData: String?) -> Result<PDFServiceRequest, Failure> {
         guard let userData, let action = PDFAction(rawValue: userData) else { return .failure(.unknownAction) }
+        if action == .imagesToPDF {
+            let images = images(in: urls)
+            guard !images.isEmpty else { return .failure(.noPDFs) }
+            return .success(PDFServiceRequest(action: action, urls: images))
+        }
         let pdfs = pdfs(in: urls)
         guard !pdfs.isEmpty else { return .failure(.noPDFs) }
         return .success(PDFServiceRequest(action: action, urls: action.takesSeveralFiles ? pdfs : [pdfs[0]]))
+    }
+
+    /// The file URLs among `urls` that are supported images (not folders or packages), in order.
+    public static func images(in urls: [URL]) -> [URL] {
+        urls.filter { url in
+            guard url.isFileURL else { return false }
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            if values?.isDirectory == true || values?.isPackage == true { return false }
+            return PDFImageConverter.isSupportedImage(url)
+        }
     }
 
     /// The file URLs among `urls` that are PDF documents (not folders or packages), in order.
@@ -58,6 +73,11 @@ extension PDFAction {
         case .compress: "Compress PDF"
         case .ocr: "OCR PDF"
         case .organize: "Organize PDF Pages"
+        case .split: "Split PDF"
+        case .imagesToPDF: "Images to PDF"
+        case .pdfToImages: "Export PDF Pages as Images"
+        case .watermark: "Watermark PDF"
+        case .redact: "Redact PDF"
         }
     }
 }
