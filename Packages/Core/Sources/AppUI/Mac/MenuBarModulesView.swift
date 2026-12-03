@@ -125,24 +125,36 @@
     /// The "Drop Videos Here" tile; its outline turns to the accent colour while a drag is over it.
     public struct MenuBarDropModule: View {
         let isTargeted: Bool
+        let title: String
+        let subtitle: String
+        let buttonTitle: String
         let choose: () -> Void
 
-        public init(isTargeted: Bool, choose: @escaping () -> Void) {
+        public init(
+            isTargeted: Bool,
+            title: String = "Drop Videos Here",
+            subtitle: String = "Or drop them on the menu bar icon. They are converted without opening the window.",
+            buttonTitle: String = "Choose Videos…",
+            choose: @escaping () -> Void
+        ) {
             self.isTargeted = isTargeted
+            self.title = title
+            self.subtitle = subtitle
+            self.buttonTitle = buttonTitle
             self.choose = choose
         }
 
         public var body: some View {
             VStack(spacing: 6) {
-                Label("Drop Videos Here", systemImage: "square.and.arrow.down")
+                Label(title, systemImage: "square.and.arrow.down")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(isTargeted ? Color.accentColor : Color.primary)
-                Text("Or drop them on the menu bar icon. They are converted without opening the window.")
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button("Choose Videos…", action: choose)
-                    .accessibilityHint("Opens a window to choose videos to convert, instead of dropping them here")
+                Button(buttonTitle, action: choose)
+                    .accessibilityHint("Opens a window to choose files instead of dropping them here")
             }
             .frame(maxWidth: .infinity)
             .controlModule()
@@ -152,8 +164,8 @@
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Drop videos here to convert them")
-            .accessibilityHint("Drag video files onto this area, or use Choose Videos")
+            .accessibilityLabel("Drop files here")
+            .accessibilityHint("Drag files onto this area, or use \(buttonTitle)")
         }
     }
 #endif

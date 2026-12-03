@@ -34,7 +34,16 @@ struct MenuBarPanel: View {
                 currentPhase: runningJobs.first?.job.phase, pauseText: shell.services.queuePause.statusText,
                 spokenStatus: spokenStatus, togglePause: { shell.services.toggleQueuePaused() })
             runStatus
-            MenuBarDropModule(isTargeted: isDropTargeted, choose: chooseVideos)
+            if let pending = shell.pendingDrop {
+                MenuBarDropRouterCard(pending: pending, shell: shell, close: close)
+            }
+            MenuBarDropModule(
+                isTargeted: isDropTargeted,
+                title: "Drop Files Here",
+                subtitle: "Videos and images start right away; PDFs and audio open quick actions.",
+                buttonTitle: "Choose Files…",
+                choose: chooseFiles)
+            MenuBarClipboardSection(guardModel: shell.clipboardGuard)
             Button {
                 close()
                 shell.showMainWindow()
@@ -129,32 +138,30 @@ struct MenuBarPanel: View {
     }
 
     /// The keyboard and VoiceOver way to do what the drop does.
-    private func chooseVideos() {
+    private func chooseFiles() {
         close()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .image]
+        panel.allowedContentTypes = [.movie, .image, .pdf, .audio]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.message = "Choose videos or images to convert."
-        panel.prompt = "Convert"
+        panel.message = "Choose videos, images, PDFs or audio files."
+        panel.prompt = "Open"
         NSApp.activate()
         panel.begin { response in
             guard response == .OK else { return }
             let urls = panel.urls
-            Task { @MainActor in shell.runFromMenuBar(urls) }
+            Task { @MainActor in shell.handleMenuBarDrop(urls) }
         }
     }
 }
 
-/// The popover's drop target. It refuses a drag that names a type other than a movie or image (a folder, a document),
-/// judged from the types the drag advertises, so no file is read while the pointer moves. The files themselves are
-/// checked before the run starts.
+/// The popover's drop target. Accepts movies, images, PDFs and audio, judged from advertised types first.
 private struct PopoverDropDelegate: DropDelegate {
     let shell: MacShell
     @Binding var isTargeted: Bool
 
     func validateDrop(info: DropInfo) -> Bool {
-        MovieDropFilter.providersMightHoldMedia(
+        UniversalDropClassifier.providersMightHoldSupportedFiles(
             info.itemProviders(for: [.fileURL]).map(\.registeredTypeIdentifiers))
     }
 
@@ -174,7 +181,7 @@ private struct PopoverDropDelegate: DropDelegate {
                 }
                 if let url { urls.append(url) }
             }
-            if !urls.isEmpty { shell.runFromMenuBar(urls) }
+            if !urls.isEmpty { shell.handleMenuBarDrop(urls) }
         }
         return true
     }

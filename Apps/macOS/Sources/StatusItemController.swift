@@ -25,6 +25,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         // The popover follows the panel's height as the run's status comes and goes.
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
+        shell.openMenuBarPopover = { [weak self] in self?.showPopover() }
     }
 
     func start() {
@@ -65,9 +66,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         button.target = self
         button.action = #selector(togglePopover(_:))
         button.toolTip = AppInfo.displayName
-        button.addSubview(StatusItemDropView(button: button) { [shell] urls in shell.runFromMenuBar(urls) })
+        button.addSubview(StatusItemDropView(button: button) { [shell] urls in shell.handleMenuBarDrop(urls) })
         applyIcon()
         if !isTrackingModel { trackModel() }
+    }
+
+    func showPopover() {
+        guard let button = item?.button, !popover.isShown else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        NSApp.activate()
     }
 
     /// Re-reads the queue state whenever it changes. The observation fires once per change, so it is set up again

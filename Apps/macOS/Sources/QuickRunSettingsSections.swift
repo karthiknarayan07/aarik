@@ -1,4 +1,5 @@
 import AppKit
+import AppServices
 import QuickRunService
 import SwiftUI
 
@@ -63,6 +64,29 @@ private struct ServicesHelpSection: View {
                 Text(
                     "macOS keeps new Services turned off. In System Settings, choose Keyboard ▸ Keyboard Shortcuts ▸ "
                         + "Services ▸ Files and Folders and turn on Shrink Videos.")
+            }
+        }
+    }
+}
+
+/// Settings for Menu Bar Clipboard Guard (opt-in automatic optimization, format mode, and metadata stripping).
+struct ClipboardGuardSettingsSection: View {
+    @Bindable var guardModel: ClipboardGuard
+
+    var body: some View {
+        Section("Clipboard Guard") {
+            Toggle(isOn: $guardModel.isAutoOptimizeEnabled) {
+                Text("Auto-Shrink Copied Images")
+                Text("Automatically compacts new screenshots and copied images in the background.")
+            }
+            Picker("Clipboard Format", selection: $guardModel.mode) {
+                ForEach(ClipboardCompressionMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            Toggle(isOn: $guardModel.stripMetadata) {
+                Text("Strip Location & Camera Metadata")
+                Text("Removes GPS coordinates and EXIF camera tags when optimizing clipboard images.")
             }
         }
     }

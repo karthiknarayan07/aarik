@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import AppServices
 import AppUI
 import Convert
 import MediaEngine
@@ -102,6 +103,7 @@ private struct GeneralSettings: View {
             }
             FinderQuickActionSection()
             QuickRunSettingsSections()
+            ClipboardGuardSettingsSection(guardModel: shell.clipboardGuard)
         }
         .formStyle(.grouped)
         // The inspector's preset is this same stored value; keep the open window in step.

@@ -27,13 +27,17 @@ final class MacShell {
     let tools: [any Tool]
     let pdf: PDFWorkspace
     let audio: AudioWorkspace
+    let clipboardGuard: ClipboardGuard
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
     /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
     var requestedToolRoute: MacToolRoute?
+    /// Supported non-media or mixed files dropped onto the menu bar waiting for an action choice.
+    var pendingDrop: UniversalDropPartition?
     /// The main window, owned by `AppDelegate` (see `MainWindowController`).
     @ObservationIgnored weak var mainWindow: NSWindow?
+    @ObservationIgnored var openMenuBarPopover: (@MainActor () -> Void)?
 
     /// The quick runs started from the menu bar (several can overlap), shown in its popover.
     var menuBarRuns = MenuBarRunBoard()
@@ -61,6 +65,7 @@ final class MacShell {
         self.tools = ToolRegistry.tools(for: .macOS, from: [convert.tool, DocumentTool(), AudioTool()])
         self.pdf = PDFWorkspace(relaunchGate: services.relaunchGate)
         self.audio = AudioWorkspace(relaunchGate: services.relaunchGate, assistantClient: services.assistantClient)
+        self.clipboardGuard = ClipboardGuard(pasteboard: SystemClipboardPasteboard(), defaults: defaults)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
@@ -97,9 +102,11 @@ final class MacShell {
     func start() async {
         await convert.start()
         await quickRun.start()
+        clipboardGuard.start()
     }
 
     func prepareForTermination() async {
+        clipboardGuard.stop()
         await convert.prepareForTermination()
     }
 

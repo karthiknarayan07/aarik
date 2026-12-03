@@ -1,7 +1,8 @@
+import AppCore
 import AppKit
 import QuickRunService
 
-/// A transparent view laid over the status item's button. It accepts movie files dragged onto the icon and hands
+/// A transparent view laid over the status item's button. It accepts dropped media, PDFs and audio files and hands
 /// them over; mouse clicks pass through to the button, so a click still opens the popover.
 final class StatusItemDropView: NSView {
     private weak var button: NSStatusBarButton?
@@ -24,12 +25,12 @@ final class StatusItemDropView: NSView {
         StatusItemHitTest.passesThrough(NSApp.currentEvent?.type) ? nil : super.hitTest(point)
     }
 
-    /// Whether the drag in progress looks like it holds a movie. Worked out once per drag, so the many updates while
-    /// the pointer moves over the icon don't repeat it: from the file names, and for a file with no usable name
-    /// (no extension) from its content type, a few lookups at most.
+    /// Whether the drag in progress looks like it holds supported files. Worked out once per drag, so repeated
+    /// updates while the pointer moves stay responsive.
     private func accepts(_ sender: any NSDraggingInfo) -> Bool {
         verdicts.verdict(forSession: sender.draggingSequenceNumber) {
-            MovieDropFilter.mightContainMedia(MovieDropFilter.fileURLs(on: sender.draggingPasteboard))
+            UniversalDropClassifier.mightContainSupportedFiles(
+                MovieDropFilter.fileURLs(on: sender.draggingPasteboard))
         }
     }
 
