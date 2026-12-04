@@ -4,6 +4,7 @@ import AudioTool
 import CleanerTool
 import Convert
 import ConvertUI
+import FileLabTool
 import Foundation
 import MetadataTool
 import Observation
@@ -52,18 +53,21 @@ final class IOSShell {
         self.services = services
         self.convert = convert
         let tools = ToolRegistry.tools(
-            for: .iOS, from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool()])
+            for: .iOS,
+            from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool(), FileLabTool()])
         let offered = Set(tools.map(\.id))
         self.tools = tools
         let audioWorkspace = AudioWorkspace(assistantClient: services.assistantClient)
-        let metadataWorkspace = MetadataWorkspace()
+        let metadataWorkspace = MetadataWorkspace(assistantClient: services.assistantClient)
         let cleanerWorkspace = CleanerWorkspace()
+        let fileLabWorkspace = FileLabWorkspace()
         self.scenes = [
             AnyIOSToolScene(ConvertIOSScene(model: convert)),
             AnyIOSToolScene(PDFIOSScene()),
             AnyIOSToolScene(AudioIOSScene(workspace: audioWorkspace)),
             AnyIOSToolScene(MetadataIOSScene(workspace: metadataWorkspace)),
             AnyIOSToolScene(CleanerIOSScene(workspace: cleanerWorkspace)),
+            AnyIOSToolScene(FileLabIOSScene(workspace: fileLabWorkspace)),
         ].filter {
             offered.contains($0.id)
         }
@@ -158,26 +162,53 @@ final class IOSShell {
         }
     }
 
-    /// Picks up videos the share extension or the App Intent staged in the App Group, and hands them to Convert.
+    /// Picks up files the share extension or App Intent staged in the App Group, and routes them to the matching tool.
     func pickUpStaged() {
         Task { [weak self, services, scenes] in
-            let queue = { (id: String) in
-                self?.handoff.stage(ToolRoute(toolID: id, page: IOSPage.queue.rawValue))
-            }
-            // Staged videos are videos: the first tool that accepts a file takes them.
-            guard let scene = scenes.first(where: { $0.tool.accepts(.file(URL(filePath: "/staged.mov"))) }) else {
-                return
+            let deliverPartition: ([URL]) -> Void = { [weak self] urls in
+                let partition = UniversalDropClassifier.partition(urls)
+                if !partition.convertibleMedia.isEmpty,
+                    let scene = scenes.first(where: { $0.tool.accepts(.file(partition.convertibleMedia[0])) })
+                {
+                    scene.receive(partition.convertibleMedia.map(MediaInput.file))
+                    self?.handoff.stage(ToolRoute(toolID: scene.id, page: IOSPage.queue.rawValue))
+                    return
+                }
+                if !partition.pdfs.isEmpty,
+                    let pdfScene = scenes.first(where: { $0.id == "pdf" })
+                {
+                    pdfScene.receive(partition.pdfs.map(MediaInput.file))
+                    self?.handoff.stage(ToolRoute(toolID: pdfScene.id))
+                    return
+                }
+                if !partition.audio.isEmpty,
+                    let audioScene = scenes.first(where: { $0.id == "audio" })
+                {
+                    audioScene.receive(partition.audio.map(MediaInput.file))
+                    self?.handoff.stage(ToolRoute(toolID: audioScene.id, page: "transcribe"))
+                }
             }
             #if DEBUG
                 if let store = IOSShell.testHandoffStore() {
-                    let picked = await StagedPickup.shared.pickUp(
-                        into: { scene.receive($0) }, services: services, store: store)
-                    if !picked.isEmpty { queue(scene.id) }
+                    _ = await StagedPickup.shared.pickUp(
+                        into: { inputs in
+                            let urls = inputs.compactMap { input -> URL? in
+                                if case .file(let url) = input { return url }
+                                return nil
+                            }
+                            deliverPartition(urls)
+                        }, services: services, store: store)
                     return
                 }
             #endif
-            let picked = await StagedPickup.shared.pickUp(into: { scene.receive($0) }, services: services)
-            if !picked.isEmpty { queue(scene.id) }
+            _ = await StagedPickup.shared.pickUp(
+                into: { inputs in
+                    let urls = inputs.compactMap { input -> URL? in
+                        if case .file(let url) = input { return url }
+                        return nil
+                    }
+                    deliverPartition(urls)
+                }, services: services)
         }
     }
 

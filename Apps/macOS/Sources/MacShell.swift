@@ -6,6 +6,7 @@ import AudioTool
 import CleanerTool
 import Convert
 import ConvertUI
+import FileLabTool
 import Foundation
 import MetadataTool
 import Observation
@@ -31,7 +32,10 @@ final class MacShell {
     let audio: AudioWorkspace
     let metadata: MetadataWorkspace
     let cleaner: CleanerWorkspace
+    let fileLab: FileLabWorkspace
     let clipboardGuard: ClipboardGuard
+    let folderWatcher: FolderWatcher
+    @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
@@ -67,12 +71,16 @@ final class MacShell {
         self.convert = convert
         self.scene = ConvertMacScene(model: convert)
         self.tools = ToolRegistry.tools(
-            for: .macOS, from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool()])
+            for: .macOS,
+            from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool(), FileLabTool()])
         self.pdf = PDFWorkspace(relaunchGate: services.relaunchGate)
         self.audio = AudioWorkspace(relaunchGate: services.relaunchGate, assistantClient: services.assistantClient)
-        self.metadata = MetadataWorkspace(relaunchGate: services.relaunchGate)
+        self.metadata = MetadataWorkspace(
+            relaunchGate: services.relaunchGate, assistantClient: services.assistantClient)
         self.cleaner = CleanerWorkspace(relaunchGate: services.relaunchGate)
+        self.fileLab = FileLabWorkspace(relaunchGate: services.relaunchGate)
         self.clipboardGuard = ClipboardGuard(pasteboard: SystemClipboardPasteboard(), defaults: defaults)
+        self.folderWatcher = FolderWatcher(defaults: defaults)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
@@ -110,10 +118,12 @@ final class MacShell {
         await convert.start()
         await quickRun.start()
         clipboardGuard.start()
+        startAutopilot()
     }
 
     func prepareForTermination() async {
         clipboardGuard.stop()
+        folderWatcher.stop()
         await convert.prepareForTermination()
     }
 

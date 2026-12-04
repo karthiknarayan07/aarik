@@ -1,0 +1,76 @@
+import AppCore
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+public struct FileLabTool: Tool {
+    public init() {}
+
+    public let id = "filelab"
+    public let title = "File & Dev Lab"
+    public let systemImage = "wrench.and.screwdriver.fill"
+
+    public func accepts(_ input: MediaInput) -> Bool {
+        if case .file = input { return true }
+        return false
+    }
+}
+
+public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
+    case archive
+    case qrStudio
+    case checksum
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .archive: "Clean Archive & Vault"
+        case .qrStudio: "QR & Barcode Studio"
+        case .checksum: "Checksum & Verify"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .archive: "archivebox.fill"
+        case .qrStudio: "qrcode.viewfinder"
+        case .checksum: "checkmark.shield.fill"
+        }
+    }
+
+    public var tint: SidebarTint {
+        switch self {
+        case .archive: .indigo
+        case .qrStudio: .teal
+        case .checksum: .green
+        }
+    }
+
+    public var color: Color {
+        switch tint {
+        case .indigo: .indigo
+        case .teal: .teal
+        case .green: .green
+        case .blue: .blue
+        case .orange: .orange
+        case .pink: .pink
+        case .purple: .purple
+        case .red: .red
+        case .yellow: .yellow
+        case .gray: .gray
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .archive: "Create clean .zip archives without .DS_Store clutter or password-encrypted .aar vaults"
+        case .qrStudio: "Generate crisp QR codes offline or decode QR and barcodes from images"
+        case .checksum: "Compute streaming SHA-256 and SHA-512 checksums and verify against expected hashes"
+        }
+    }
+
+    public var sidebarPage: ExtraToolPage {
+        ExtraToolPage(id: id, title: title, systemImage: systemImage, tint: tint)
+    }
+}

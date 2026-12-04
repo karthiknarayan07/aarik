@@ -11,6 +11,7 @@
 		A1000000000000000000010E /* AudioTool in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000020E /* AudioTool */; };
 		A1000000000000000000010F /* MetadataTool in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000020F /* MetadataTool */; };
 		A10000000000000000000110 /* CleanerTool in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000210 /* CleanerTool */; };
+		A10000000000000000000111 /* FileLabTool in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000211 /* FileLabTool */; };
 		A10000000000000000000101 /* AppCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000201 /* AppCore */; };
 		A10000000000000000000102 /* MediaEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000202 /* MediaEngine */; };
 		A10000000000000000000103 /* AppUI in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000203 /* AppUI */; };
@@ -62,6 +63,7 @@
 				A1000000000000000000010E /* AudioTool in Frameworks */,
 				A1000000000000000000010F /* MetadataTool in Frameworks */,
 				A10000000000000000000110 /* CleanerTool in Frameworks */,
+				A10000000000000000000111 /* FileLabTool in Frameworks */,
 				A1000000000000000000010C /* AppServices in Frameworks */,
 				A10000000000000000000106 /* Sparkle in Frameworks */,
 			);
@@ -133,6 +135,7 @@
 				A1000000000000000000020E /* AudioTool */,
 				A1000000000000000000020F /* MetadataTool */,
 				A10000000000000000000210 /* CleanerTool */,
+				A10000000000000000000211 /* FileLabTool */,
 				A1000000000000000000020C /* AppServices */,
 				A10000000000000000000206 /* Sparkle */,
 			);
@@ -171,6 +174,7 @@
 				A10000000000000000000B05 /* XCLocalSwiftPackageReference "../../Packages/Tools/Audio" */,
 				A10000000000000000000B06 /* XCLocalSwiftPackageReference "../../Packages/Tools/Metadata" */,
 				A10000000000000000000B07 /* XCLocalSwiftPackageReference "../../Packages/Tools/Cleaner" */,
+				A10000000000000000000B08 /* XCLocalSwiftPackageReference "../../Packages/Tools/FileLab" */,
 				A10000000000000000000B02 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -258,6 +262,7 @@
 		A10000000000000000000B05 /* XCLocalSwiftPackageReference "../../Packages/Tools/Audio" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/Audio; };
 		A10000000000000000000B06 /* XCLocalSwiftPackageReference "../../Packages/Tools/Metadata" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/Metadata; };
 		A10000000000000000000B07 /* XCLocalSwiftPackageReference "../../Packages/Tools/Cleaner" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/Cleaner; };
+		A10000000000000000000B08 /* XCLocalSwiftPackageReference "../../Packages/Tools/FileLab" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Tools/FileLab; };
 		A10000000000000000000B01 /* XCLocalSwiftPackageReference "../../Packages/Core" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../Packages/Core;
@@ -284,6 +289,7 @@
 		A1000000000000000000020E /* AudioTool */ = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000B05 /* XCLocalSwiftPackageReference "../../Packages/Tools/Audio" */; productName = AudioTool; };
 		A1000000000000000000020F /* MetadataTool */ = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000B06 /* XCLocalSwiftPackageReference "../../Packages/Tools/Metadata" */; productName = MetadataTool; };
 		A10000000000000000000210 /* CleanerTool */ = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000B07 /* XCLocalSwiftPackageReference "../../Packages/Tools/Cleaner" */; productName = CleanerTool; };
+		A10000000000000000000211 /* FileLabTool */ = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000B08 /* XCLocalSwiftPackageReference "../../Packages/Tools/FileLab" */; productName = FileLabTool; };
 		A10000000000000000000201 /* AppCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000B01 /* XCLocalSwiftPackageReference "../../Packages/Core" */;
