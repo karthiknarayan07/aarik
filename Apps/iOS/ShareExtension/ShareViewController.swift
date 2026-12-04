@@ -72,6 +72,10 @@ final class ShareStagingModel {
                     mediaProviders.append((provider, UTType.movie.identifier))
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                     mediaProviders.append((provider, UTType.image.identifier))
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+                    mediaProviders.append((provider, UTType.pdf.identifier))
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.audio.identifier) {
+                    mediaProviders.append((provider, UTType.audio.identifier))
                 } else {
                     skippedNonMedia += 1
                 }
@@ -165,14 +169,14 @@ final class ShareStagingModel {
         let appName = AppInfo.displayName
         let itemLabel = stagedCount == 1 ? "1 Item" : "\(stagedCount) Items"
         let content = UNMutableNotificationContent()
-        content.title = "Open \(appName) to Convert \(itemLabel)"
+        content.title = "Open \(appName) for \(itemLabel)"
         if skippedNonVideos > 0 {
             let skippedLabel =
                 skippedNonVideos == 1
                 ? "1 unsupported item was skipped." : "\(skippedNonVideos) unsupported items were skipped."
             content.body = skippedLabel
         } else {
-            content.body = "Tap to open \(appName) and convert."
+            content.body = "Tap to open \(appName) and choose an action."
         }
         content.sound = .default
 
@@ -231,7 +235,7 @@ struct ShareView: View {
                     )
                 }
             }
-            .navigationTitle("Convert")
+            .navigationTitle(appName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if case .staging = model.phase {
@@ -250,7 +254,7 @@ struct ShareView: View {
 
     private func readyDescription(staged: Int, skipped: Int, failed: Int) -> String {
         let itemLabel = staged == 1 ? "1 file" : "\(staged) files"
-        var parts = ["Open \(appName) to convert \(itemLabel)."]
+        var parts = ["Open \(appName) to work on \(itemLabel)."]
         if skipped > 0 {
             parts.append(
                 skipped == 1 ? "1 unsupported item was skipped." : "\(skipped) unsupported items were skipped.")
@@ -264,8 +268,8 @@ struct ShareView: View {
     private func emptyDescription(skipped: Int) -> String {
         if skipped > 0 {
             return skipped == 1
-                ? "Skipped 1 unsupported item. Only videos and images can be converted."
-                : "Skipped \(skipped) unsupported items. Only videos and images can be converted."
+                ? "Skipped 1 unsupported item. Supported files are videos, images, PDFs and audio."
+                : "Skipped \(skipped) unsupported items. Supported files are videos, images, PDFs and audio."
         }
         return "No supported files were shared."
     }

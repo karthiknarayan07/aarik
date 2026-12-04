@@ -1,9 +1,36 @@
 import AppCore
+import AppServices
 import AudioTool
 import Foundation
+import MetadataTool
 import PDFTool
 
 extension MacShell {
+    func startAutopilot() {
+        folderWatcher.start { [weak self] urls, rule in
+            self?.handleAutopilotDiscovery(urls: urls, rule: rule)
+        }
+    }
+
+    private func handleAutopilotDiscovery(urls: [URL], rule: WatchedFolderRule) {
+        switch rule.action {
+        case .shrinkMedia, .compressVideosOnly, .compressImagesOnly:
+            runFromMenuBar(urls)
+        case .scrubMetadata:
+            routeToMetadata(urls: urls, action: .scrub)
+        }
+    }
+
+    func routeToMetadata(urls: [URL], action: MetadataAction) {
+        metadata.receive(urls: urls, action: action)
+        requestedToolRoute = MacToolRoute(toolID: MetadataTool().id, page: action.id)
+        showMainWindow()
+    }
+
+    func toggleDropShelf() {
+        dropShelf.toggle()
+    }
+
     /// Routes files dropped onto the menu bar icon or its popover: pure media starts immediately in the
     /// background, whereas PDFs, audio, or mixed batches open the popover with 1-click contextual actions.
     func handleMenuBarDrop(_ urls: [URL]) {

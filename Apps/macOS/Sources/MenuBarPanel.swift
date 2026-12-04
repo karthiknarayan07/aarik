@@ -44,16 +44,28 @@ struct MenuBarPanel: View {
                 buttonTitle: "Choose Files…",
                 choose: chooseFiles)
             MenuBarClipboardSection(guardModel: shell.clipboardGuard)
-            Button {
-                close()
-                shell.showMainWindow()
-            } label: {
-                Label("Open Main Window", systemImage: "macwindow")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Button {
+                    close()
+                    shell.showMainWindow()
+                } label: {
+                    Label("Open Main Window", systemImage: "macwindow")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .controlModule()
+                .accessibilityHint("Shows the main window")
+
+                Button {
+                    close()
+                    shell.toggleDropShelf()
+                } label: {
+                    Label("Drop Shelf", systemImage: "tray.and.arrow.down")
+                }
+                .buttonStyle(.plain)
+                .controlModule()
+                .accessibilityHint("Shows or hides the floating drop shelf")
             }
-            .buttonStyle(.plain)
-            .controlModule()
-            .accessibilityHint("Shows the main window")
         }
         .padding(14)
         .frame(width: 320, alignment: .leading)

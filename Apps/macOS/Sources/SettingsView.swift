@@ -16,6 +16,9 @@ struct SettingsView: View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings(shell: shell, updater: updater) }
             Tab("Output", systemImage: "square.and.arrow.down") { OutputSettings(shell: shell) }
+            Tab("Autopilot", systemImage: "folder.badge.gearshape") {
+                WatchedFoldersSettingsTab(watcher: shell.folderWatcher)
+            }
         }
         .frame(width: 480, height: 420)
     }
