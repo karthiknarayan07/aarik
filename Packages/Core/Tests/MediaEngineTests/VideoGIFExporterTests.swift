@@ -65,4 +65,23 @@ import Testing
         #expect(frame.width == 180)
         #expect(frame.height == 320)
     }
+
+    @Test(.timeLimit(.minutes(5))) func exportsAPNGFramesWhenRequested() async throws {
+        var options = ClipOptions()
+        options.width = 480
+        options.height = 270
+        options.seconds = 1
+        options.hdr = .sdr
+        let source = try await FixtureFactory.makeClip(options)
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let output = source.deletingLastPathComponent().appending(path: "animation.png")
+        try await VideoGIFExporter().export(
+            source: source, output: output, framesPerSecond: 5, maxWidth: 320, format: .apng
+        ) { _ in }
+        let image = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        #expect(CGImageSourceGetCount(image) == 5)
+        let frame = try #require(CGImageSourceCreateImageAtIndex(image, 0, nil))
+        #expect(frame.width == 320)
+        #expect(frame.height == 180)
+    }
 }

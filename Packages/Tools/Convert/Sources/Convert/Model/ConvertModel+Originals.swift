@@ -33,7 +33,8 @@ extension ConvertModel {
         for block in held where !messages.contains(block.message) { messages.append(block.message) }
         return PendingDeletionBarContent(
             count: ready.count, status: status, heldCount: held.count, heldMessages: messages,
-            heldCanRetry: held.contains(where: \.canBeRetried), heldNeedsSettings: held.contains(.limitedAccess))
+            heldCanRetry: held.contains(where: \.canBeRetried), heldNeedsSettings: held.contains(.limitedAccess),
+            lowStorageWarning: PhotosStorageGuardrail.isCriticallyLowStorage())
     }
 
     /// The bar's button: moves the originals (Photos asks the user to confirm), or dismisses the result.

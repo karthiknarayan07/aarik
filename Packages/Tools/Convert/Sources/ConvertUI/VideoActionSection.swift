@@ -1,6 +1,7 @@
 import AppUI
 import Convert
 import struct LocalLibrary.LibraryItem
+import MediaEngine
 import SwiftUI
 
 struct VideoActionSection: View {
@@ -8,6 +9,9 @@ struct VideoActionSection: View {
     let items: [LibraryItem]
     let isPhotos: Bool
     let usesCopyDestination: Bool
+
+    private let speedRates: [Double] = [0.5, 1.5, 2.0, 4.0]
+    private let frameCounts: [Int] = [5, 10, 20, 30]
 
     var body: some View {
         Section("Video Action") {
@@ -27,6 +31,9 @@ struct VideoActionSection: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if options.mode == .gif {
+                Picker("Format", selection: $options.gif.format) {
+                    ForEach(GIFOptions.AnimatedFormat.allCases) { Text($0.title).tag($0) }
+                }
                 Picker("Frame Rate", selection: $options.gif.frameRate) {
                     ForEach(GIFOptions.FrameRate.allCases) { Text($0.title).tag($0) }
                 }
@@ -40,6 +47,23 @@ struct VideoActionSection: View {
                 {
                     Text("Rough estimate: \(ByteFormat.string(estimate)); actual size varies with the video.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if options.mode == .speed {
+                Picker("Speed", selection: $options.speedRate) {
+                    ForEach(speedRates, id: \.self) { rate in
+                        Text("\(String(format: "%.2gx", rate))").tag(rate)
+                    }
+                }
+            }
+            if options.mode == .extractFrames {
+                Picker("Frame Count", selection: $options.frameCount) {
+                    ForEach(frameCounts, id: \.self) { count in
+                        Text("\(count) frames").tag(count)
+                    }
+                }
+                Picker("Image Format", selection: $options.frameFormat) {
+                    ForEach(MediaFrameExtractor.ImageFormat.allCases) { Text($0.title).tag($0) }
                 }
             }
             if options.mode != .convert {

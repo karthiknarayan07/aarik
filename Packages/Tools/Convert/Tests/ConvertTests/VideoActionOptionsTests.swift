@@ -19,6 +19,12 @@ import Testing
         #expect(options.action == .extractAudio)
         options.mode = .gif
         #expect(options.action == .gif(GIFOptions()))
+        options.mode = .speed
+        options.speedRate = 2.0
+        #expect(options.action == .speed(rate: 2.0))
+        options.mode = .extractFrames
+        options.frameCount = 5
+        #expect(options.action == .extractFrames(count: 5, format: .png))
     }
 
     @Test func copyOnlyActionsExplainWhatIsRemoved() {

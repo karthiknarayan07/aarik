@@ -1,4 +1,20 @@
+import AppCore
 import Foundation
+
+/// Checks local storage pressure before moving originals to Recently Deleted (when device or iCloud storage is
+/// 100% full, Photos may bypass Recently Deleted and permanently delete originals).
+public enum PhotosStorageGuardrail {
+    public static let criticalFreeBytesThreshold: Int64 = 500_000_000
+
+    public static func isCriticallyLowStorage(
+        provider: any DiskSpaceProviding = SystemDiskSpace(),
+        url: URL = .homeDirectory,
+        threshold: Int64 = criticalFreeBytesThreshold
+    ) -> Bool {
+        guard let volume = provider.volume(containing: url) else { return false }
+        return volume.availableBytes < threshold
+    }
+}
 
 /// What one batch delete did.
 public struct OriginalsDeletion: Sendable, Equatable {

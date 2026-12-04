@@ -191,9 +191,9 @@ public struct PhotosConvertRunner: JobRunner {
                 additionalSpace: [SpaceNeed(url: input.url, bytes: input.bytes)], progress: progress)
             do {
                 try Task.checkCancellation()
-                let bytes = try core.sizeOf(output)
+                let bytes = VideoActionService.outputByteSize(at: output)
                 let report: MetadataReport
-                if case .gif = action {
+                if action.skipsMetadataInspection {
                     report = MetadataReport(lost: inventory.items)
                 } else {
                     report = MetadataDiff.report(

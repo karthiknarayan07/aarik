@@ -1,7 +1,26 @@
 import Foundation
+import MediaEngine
 
-/// GIF size varies with image detail; the estimate is a rough guide, not an output limit.
+/// GIF or APNG animation options; the estimate is a rough guide, not an output limit.
 public struct GIFOptions: Codable, Equatable, Sendable {
+    public enum AnimatedFormat: String, Codable, CaseIterable, Sendable, Identifiable {
+        case gif, apng
+
+        public var id: Self { self }
+        public var title: String {
+            switch self {
+            case .gif: "GIF"
+            case .apng: "Animated PNG (APNG)"
+            }
+        }
+        public var mediaFormat: VideoAnimationFormat {
+            switch self {
+            case .gif: .gif
+            case .apng: .apng
+            }
+        }
+    }
+
     public enum FrameRate: String, Codable, CaseIterable, Sendable, Identifiable {
         case compact, balanced, smooth
         public var id: Self { self }
@@ -28,12 +47,20 @@ public struct GIFOptions: Codable, Equatable, Sendable {
         public var title: String { "\(value) px" }
     }
 
+    public var format: AnimatedFormat = .gif
     public var frameRate: FrameRate = .balanced
     public var width: Width = .balanced
     public var framesPerSecond: Int { frameRate.value }
     public var maxWidth: Int { width.value }
 
     public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        format = try container.decodeIfPresent(AnimatedFormat.self, forKey: .format) ?? .gif
+        frameRate = try container.decodeIfPresent(FrameRate.self, forKey: .frameRate) ?? .balanced
+        width = try container.decodeIfPresent(Width.self, forKey: .width) ?? .balanced
+    }
 
     public func estimatedBytes(duration: Double, sourceWidth: Int, sourceHeight: Int) -> Int64? {
         guard duration.isFinite, duration > 0, sourceWidth > 0, sourceHeight > 0 else { return nil }

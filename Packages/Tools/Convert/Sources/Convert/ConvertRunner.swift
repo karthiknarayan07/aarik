@@ -96,9 +96,9 @@ public struct ConvertRunner: JobRunner {
                 source: source, destination: folder.url, action: action, progress: progress)
             do {
                 try Task.checkCancellation()
-                let outputSize = try sizeOf(output)
+                let outputSize = VideoActionService.outputByteSize(at: output)
                 let report: MetadataReport
-                if case .gif = action {
+                if action.skipsMetadataInspection {
                     report = MetadataReport(lost: inventory.items)
                 } else {
                     report = MetadataDiff.report(source: inventory, output: try await inspect(output))

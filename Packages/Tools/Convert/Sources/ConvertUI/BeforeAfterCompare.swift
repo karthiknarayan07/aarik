@@ -43,9 +43,18 @@ extension Double {
 
 /// Reads one frame of a video or image file for the compare view. The files are only read, never changed.
 enum CompareFrames {
+    static func duration(of url: URL) async -> Double? {
+        guard url.isFileURL, !isImageURL(url) else { return nil }
+        let asset = AVURLAsset(url: url)
+        guard let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 else {
+            return nil
+        }
+        return seconds
+    }
+
     /// The upright image (for image files) or middle frame (for video files), at most `maxPixel` on its longer side;
     /// nil when the file can't be read.
-    static func frame(of url: URL, maxPixel: Int = 1600) async -> CGImage? {
+    static func frame(of url: URL, at seconds: Double? = nil, maxPixel: Int = 1600) async -> CGImage? {
         guard url.isFileURL else { return nil }
         if isImageURL(url) {
             return imageThumbnail(at: url, maxPixel: maxPixel)
@@ -56,8 +65,13 @@ enum CompareFrames {
         }
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.05, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.05, preferredTimescale: 600)
         generator.maximumSize = CGSize(width: maxPixel, height: maxPixel)
-        let time = CMTime(seconds: CompareSplit.frameTime(duration: duration), preferredTimescale: 600)
+        let targetSeconds =
+            seconds.map { min(max($0, 0), max(0, duration - 0.01)) }
+            ?? CompareSplit.frameTime(duration: duration)
+        let time = CMTime(seconds: targetSeconds, preferredTimescale: 600)
         return try? await generator.image(at: time).image
     }
 

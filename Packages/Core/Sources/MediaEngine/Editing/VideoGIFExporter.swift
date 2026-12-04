@@ -19,20 +19,39 @@ public enum VideoGIFError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
-/// Exports frames one at a time to a private partial GIF, then reopens it before an exclusive commit.
+public enum VideoAnimationFormat: String, Codable, CaseIterable, Sendable {
+    case gif, apng
+
+    public var pathExtension: String {
+        switch self {
+        case .gif: "gif"
+        case .apng: "png"
+        }
+    }
+
+    var utType: UTType {
+        switch self {
+        case .gif: .gif
+        case .apng: .png
+        }
+    }
+}
+
+/// Exports frames one at a time to a private partial GIF or APNG, then reopens it before an exclusive commit.
 public struct VideoGIFExporter: Sendable {
     public init() {}
 
     @concurrent
     public func export(
         source: URL, output: URL, framesPerSecond: Int, maxWidth: Int,
+        format: VideoAnimationFormat = .gif,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws {
         await WorkSlots.downscales.acquire()
         do {
             try await exportInSlot(
                 source: source, output: output, framesPerSecond: framesPerSecond, maxWidth: maxWidth,
-                progress: progress)
+                format: format, progress: progress)
         } catch {
             await WorkSlots.downscales.release()
             throw error
@@ -42,12 +61,13 @@ public struct VideoGIFExporter: Sendable {
 
     private func exportInSlot(
         source: URL, output: URL, framesPerSecond: Int, maxWidth: Int,
+        format: VideoAnimationFormat,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws {
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: output.path) { throw DownscaleError.outputExists }
         guard (1...30).contains(framesPerSecond), (1...4096).contains(maxWidth),
-            output.pathExtension.lowercased() == "gif"
+            output.pathExtension.lowercased() == format.pathExtension
         else { throw VideoGIFError.invalidOptions }
         let asset = AVURLAsset(url: source)
         let duration = try await asset.load(.duration).seconds
@@ -65,18 +85,25 @@ public struct VideoGIFExporter: Sendable {
         defer { if !committed { try? FileManager.default.removeItem(at: partial) } }
         guard
             let destination = CGImageDestinationCreateWithURL(
-                partial as CFURL, UTType.gif.identifier as CFString, count, nil)
+                partial as CFURL, format.utType.identifier as CFString, count, nil)
         else { throw VideoGIFError.exportFailed }
-        CGImageDestinationSetProperties(
-            destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        let containerProps: CFDictionary =
+            switch format {
+            case .gif: [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary
+            case .apng: [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary
+            }
+        CGImageDestinationSetProperties(destination, containerProps)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         generator.maximumSize = CGSize(width: displaySize.width * scale, height: displaySize.height * scale)
-        let frameProperties =
-            [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1.0 / Double(framesPerSecond)]]
-            as CFDictionary
+        let delay = 1.0 / Double(framesPerSecond)
+        let frameProperties: CFDictionary =
+            switch format {
+            case .gif: [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]] as CFDictionary
+            case .apng: [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: delay]] as CFDictionary
+            }
         for index in 0..<count {
             try Task.checkCancellation()
             let time = CMTime(value: Int64(index), timescale: CMTimeScale(framesPerSecond))

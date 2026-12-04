@@ -101,4 +101,38 @@ import Testing
         let video = try #require(try await result.loadTracks(withMediaType: .video).first)
         #expect(abs((try await video.load(.timeRange)).duration.seconds - options.seconds) < 0.1)
     }
+
+    @Test(.timeLimit(.minutes(5))) func speedEditorScalesDurationAndPreservesVideo() async throws {
+        var options = ClipOptions()
+        options.width = 640
+        options.height = 360
+        options.seconds = 2
+        options.hdr = .sdr
+        let source = try await FixtureFactory.makeClip(options)
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let output = source.deletingLastPathComponent().appending(path: "timelapse.mov")
+        try await MediaSpeedEditor().changeSpeed(source: source, output: output, rate: 2.0)
+        let asset = AVURLAsset(url: output)
+        let duration = try await asset.load(.duration).seconds
+        #expect(abs(duration - 1.0) < 0.3)
+        #expect(!(try await asset.loadTracks(withMediaType: .video).isEmpty))
+    }
+
+    @Test(.timeLimit(.minutes(5))) func frameExtractorWritesRequestedNumberOfVerifiedImages() async throws {
+        var options = ClipOptions()
+        options.width = 480
+        options.height = 270
+        options.seconds = 1
+        options.hdr = .sdr
+        let source = try await FixtureFactory.makeClip(options)
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let framesDir = source.deletingLastPathComponent().appending(path: "frames", directoryHint: .isDirectory)
+        let urls = try await MediaFrameExtractor().extract(
+            source: source, outputDirectory: framesDir, frameCount: 3, format: .png)
+        #expect(urls.count == 3)
+        for url in urls {
+            #expect(FileManager.default.fileExists(atPath: url.path))
+            #expect(url.pathExtension == "png")
+        }
+    }
 }

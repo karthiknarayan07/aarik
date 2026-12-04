@@ -27,10 +27,11 @@ public struct PendingDeletionBarContent: Equatable, Sendable {
     public let heldMessages: [String]
     public let heldCanRetry: Bool
     public let heldNeedsSettings: Bool
+    public let lowStorageWarning: Bool
 
     public init(
         count: Int, status: Status, heldCount: Int = 0, heldMessages: [String] = [], heldCanRetry: Bool = false,
-        heldNeedsSettings: Bool = false
+        heldNeedsSettings: Bool = false, lowStorageWarning: Bool = false
     ) {
         self.count = count
         self.status = status
@@ -38,6 +39,7 @@ public struct PendingDeletionBarContent: Equatable, Sendable {
         self.heldMessages = heldMessages
         self.heldCanRetry = heldCanRetry
         self.heldNeedsSettings = heldNeedsSettings
+        self.lowStorageWarning = lowStorageWarning
     }
 
     /// Takes the originals off the list without deleting anything.
@@ -46,6 +48,8 @@ public struct PendingDeletionBarContent: Equatable, Sendable {
 
     /// Photos frees the space when Recently Deleted is emptied, which it also does by itself after 30 days.
     public static let spaceNote = "iCloud space is freed when Recently Deleted is emptied, or after 30 days."
+    public static let lowStorageNote =
+        "Storage is nearly full. When device or iCloud storage is completely full, Photos may skip Recently Deleted and remove originals immediately."
     public static let declinedTitle = "Originals kept. You can move them to Recently Deleted later."
     public static let actionTitle = "Move Originals to Recently Deleted…"
 
@@ -77,9 +81,12 @@ public struct PendingDeletionBarContent: Equatable, Sendable {
                     ? "You've saved \(ByteFormat.string(savedBytes)) in total. \(Self.spaceNote)" : Self.spaceNote
             case .failed(let reason): reason
             }
+        let lowStorage = lowStorageWarning && count > 0 ? Self.lowStorageNote : ""
         switch status {
-        case .ready, .declined, .failed: return [base, held].filter { !$0.isEmpty }.joined(separator: "\n")
-        case .working, .moved: return base
+        case .ready, .declined, .failed:
+            return [base, lowStorage, held].filter { !$0.isEmpty }.joined(separator: "\n")
+        case .working, .moved:
+            return base
         }
     }
 

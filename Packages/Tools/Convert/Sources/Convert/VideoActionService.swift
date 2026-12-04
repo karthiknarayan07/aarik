@@ -9,13 +9,17 @@ public enum VideoAction: Codable, Equatable, Sendable {
     case mute
     case extractAudio
     case gif(GIFOptions)
+    case speed(rate: Double)
+    case extractFrames(count: Int, format: MediaFrameExtractor.ImageFormat)
 
     public var title: String {
         switch self {
         case .trim: "Trim Video"
         case .mute: "Mute Video"
         case .extractAudio: "Extract Audio"
-        case .gif: "Make GIF"
+        case .gif(let options): options.format == .apng ? "Make APNG" : "Make GIF"
+        case .speed: "Change Speed"
+        case .extractFrames: "Extract Frames"
         }
     }
 
@@ -25,6 +29,15 @@ public enum VideoAction: Codable, Equatable, Sendable {
         case .mute: ["Audio"]
         case .extractAudio: ["Video and incompatible metadata"]
         case .gif: ["Audio and video metadata", "HDR color and full video quality"]
+        case .speed: ["Original timing and frame cadence"]
+        case .extractFrames: ["Motion, audio and container metadata"]
+        }
+    }
+
+    public var skipsMetadataInspection: Bool {
+        switch self {
+        case .gif, .extractFrames: true
+        case .trim, .mute, .extractAudio, .speed: false
         }
     }
 }
@@ -65,13 +78,26 @@ public struct VideoActionService: Sendable {
         case .extractAudio:
             estimatedSpace = try Self.audioReservation(
                 duration: try await asset.load(.duration).seconds, sourceSize: size)
-        case .trim, .mute:
+        case .trim, .mute, .speed:
             estimatedSpace = size
+        case .extractFrames(let count, _):
+            estimatedSpace = max(size, Int64(count) * 4_000_000)
         }
         let owner = reservationOwner ?? UUID()
         defer { if reservationOwner == nil { diskSpace.release(owner: owner) } }
         try diskSpace.verify(
             additionalSpace + [SpaceNeed(url: destination, bytes: estimatedSpace)], reservingFor: owner)
+        if case .extractFrames(let count, let format) = action {
+            let folder = uniqueDirectoryURL(for: nameAfter ?? source, label: "Frames", in: destination)
+            _ = try await MediaFrameExtractor().extract(
+                source: source, outputDirectory: folder, frameCount: count, format: format, progress: progress)
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(at: folder)
+                throw CancellationError()
+            }
+            progress(1)
+            return folder
+        }
         let (label, pathExtension): (String, String)
         switch action {
         case .trim:
@@ -80,8 +106,13 @@ public struct VideoActionService: Sendable {
             (label, pathExtension) = ("Muted", try await OutputContainer.pathExtension(forSource: source))
         case .extractAudio:
             (label, pathExtension) = ("Audio", "m4a")
-        case .gif:
-            (label, pathExtension) = ("Animation", "gif")
+        case .gif(let options):
+            (label, pathExtension) = ("Animation", options.format.mediaFormat.pathExtension)
+        case .speed(let rate):
+            let formatted = String(format: "%.2gx", rate)
+            (label, pathExtension) = ("Speed \(formatted)", try await OutputContainer.pathExtension(forSource: source))
+        case .extractFrames:
+            preconditionFailure("Handled above")
         }
         let candidate = OutputNamer.url(
             for: nameAfter ?? source, label: label, in: destination, pathExtension: pathExtension)
@@ -103,7 +134,12 @@ public struct VideoActionService: Sendable {
                 case .gif(let options):
                     try await VideoGIFExporter().export(
                         source: source, output: output, framesPerSecond: options.framesPerSecond,
-                        maxWidth: options.maxWidth, progress: progress)
+                        maxWidth: options.maxWidth, format: options.format.mediaFormat, progress: progress)
+                case .speed(let rate):
+                    try await MediaSpeedEditor().changeSpeed(
+                        source: source, output: output, rate: rate, progress: progress)
+                case .extractFrames:
+                    preconditionFailure("Handled above")
                 }
             } catch DownscaleError.outputExists {
                 continue
@@ -116,6 +152,31 @@ public struct VideoActionService: Sendable {
             return output
         }
         throw ConvertRunnerError.nameTaken
+    }
+
+    public static func outputByteSize(at url: URL) -> Int64 {
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            let children =
+                (try? FileManager.default.contentsOfDirectory(
+                    at: url, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+            return children.reduce(0) { sum, child in
+                sum + Int64((try? child.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+        }
+        return Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
+    private func uniqueDirectoryURL(for source: URL, label: String, in directory: URL) -> URL {
+        let stem = source.deletingPathExtension().lastPathComponent
+        let base = "\(stem) (\(label))"
+        var candidate = directory.appending(path: base, directoryHint: .isDirectory)
+        var counter = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = directory.appending(path: "\(base) \(counter)", directoryHint: .isDirectory)
+            counter += 1
+        }
+        return candidate
     }
 
     static func audioReservation(duration: Double, sourceSize: Int64) throws -> Int64 {

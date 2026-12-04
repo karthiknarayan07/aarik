@@ -1,3 +1,4 @@
+import AppCore
 import Foundation
 import Testing
 
@@ -338,5 +339,10 @@ import Testing
         #expect(pending.all.isEmpty)
         #expect(store.deletedIDs.isEmpty)
         #expect(store.assets.contains { $0.id == "A" })
+    }
+
+    @Test func storageGuardrailFlagsCriticallyLowSpace() {
+        #expect(PhotosStorageGuardrail.isCriticallyLowStorage(provider: FakeDiskSpace(available: 100_000_000)))
+        #expect(!PhotosStorageGuardrail.isCriticallyLowStorage(provider: FakeDiskSpace(available: 5_000_000_000)))
     }
 }

@@ -23,6 +23,8 @@
         @State private var before: CGImage?
         @State private var after: CGImage?
         @State private var isLoading = true
+        @State private var videoDuration: Double?
+        @State private var scrubSeconds: Double = 0
 
         var body: some View {
             VStack(spacing: 0) {
@@ -48,6 +50,18 @@
                     } else if let after {
                         VStack(spacing: 8) {
                             BeforeAfterSlider(before: before, after: after)
+                            if let videoDuration, videoDuration > 0.2 {
+                                HStack(spacing: 10) {
+                                    Text(formatTimestamp(scrubSeconds))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Slider(value: $scrubSeconds, in: 0...videoDuration)
+                                    Text(formatTimestamp(videoDuration))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 4)
+                            }
                             if before == nil {
                                 StatusLabel(
                                     "The original isn't where it was, so only the converted frame is shown.",
@@ -76,12 +90,35 @@
                 before = nil
                 after = nil
                 isLoading = true
-                async let original = CompareFrames.frame(of: target.original)
-                async let converted = CompareFrames.frame(of: target.outcome.output)
+                let dur = await CompareFrames.duration(of: target.outcome.output)
+                videoDuration = dur
+                let initialTime = dur.map { CompareSplit.frameTime(duration: $0) } ?? 0
+                scrubSeconds = initialTime
+                async let original = CompareFrames.frame(of: target.original, at: dur != nil ? initialTime : nil)
+                async let converted = CompareFrames.frame(
+                    of: target.outcome.output, at: dur != nil ? initialTime : nil)
                 before = await original
                 after = await converted
                 isLoading = false
             }
+            .task(id: scrubSeconds) {
+                guard let dur = videoDuration, dur > 0, !isLoading else { return }
+                try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled else { return }
+                async let original = CompareFrames.frame(of: target.original, at: scrubSeconds)
+                async let converted = CompareFrames.frame(of: target.outcome.output, at: scrubSeconds)
+                let (b, a) = await (original, converted)
+                if !Task.isCancelled {
+                    if let b { before = b }
+                    if let a { after = a }
+                }
+            }
+        }
+
+        private func formatTimestamp(_ seconds: Double) -> String {
+            let whole = max(0, Int(seconds))
+            let tenths = max(0, Int(((seconds - Double(whole)) * 10).rounded(.down))) % 10
+            return String(format: "%d:%02d.%d", whole / 60, whole % 60, tenths)
         }
     }
 
