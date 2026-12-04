@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import MediaTestSupport
+import PhotosLibrary
 import Synchronization
 import Testing
 import UniformTypeIdentifiers
@@ -95,8 +96,8 @@ private func makePhotoScene(at url: URL, width: Int, height: Int, format: UTType
     @Test func catalogIncludesBothActionsWithDistinctIDs() {
         let tool = CleanerTool()
         #expect(tool.id == "cleaner")
-        #expect(CleanerAction.allCases.count == 2)
-        #expect(Set(CleanerAction.allCases.map(\.id)).count == 2)
+        #expect(CleanerAction.allCases.count == 3)
+        #expect(Set(CleanerAction.allCases.map(\.id)).count == 3)
     }
 
     @Test func exactDuplicateFinderGroupsIdenticalCopiesAndIgnoresUniqueFiles() async throws {
@@ -222,5 +223,28 @@ private func makePhotoScene(at url: URL, width: Int, height: Int, format: UTType
         #expect(model.lastTrashSummary?.movedCount == 1)
         #expect(fakeTrasher.trashed.withLock { $0.count } == 1)
         #expect(FileManager.default.fileExists(atPath: cluster.recommendedKeepID))
+    }
+
+    @Test func photosHygieneAuditMeasuresLivePhotoAnd4KVideoBloatWithoutTouchingLibrary() async throws {
+        let videoAsset = PhotoAsset(
+            id: "vid-1", mediaKind: .video, pixelSize: CGSize(width: 3840, height: 2160), duration: 30,
+            originalFileName: "IMG_4K.MOV", originalByteSize: 120_000_000)
+        let liveAsset = PhotoAsset(
+            id: "live-1", mediaKind: .image, pixelSize: CGSize(width: 4032, height: 3024),
+            subtypes: [.livePhoto], originalFileName: "IMG_LIVE.HEIC",
+            originalByteSize: 2_500_000, pairedVideoByteSize: 4_500_000)
+        let rawAsset = PhotoAsset(
+            id: "raw-1", mediaKind: .image, pixelSize: CGSize(width: 4032, height: 3024),
+            subtypes: [.rawPhoto], originalFileName: "IMG_RAW.DNG", originalByteSize: 28_000_000)
+        let fakeStore = FakePhotoStore(assets: [videoAsset, liveAsset, rawAsset])
+
+        let report = try await PhotosHygieneAuditor.audit(store: fakeStore)
+        #expect(report.totalAssetsScanned == 3)
+        #expect(report.largeVideosCount == 1)
+        #expect(report.largeVideosBytes == 120_000_000)
+        #expect(report.livePhotosCount == 1)
+        #expect(report.livePhotoPairedVideoBytes == 4_500_000)
+        #expect(report.rawPhotosCount == 1)
+        #expect(report.findings.count == 3)
     }
 }

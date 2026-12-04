@@ -295,4 +295,23 @@ struct AudioWorkspaceTests {
         model.startOver()
         #expect(!FileManager.default.fileExists(atPath: outputURL.path))
     }
+
+    @Test func ringtoneExportAndLoudnessNormalizationProduceVerifiedOutput() async throws {
+        let dir = try makeScratchDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = dir.appending(path: "Quiet.wav")
+        try makeSyntheticWAV(at: source, segments: [(1.0, 0.05)])
+
+        let out = dir.appending(path: "Ringtone.m4r")
+        try await AudioConverter.convert(
+            source: source,
+            output: out,
+            options: AudioConvertOptions(format: .m4rRingtone, bitRate: .kbps192, normalizeLoudness: true))
+
+        #expect(FileManager.default.fileExists(atPath: out.path))
+        let info = try await AudioFileInspector.inspect(out)
+        #expect(info.byteSize > 0)
+        #expect(abs(info.durationSeconds - 1.0) < 0.25)
+    }
 }

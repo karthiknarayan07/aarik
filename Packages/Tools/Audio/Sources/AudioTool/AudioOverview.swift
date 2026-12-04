@@ -109,5 +109,13 @@ struct AudioActionRow: View {
         }
         public func summary() -> some View { EmptyView() }
         public func search(query: String) -> some View { EmptyView() }
+        public func receive(_ inputs: [MediaInput]) {
+            let urls = inputs.compactMap { input -> URL? in
+                if case .file(let url) = input { return url }
+                return nil
+            }
+            guard !urls.isEmpty else { return }
+            workspace.receive(urls: urls, action: .transcribe)
+        }
     }
 #endif

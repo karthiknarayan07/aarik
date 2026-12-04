@@ -99,7 +99,8 @@ public enum BatchRenamer {
         urls: [URL],
         template: String,
         startingCounter: Int = 1,
-        caseStyle: RenameCaseStyle = .keep
+        caseStyle: RenameCaseStyle = .keep,
+        smartStemOverrides: [String: String] = [:]
     ) async -> [RenamePlanItem] {
         guard !urls.isEmpty else { return [] }
         let width = max(3, String(startingCounter + urls.count).count)
@@ -132,13 +133,18 @@ public enum BatchRenamer {
             let resolutionTag = await resolveResolutionTag(of: url)
             let counterString = paddedCounter(startingCounter + index, width: width)
 
-            var rawStem = substitute(
-                template: template,
-                date: capture,
-                originalStem: originalStem,
-                counter: counterString,
-                resolution: resolutionTag,
-                ext: ext)
+            var rawStem: String
+            if let overrideStem = smartStemOverrides[url.standardizedFileURL.path], !overrideStem.isEmpty {
+                rawStem = overrideStem
+            } else {
+                rawStem = substitute(
+                    template: template,
+                    date: capture,
+                    originalStem: originalStem,
+                    counter: counterString,
+                    resolution: resolutionTag,
+                    ext: ext)
+            }
             rawStem = sanitizeFilenameComponent(rawStem)
             if rawStem.isEmpty { rawStem = originalStem.isEmpty ? "file_\(counterString)" : originalStem }
 

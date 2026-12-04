@@ -105,6 +105,7 @@ final class AudioToolModel {
 
     var outputFormat: AudioOutputFormat = .m4aAAC
     var bitRate: AudioBitRate = .kbps192
+    var normalizeLoudness = false
     var trimMode: AudioTrimMode = .removeSilence
     var trimStartSeconds: Double = 0
     var trimEndSeconds: Double = 0
@@ -196,6 +197,7 @@ final class AudioToolModel {
         let sourceURL = source.url
         let format = outputFormat
         let rate = bitRate
+        let normalize = normalizeLoudness
         let trimOptions = AudioTrimOptions(
             mode: trimMode,
             startSeconds: trimStartSeconds,
@@ -234,7 +236,8 @@ final class AudioToolModel {
                     do {
                         try await AudioConverter.convert(
                             source: stagedInput, output: destination,
-                            options: AudioConvertOptions(format: format, bitRate: rate)
+                            options: AudioConvertOptions(
+                                format: format, bitRate: rate, normalizeLoudness: normalize)
                         ) { fraction in
                             Task { @MainActor in self?.progressFraction = fraction }
                         }
@@ -312,6 +315,66 @@ final class AudioToolModel {
                 isWorking = false
                 workTask = nil
                 if let gateToken { gate?.endIndependentWork(gateToken) }
+            }
+        }
+    }
+
+    var canBurnSubtitles: Bool {
+        action == .transcribe && source?.info?.hasVideo == true && result?.transcript != nil && !isWorking
+    }
+
+    func burnSubtitlesIntoVideo() {
+        guard canBurnSubtitles, let sourceURL = source?.url, let transcript = result?.transcript else { return }
+        error = nil
+        isWorking = true
+        statusText = "Burning subtitles into video…"
+        progressFraction = nil
+        let store = self.store
+        let ext = sourceURL.pathExtension.lowercased() == "mp4" ? "mp4" : "mov"
+        let outName = AudioOutputName.make(source: sourceURL, suffix: "Captioned", pathExtension: ext)
+
+        workTask = Task { [weak self] in
+            do {
+                let destination = try store.makeOutput(named: outName)
+                do {
+                    try await AudioSubtitleMuxer.burnSubtitles(
+                        videoURL: sourceURL, transcript: transcript, output: destination
+                    ) { fraction in
+                        Task { @MainActor in self?.progressFraction = fraction }
+                    }
+                    let size = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                    await MainActor.run {
+                        guard let self else {
+                            store.discard(destination)
+                            return
+                        }
+                        self.result = AudioResult(
+                            fileURL: destination,
+                            byteSize: size,
+                            originalByteSize: self.result?.originalByteSize,
+                            durationSeconds: self.result?.durationSeconds,
+                            originalDurationSeconds: self.result?.originalDurationSeconds,
+                            transcript: transcript,
+                            summary: self.result?.summary
+                        )
+                        self.statusText = ""
+                        self.progressFraction = nil
+                        self.isWorking = false
+                        self.workTask = nil
+                    }
+                } catch {
+                    store.discard(destination)
+                    throw error
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.error = error is CancellationError ? "Cancelled." : error.localizedDescription
+                    self.statusText = ""
+                    self.progressFraction = nil
+                    self.isWorking = false
+                    self.workTask = nil
+                }
             }
         }
     }

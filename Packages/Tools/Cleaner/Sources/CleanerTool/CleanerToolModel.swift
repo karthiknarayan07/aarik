@@ -1,6 +1,7 @@
 import AppCore
 import Foundation
 import Observation
+import PhotosLibrary
 
 /// Shared workspace owning the Clean & Dedupe actions.
 @MainActor
@@ -8,20 +9,24 @@ import Observation
 public final class CleanerWorkspace {
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let trasher: any FileTrasher
+    @ObservationIgnored private let photoStore: any PhotoStore
     @ObservationIgnored private var models: [CleanerAction: CleanerToolModel] = [:]
 
     public init(
         relaunchGate: RelaunchGate? = nil,
-        trasher: any FileTrasher = SystemFileTrasher()
+        trasher: any FileTrasher = SystemFileTrasher(),
+        photoStore: any PhotoStore = PhotoKitStore()
     ) {
         self.relaunchGate = relaunchGate
         self.trasher = trasher
+        self.photoStore = photoStore
         build()
     }
 
     private func build() {
         for action in CleanerAction.allCases {
-            models[action] = CleanerToolModel(action: action, relaunchGate: relaunchGate, trasher: trasher)
+            models[action] = CleanerToolModel(
+                action: action, relaunchGate: relaunchGate, trasher: trasher, photoStore: photoStore)
         }
     }
 
@@ -48,6 +53,7 @@ final class CleanerToolModel {
     let action: CleanerAction
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let trasher: any FileTrasher
+    @ObservationIgnored private let photoStore: any PhotoStore
     @ObservationIgnored private var currentTask: Task<Void, Never>?
 
     private(set) var targetURLs: [URL] = []
@@ -65,17 +71,24 @@ final class CleanerToolModel {
     var includeScreenRecordings = true
     private(set) var clutterItems: [ClutterItem] = []
 
+    // Photos Audit state
+    private(set) var photosReport: PhotosHygieneReport?
+    private(set) var markedPhotoIDs: Set<String> = []
+    private(set) var photosAuthorizationNeeded = false
+
     // Trash completion state
     private(set) var lastTrashSummary: TrashBatchSummary?
 
     init(
         action: CleanerAction,
         relaunchGate: RelaunchGate? = nil,
-        trasher: any FileTrasher = SystemFileTrasher()
+        trasher: any FileTrasher = SystemFileTrasher(),
+        photoStore: any PhotoStore = PhotoKitStore()
     ) {
         self.action = action
         self.relaunchGate = relaunchGate
         self.trasher = trasher
+        self.photoStore = photoStore
     }
 
     // MARK: - Folder / File Selection
@@ -103,6 +116,9 @@ final class CleanerToolModel {
         targetURLs = []
         clusters = []
         clutterItems = []
+        photosReport = nil
+        markedPhotoIDs = []
+        photosAuthorizationNeeded = false
         markedForTrashIDs = []
         lastTrashSummary = nil
         error = nil
@@ -117,6 +133,10 @@ final class CleanerToolModel {
     // MARK: - Scanning
 
     func startScan() {
+        if action == .photosAudit {
+            startPhotosAudit()
+            return
+        }
         guard !isWorking, !targetURLs.isEmpty else { return }
         error = nil
         lastTrashSummary = nil
@@ -189,6 +209,93 @@ final class CleanerToolModel {
         }
     }
 
+    private func startPhotosAudit() {
+        guard !isWorking else { return }
+        error = nil
+        lastTrashSummary = nil
+        photosAuthorizationNeeded = false
+        isWorking = true
+        let store = photoStore
+        let token = relaunchGate?.beginIndependentWork()
+
+        currentTask = Task { [weak self] in
+            defer {
+                if let self, let token {
+                    Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                }
+            }
+            var auth = await store.authorization()
+            if auth == .notDetermined {
+                auth = await store.requestAuthorization()
+            }
+            guard auth.allowsReading else {
+                await MainActor.run {
+                    self?.photosAuthorizationNeeded = true
+                    self?.isWorking = false
+                }
+                return
+            }
+            do {
+                let report = try await PhotosHygieneAuditor.audit(store: store)
+                try Task.checkCancellation()
+                await MainActor.run {
+                    guard let self else { return }
+                    self.photosReport = report
+                    self.markedPhotoIDs = []
+                    self.isWorking = false
+                }
+            } catch is CancellationError {
+                await MainActor.run { self?.isWorking = false }
+            } catch {
+                await MainActor.run {
+                    self?.error = error.localizedDescription
+                    self?.isWorking = false
+                }
+            }
+        }
+    }
+
+    func togglePhotoMark(id: String) {
+        if markedPhotoIDs.contains(id) {
+            markedPhotoIDs.remove(id)
+        } else {
+            markedPhotoIDs.insert(id)
+        }
+    }
+
+    var markedPhotoTotalBytes: Int64 {
+        guard let report = photosReport else { return 0 }
+        return report.findings.filter { markedPhotoIDs.contains($0.id) }.reduce(0) { $0 + $1.totalBytes }
+    }
+
+    func moveMarkedPhotosToRecentlyDeleted() {
+        let ids = Array(markedPhotoIDs)
+        guard !isWorking, !ids.isEmpty else { return }
+        error = nil
+        isWorking = true
+        let store = photoStore
+
+        currentTask = Task { [weak self] in
+            do {
+                try await PhotosHygieneAuditor.deleteSelected(ids: ids, store: store)
+                let updatedReport = try await PhotosHygieneAuditor.audit(store: store)
+                await MainActor.run {
+                    guard let self else { return }
+                    self.photosReport = updatedReport
+                    self.markedPhotoIDs = []
+                    self.isWorking = false
+                }
+            } catch is CancellationError {
+                await MainActor.run { self?.isWorking = false }
+            } catch {
+                await MainActor.run {
+                    self?.error = error.localizedDescription
+                    self?.isWorking = false
+                }
+            }
+        }
+    }
+
     // MARK: - Safe Guarded Selection
 
     /// Toggles trash mark on an item, refusing to mark the final remaining copy in a duplicate cluster.
@@ -216,6 +323,8 @@ final class CleanerToolModel {
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.map(\.url)
         case .clutter:
             clutterItems.filter { markedForTrashIDs.contains($0.id) }.map(\.url)
+        case .photosAudit:
+            []
         }
     }
 
@@ -225,6 +334,8 @@ final class CleanerToolModel {
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
         case .clutter:
             clutterItems.filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
+        case .photosAudit:
+            0
         }
     }
 

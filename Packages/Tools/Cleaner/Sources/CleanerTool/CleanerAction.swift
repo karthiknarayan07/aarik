@@ -23,6 +23,7 @@ public struct CleanerTool: Tool {
 public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
     case duplicates
     case clutter
+    case photosAudit
 
     public var id: String { rawValue }
 
@@ -30,6 +31,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .duplicates: "Duplicates & Bursts"
         case .clutter: "Large & Clutter"
+        case .photosAudit: "Photos Library Audit"
         }
     }
 
@@ -37,6 +39,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .duplicates: "square.on.square.fill"
         case .clutter: "externaldrive.badge.minus"
+        case .photosAudit: "photo.stack.fill"
         }
     }
 
@@ -44,6 +47,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .duplicates: .pink
         case .clutter: .orange
+        case .photosAudit: .blue
         }
     }
 
@@ -66,6 +70,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .duplicates: "Find exact copies and visually similar burst shots, keeping the sharpest high-res pick"
         case .clutter: "Spot large files, old screen recordings, and forgotten screenshots"
+        case .photosAudit: "Audit 4K videos, Live Photo video bloat, and RAW photos without downloading from iCloud"
         }
     }
 

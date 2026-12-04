@@ -1,4 +1,5 @@
 import AppCore
+import Assistant
 import Foundation
 import Observation
 
@@ -32,25 +33,36 @@ final class MetadataTemporaryStore: Sendable {
 public final class MetadataWorkspace {
     @ObservationIgnored private let store: MetadataTemporaryStore
     @ObservationIgnored private let relaunchGate: RelaunchGate?
+    @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
     @ObservationIgnored private var models: [MetadataAction: MetadataToolModel] = [:]
 
-    public init(relaunchGate: RelaunchGate? = nil) {
+    public init(
+        relaunchGate: RelaunchGate? = nil,
+        assistantClient: (any LanguageModelClient)? = nil
+    ) {
         self.store = MetadataTemporaryStore()
         self.relaunchGate = relaunchGate
+        self.assistantClient = assistantClient
         self.store.sweep()
         build()
     }
 
-    init(store: MetadataTemporaryStore, relaunchGate: RelaunchGate? = nil) {
+    init(
+        store: MetadataTemporaryStore,
+        relaunchGate: RelaunchGate? = nil,
+        assistantClient: (any LanguageModelClient)? = nil
+    ) {
         self.store = store
         self.relaunchGate = relaunchGate
+        self.assistantClient = assistantClient
         self.store.sweep()
         build()
     }
 
     private func build() {
         for action in MetadataAction.allCases {
-            models[action] = MetadataToolModel(action: action, store: store, relaunchGate: relaunchGate)
+            models[action] = MetadataToolModel(
+                action: action, store: store, relaunchGate: relaunchGate, assistantClient: assistantClient)
         }
     }
 
@@ -88,6 +100,7 @@ final class MetadataToolModel {
     let action: MetadataAction
     @ObservationIgnored private let store: MetadataTemporaryStore
     @ObservationIgnored private let relaunchGate: RelaunchGate?
+    @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
     @ObservationIgnored private var currentTask: Task<Void, Never>?
 
     private(set) var inputURLs: [URL] = []
@@ -123,13 +136,24 @@ final class MetadataToolModel {
     var startingCounter: Int = 1 { didSet { refreshRenamePlan() } }
     var caseStyle: RenameCaseStyle = .keep { didSet { refreshRenamePlan() } }
     private(set) var renamePlan: [RenamePlanItem] = []
+    private(set) var smartStemOverrides: [String: String] = [:]
     private(set) var lastRenameUndoReceipt: RenameUndoReceipt?
     private(set) var renameStatusMessage: String?
 
-    init(action: MetadataAction, store: MetadataTemporaryStore, relaunchGate: RelaunchGate? = nil) {
+    var canSuggestSmartNames: Bool {
+        action == .rename && !inputURLs.isEmpty && !isWorking && assistantClient?.isAvailable == true
+    }
+
+    init(
+        action: MetadataAction,
+        store: MetadataTemporaryStore,
+        relaunchGate: RelaunchGate? = nil,
+        assistantClient: (any LanguageModelClient)? = nil
+    ) {
         self.action = action
         self.store = store
         self.relaunchGate = relaunchGate
+        self.assistantClient = assistantClient
     }
 
     // MARK: - Inputs
@@ -347,11 +371,13 @@ final class MetadataToolModel {
         let template = customTemplate
         let start = max(1, startingCounter)
         let style = caseStyle
+        let overrides = smartStemOverrides
         isWorking = true
 
         currentTask = Task { [weak self] in
             let plan = await BatchRenamer.plan(
-                urls: urls, template: template, startingCounter: start, caseStyle: style)
+                urls: urls, template: template, startingCounter: start, caseStyle: style,
+                smartStemOverrides: overrides)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
@@ -359,6 +385,32 @@ final class MetadataToolModel {
                 self.isWorking = false
             }
         }
+    }
+
+    func suggestSmartNames() {
+        guard canSuggestSmartNames, let client = assistantClient else { return }
+        let urls = inputURLs
+        error = nil
+        isWorking = true
+        currentTask = Task { [weak self] in
+            let suggested = await SmartNameSuggester.suggestStems(for: urls, using: client)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.smartStemOverrides = suggested
+                self.renameStatusMessage =
+                    suggested.isEmpty
+                    ? "No document text found to suggest names."
+                    : "Suggested smart names for \(suggested.count) \(suggested.count == 1 ? "file" : "files")."
+                self.isWorking = false
+                self.refreshRenamePlan()
+            }
+        }
+    }
+
+    func clearSmartNames() {
+        smartStemOverrides = [:]
+        refreshRenamePlan()
     }
 
     func applyBatchRename() {

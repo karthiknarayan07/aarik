@@ -1,4 +1,5 @@
 import AVFoundation
+import Assistant
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -224,5 +225,22 @@ private func makePDFFixture(at url: URL) throws {
         try BatchRenamer.undo(receipt)
         #expect(try String(contentsOf: a, encoding: .utf8) == "contents-of-a")
         #expect(try String(contentsOf: b, encoding: .utf8) == "contents-of-b")
+    }
+
+    @Test func smartNameSuggesterUsesDocumentTextAndFeedsBatchRenamer() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let txt = dir.appending(path: "IMG_999.txt")
+        try Data("Acme Corp Invoice #420 Total $199".utf8).write(to: txt)
+
+        let fakeClient = ScriptedChatClient(isAvailable: true, reason: .notEnabled) { _ in
+            [.text("2026-11-14_Acme_Invoice_420")]
+        }
+        let suggested = await SmartNameSuggester.suggestStems(for: [txt], using: fakeClient)
+        #expect(suggested[txt.standardizedFileURL.path] == "2026-11-14_Acme_Invoice_420")
+
+        let plan = await BatchRenamer.plan(urls: [txt], template: "{Date}_{Name}", smartStemOverrides: suggested)
+        #expect(plan.first?.proposedName == "2026-11-14_Acme_Invoice_420.txt")
     }
 }

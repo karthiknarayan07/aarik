@@ -23,7 +23,9 @@ private struct CleanerActionContent: View {
     @State private var isConfirmingTrash = false
     @State private var isTargeted = false
 
-    private var isEmpty: Bool { model.targetURLs.isEmpty }
+    private var isEmpty: Bool {
+        model.action == .photosAudit ? false : model.targetURLs.isEmpty
+    }
 
     var body: some View {
         Group {
@@ -85,8 +87,10 @@ private struct CleanerActionContent: View {
 
     private var mainForm: some View {
         Form {
-            locationsSection
-            optionsSection
+            if model.action != .photosAudit {
+                locationsSection
+                optionsSection
+            }
 
             if let summary = model.lastTrashSummary {
                 Section {
@@ -101,14 +105,34 @@ private struct CleanerActionContent: View {
                 }
             }
 
-            if model.action == .duplicates {
+            switch model.action {
+            case .duplicates:
                 duplicatesResultsSection
-            } else {
+            case .clutter:
                 clutterResultsSection
+            case .photosAudit:
+                photosAuditSection
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog(
+            "Move Selected Photos to Recently Deleted?",
+            isPresented: $isConfirmingPhotoDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Move \(model.markedPhotoIDs.count) to Recently Deleted", role: .destructive) {
+                model.moveMarkedPhotosToRecentlyDeleted()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let bytes = ByteCountFormatter.string(fromByteCount: model.markedPhotoTotalBytes, countStyle: .file)
+            Text(
+                "Photos will ask you to confirm moving \(model.markedPhotoIDs.count) items (\(bytes)) to Recently Deleted."
+            )
+        }
     }
+
+    @State private var isConfirmingPhotoDelete = false
 
     private var locationsSection: some View {
         Section("Folders to Scan (\(model.targetURLs.count))") {
@@ -220,12 +244,92 @@ private struct CleanerActionContent: View {
         }
     }
 
+    @ViewBuilder private var photosAuditSection: some View {
+        if model.photosAuthorizationNeeded {
+            Section {
+                ContentUnavailableView(
+                    "Photos Access Needed",
+                    systemImage: "photo.on.rectangle.angled",
+                    description: Text(
+                        "Allow Photos access to audit 4K videos, Live Photo bloat, and RAW photos locally."))
+            }
+        } else if let report = model.photosReport {
+            Section("Library Breakdown (\(report.totalAssetsScanned) items)") {
+                LabeledContent(
+                    "Total Measured Size",
+                    value: ByteCountFormatter.string(fromByteCount: report.totalLibraryBytes, countStyle: .file))
+                LabeledContent(
+                    "Large 4K Videos (\(report.largeVideosCount))",
+                    value: ByteCountFormatter.string(fromByteCount: report.largeVideosBytes, countStyle: .file))
+                LabeledContent(
+                    "Live Photo Paired Videos (\(report.livePhotosCount))",
+                    value: ByteCountFormatter.string(
+                        fromByteCount: report.livePhotoPairedVideoBytes, countStyle: .file))
+                LabeledContent(
+                    "RAW Photos (\(report.rawPhotosCount))",
+                    value: ByteCountFormatter.string(fromByteCount: report.rawPhotosBytes, countStyle: .file))
+            }
+            if !report.findings.isEmpty {
+                Section("Top Space Hogs (\(report.findings.count))") {
+                    ForEach(report.findings.prefix(60)) { item in
+                        let marked = model.markedPhotoIDs.contains(item.id)
+                        Button {
+                            model.togglePhotoMark(id: item.id)
+                        } label: {
+                            HStack {
+                                Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(marked ? .blue : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.fileName).lineLimit(1).truncationMode(.middle)
+                                    Text(
+                                        "\(item.kind.title) · \(item.pixelWidth)×\(item.pixelHeight)"
+                                    )
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file))
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        } else {
+            Section {
+                ContentUnavailableView(
+                    "Audit Your Photos Library",
+                    systemImage: "photo.stack.fill",
+                    description: Text(
+                        "Reads only local metadata to surface large 4K videos, Live Photo video bloat, and RAW files without downloading from iCloud."
+                    )
+                )
+            }
+        }
+    }
+
     @ViewBuilder private var bottomBar: some View {
         HStack {
             if model.isWorking {
                 ProgressView().controlSize(.small)
                 Text("Scanning…").font(.callout).foregroundStyle(.secondary)
                 Spacer()
+            } else if model.action == .photosAudit {
+                Button(model.photosReport == nil ? "Audit Photos" : "Refresh Audit") {
+                    model.startScan()
+                }
+                .buttonStyle(.borderedProminent)
+                Spacer()
+                if !model.markedPhotoIDs.isEmpty {
+                    let bytes = ByteCountFormatter.string(
+                        fromByteCount: model.markedPhotoTotalBytes, countStyle: .file)
+                    Button("Move \(model.markedPhotoIDs.count) to Recently Deleted (\(bytes))…", role: .destructive) {
+                        isConfirmingPhotoDelete = true
+                    }
+                    .buttonStyle(.bordered)
+                }
             } else {
                 Button("Scan") { model.startScan() }
                     .buttonStyle(.borderedProminent)

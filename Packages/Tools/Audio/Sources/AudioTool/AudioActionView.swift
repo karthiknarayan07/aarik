@@ -67,7 +67,8 @@ struct AudioActionContent: View {
         .fileExporter(
             isPresented: $isExportingAudio,
             document: AudioCopyDocument(url: model.result?.fileURL),
-            contentType: model.action == .convert ? model.outputFormat.contentType : .mpeg4Audio,
+            contentType: model.action == .convert
+                ? model.outputFormat.contentType : (model.action == .transcribe ? .movie : .mpeg4Audio),
             defaultFilename: model.result?.fileURL?.deletingPathExtension().lastPathComponent
         ) {
             if case .failure(let failure) = $0, (failure as? CocoaError)?.code != .userCancelled {
@@ -184,6 +185,7 @@ struct AudioActionContent: View {
                             }
                         }
                     }
+                    Toggle("Normalize Loudness", isOn: $model.normalizeLoudness)
                 } header: {
                     Text("Output")
                 } footer: {
@@ -334,6 +336,15 @@ struct AudioResultCard: View {
                     } else if model.isSummarizing {
                         ProgressView().controlSize(.small)
                     }
+                    if let videoURL = result.fileURL {
+                        Button("Save Video…", systemImage: "film", action: saveAudio)
+                            .buttonStyle(.bordered)
+                        ShareLink(item: videoURL) { Label("Share Video", systemImage: "square.and.arrow.up") }
+                            .buttonStyle(.bordered)
+                    } else if model.canBurnSubtitles {
+                        Button("Burn Captions", systemImage: "captions.bubble") { model.burnSubtitlesIntoVideo() }
+                            .buttonStyle(.bordered)
+                    }
                     Spacer()
                     Button("Start Over", systemImage: "arrow.counterclockwise") { model.startOver() }
                         .buttonStyle(.bordered)
@@ -393,7 +404,7 @@ func audioDetail(duration: Double, byteSize: Int64) -> String {
 extension AudioOutputFormat {
     var contentType: UTType {
         switch self {
-        case .m4aAAC, .m4aALAC: .mpeg4Audio
+        case .m4aAAC, .m4aALAC, .m4rRingtone: .mpeg4Audio
         case .wav: .wav
         case .aiff: .aiff
         }

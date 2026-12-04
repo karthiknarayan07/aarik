@@ -332,6 +332,17 @@ private struct MetadataActionContent: View {
             if let status = model.renameStatusMessage {
                 Text(status).font(.caption).foregroundStyle(.green)
             }
+            if model.canSuggestSmartNames {
+                HStack {
+                    Button("Suggest Smart Names", systemImage: "sparkles") {
+                        model.suggestSmartNames()
+                    }
+                    if !model.smartStemOverrides.isEmpty {
+                        Button("Reset to Pattern") { model.clearSmartNames() }
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             if model.lastRenameUndoReceipt != nil {
                 Button("Undo Last Rename") { model.undoLastRename() }
             }
