@@ -5,7 +5,7 @@ import SwiftUI
 /// on the iPhone.
 public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     case lock, unlock, merge, extract, rotate, compress, ocr, organize
-    case split, imagesToPDF, pdfToImages, watermark, redact
+    case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact
 
     public var id: String { rawValue }
 
@@ -22,7 +22,10 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .split: "Split PDF"
         case .imagesToPDF: "Images to PDF"
         case .pdfToImages: "PDF to Images"
+        case .docToPDF: "Docs to PDF"
         case .watermark: "Watermark"
+        case .pageNumbers: "Page Numbers"
+        case .sign: "Sign & Stamp"
         case .redact: "Redact Text"
         }
     }
@@ -40,7 +43,10 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .split: "rectangle.split.2x1.fill"
         case .imagesToPDF: "photo.on.rectangle.angled"
         case .pdfToImages: "photo.stack.fill"
+        case .docToPDF: "doc.richtext.fill"
         case .watermark: "drop.triangle.fill"
+        case .pageNumbers: "number.square.fill"
+        case .sign: "signature"
         case .redact: "eye.slash.fill"
         }
     }
@@ -58,7 +64,10 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .split: .yellow
         case .imagesToPDF: .blue
         case .pdfToImages: .teal
+        case .docToPDF: .indigo
         case .watermark: .purple
+        case .pageNumbers: .blue
+        case .sign: .green
         case .redact: .red
         }
     }
@@ -76,7 +85,10 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .split: "Split a PDF by page count or custom page ranges"
         case .imagesToPDF: "Combine images into one multi-page PDF with Fit, A4 or Letter sizing"
         case .pdfToImages: "Export PDF pages as PNG or JPEG images"
+        case .docToPDF: "Convert Markdown, HTML, RTF or plain text files into clean PDFs"
         case .watermark: "Stamp a translucent diagonal watermark across every page"
+        case .pageNumbers: "Add page numbers or Bates stamps across every page"
+        case .sign: "Sign, initial or date-stamp a PDF locally and flatten it"
         case .redact: "Permanently black out matching text so nothing hidden can be copied"
         }
     }
@@ -93,6 +105,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     var emptyTitle: String {
         switch self {
         case .imagesToPDF: "Choose Images"
+        case .docToPDF: "Choose a Document"
         case .merge: "Choose PDFs"
         default: "Choose a PDF"
         }
@@ -111,7 +124,10 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .split: "Pick a PDF to split into smaller verified PDFs."
         case .imagesToPDF: "Pick one or more images, put them in order and save one PDF."
         case .pdfToImages: "Pick a PDF to render each page as an image."
+        case .docToPDF: "Pick a Markdown, HTML, RTF or text file to turn into a PDF."
         case .watermark: "Pick a PDF and enter watermark text to stamp across each page."
+        case .pageNumbers: "Pick a PDF and configure page numbering or Bates stamp formatting."
+        case .sign: "Pick a PDF, draw or type your signature, and place it on the pages you want."
         case .redact: "Pick a PDF and list words or patterns to permanently erase."
         }
     }
@@ -130,7 +146,10 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .split: "Split PDF"
         case .imagesToPDF: "Make PDF from \(max(documents, 1)) \(documents == 1 ? "Image" : "Images")"
         case .pdfToImages: "Export Images"
+        case .docToPDF: "Convert to PDF"
         case .watermark: "Add Watermark"
+        case .pageNumbers: "Add Page Numbers"
+        case .sign: "Apply Signature"
         case .redact: "Redact PDF"
         }
     }
@@ -149,7 +168,10 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .split: "Split PDFs ready. The original is unchanged."
         case .imagesToPDF: "PDF created from images. The originals are unchanged."
         case .pdfToImages: "Page images ready. The original PDF is unchanged."
+        case .docToPDF: "PDF created from your document. The original is unchanged."
         case .watermark: "Watermarked copy ready. The original is unchanged."
+        case .pageNumbers: "Numbered copy ready. The original is unchanged."
+        case .sign: "Signed copy ready. The original is unchanged."
         case .redact: "Redacted copy verified. Hidden text in redacted areas cannot be recovered."
         }
     }

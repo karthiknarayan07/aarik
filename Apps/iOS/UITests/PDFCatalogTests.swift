@@ -26,7 +26,7 @@ final class PDFCatalogTests: AppTestCase {
 
         let actions = [
             "lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize",
-            "split", "imagesToPDF", "pdfToImages", "watermark", "redact",
+            "split", "imagesToPDF", "pdfToImages", "docToPDF", "watermark", "pageNumbers", "sign", "redact",
         ]
         for id in actions {
             let row = element("pdf.action.\(id)")

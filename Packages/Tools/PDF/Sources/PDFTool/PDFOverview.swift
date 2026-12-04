@@ -116,5 +116,14 @@ struct PDFActionRow: View {
         }
         public func summary() -> some View { EmptyView() }
         public func search(query: String) -> some View { EmptyView() }
+        public func receive(_ inputs: [MediaInput]) {
+            let urls = inputs.compactMap { input -> URL? in
+                if case .file(let url) = input { return url }
+                return nil
+            }
+            guard !urls.isEmpty else { return }
+            let action: PDFAction = urls.count >= 2 ? .merge : .compress
+            workspace.receive(PDFServiceRequest(action: action, urls: urls))
+        }
     }
 #endif

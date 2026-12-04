@@ -25,11 +25,15 @@ struct PDFServiceRequestTests {
 
     @Test func singleFileActionsKeepTheFirstPDF() throws {
         let urls = [URL(filePath: "/tmp/one.pdf"), URL(filePath: "/tmp/two.pdf")]
-        for action in PDFAction.allCases where !action.takesSeveralFiles {
+        for action in PDFAction.allCases where !action.takesSeveralFiles && action != .docToPDF {
             let request = try PDFServiceRequest.make(urls: urls, userData: action.rawValue).get()
             #expect(request.action == action)
             #expect(request.urls == [urls[0]])
         }
+        let docURLs = [URL(filePath: "/tmp/notes.md"), URL(filePath: "/tmp/two.md")]
+        let docReq = try PDFServiceRequest.make(urls: docURLs, userData: PDFAction.docToPDF.rawValue).get()
+        #expect(docReq.action == .docToPDF)
+        #expect(docReq.urls == [docURLs[0]])
     }
 
     @Test func failsWithoutPDFsOrWithAnUnknownAction() {
@@ -82,7 +86,12 @@ struct PDFServiceRequestTests {
                 let entry = try #require(matches.first)
                 let menu = entry["NSMenuItem"] as? [String: String]
                 #expect(menu?["default"] == action.serviceTitle)
-                let expectedTypes = action == .imagesToPDF ? ["public.image"] : ["com.adobe.pdf"]
+                let expectedTypes: [String] =
+                    switch action {
+                    case .imagesToPDF: ["public.image"]
+                    case .docToPDF: ["public.plain-text", "public.rtf", "public.html"]
+                    default: ["com.adobe.pdf"]
+                    }
                 #expect(entry["NSSendFileTypes"] as? [String] == expectedTypes)
                 #expect((entry["NSRequiredContext"] as? [String: Any])?.isEmpty == true)
                 #expect(entry["NSPortName"] as? String == "$(PRODUCT_NAME)")

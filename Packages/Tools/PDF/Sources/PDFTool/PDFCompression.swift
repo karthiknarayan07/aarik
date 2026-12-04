@@ -48,10 +48,16 @@ public enum PDFCompressionPreset: String, CaseIterable, Identifiable, Sendable {
 public struct PDFCompressOptions: Sendable, Equatable {
     public var preset: PDFCompressionPreset
     public var keepSearchableText: Bool
+    public var targetByteSize: Int64?
 
-    public init(preset: PDFCompressionPreset = .balanced, keepSearchableText: Bool = true) {
+    public init(
+        preset: PDFCompressionPreset = .balanced,
+        keepSearchableText: Bool = true,
+        targetByteSize: Int64? = nil
+    ) {
         self.preset = preset
         self.keepSearchableText = keepSearchableText
+        self.targetByteSize = targetByteSize
     }
 }
 
@@ -72,10 +78,78 @@ enum PDFCompressor {
         let total = document.pageCount
         progress(PDFProgress(completed: 0, total: total))
 
-        let auxInfo = PDFMetadataBridge.cgContextAuxiliaryInfo(from: document.documentAttributes)
-        let partial = output.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).partial")
-        defer { try? FileManager.default.removeItem(at: partial) }
+        var candidates: [(dpi: CGFloat, quality: Double)] = [
+            (options.preset.dpi, options.preset.jpegQuality)
+        ]
+        if let target = options.targetByteSize, target > 0 {
+            let fallbacks: [(CGFloat, Double)] = [
+                (120, 0.50),
+                (96, 0.38),
+                (80, 0.28),
+                (72, 0.20),
+            ]
+            for step in fallbacks where step.0 <= options.preset.dpi {
+                if !candidates.contains(where: { $0.dpi == step.0 && $0.quality == step.1 }) {
+                    candidates.append(step)
+                }
+            }
+        }
 
+        var smallestCandidateSize: Int64 = .max
+        for (attemptIndex, candidate) in candidates.enumerated() {
+            try checkpoint()
+            let partial = output.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).partial")
+            defer { try? FileManager.default.removeItem(at: partial) }
+
+            try writeCompressedPDF(
+                document: document,
+                cgDocument: cgDocument,
+                dpi: candidate.dpi,
+                jpegQuality: candidate.quality,
+                keepSearchableText: options.keepSearchableText,
+                to: partial,
+                progress: { value in
+                    if attemptIndex == 0 {
+                        progress(value)
+                    }
+                },
+                checkpoint: checkpoint
+            )
+
+            let outputSize = Int64((try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            smallestCandidateSize = min(smallestCandidateSize, outputSize)
+
+            if let target = options.targetByteSize, target > 0, outputSize > target {
+                if attemptIndex == candidates.count - 1 {
+                    throw PDFError.targetSizeUnreachable(limitBytes: target, actualBytes: smallestCandidateSize)
+                }
+                continue
+            }
+
+            if sourceByteSize > 0, outputSize >= sourceByteSize {
+                throw PDFError.alreadySmall
+            }
+
+            try checkpoint()
+            guard link(partial.path, output.path) == 0 else {
+                throw errno == EEXIST ? PDFError.exists : PDFError.write
+            }
+            return
+        }
+    }
+
+    private static func writeCompressedPDF(
+        document: PDFDocument,
+        cgDocument: CGPDFDocument,
+        dpi: CGFloat,
+        jpegQuality: Double,
+        keepSearchableText: Bool,
+        to partial: URL,
+        progress: @Sendable (PDFProgress) -> Void,
+        checkpoint: () throws -> Void
+    ) throws {
+        let total = document.pageCount
+        let auxInfo = PDFMetadataBridge.cgContextAuxiliaryInfo(from: document.documentAttributes)
         var firstMediaBox = document.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
         guard let pdfContext = CGContext(partial as CFURL, mediaBox: &firstMediaBox, auxInfo as CFDictionary?) else {
             throw PDFError.write
@@ -91,7 +165,8 @@ enum PDFCompressor {
             let mediaBox = pdfPage.bounds(for: .mediaBox)
             let cropBox = pdfPage.bounds(for: .cropBox)
 
-            let jpegImage = try renderCompressedPageImage(cgPage: cgPage, mediaBox: mediaBox, preset: options.preset)
+            let jpegImage = try renderCompressedPageImage(
+                cgPage: cgPage, mediaBox: mediaBox, dpi: dpi, jpegQuality: jpegQuality)
 
             var pageBox = mediaBox
             var pageInfo: [CFString: Any] = [
@@ -105,7 +180,7 @@ enum PDFCompressor {
             pdfContext.beginPDFPage(pageInfo as CFDictionary)
             pdfContext.draw(jpegImage, in: mediaBox)
 
-            if options.keepSearchableText {
+            if keepSearchableText {
                 PDFInvisibleTextLayer.drawExistingText(from: pdfPage, mediaBox: mediaBox, in: pdfContext)
             }
 
@@ -125,7 +200,7 @@ enum PDFCompressor {
                 written.page(at: index)?.rotation = pageRotations[index]
             }
             written.documentAttributes = document.documentAttributes
-            let rotatedPartial = output.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).partial")
+            let rotatedPartial = partial.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).partial")
             defer { try? FileManager.default.removeItem(at: rotatedPartial) }
             guard written.write(to: rotatedPartial) else { throw PDFError.write }
             try FileManager.default.removeItem(at: partial)
@@ -138,24 +213,15 @@ enum PDFCompressor {
         if let reason = PDFVerification.mismatchCompressed(expected: document, actual: check) {
             throw PDFError.verification(reason)
         }
-
-        let outputSize = Int64((try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        if sourceByteSize > 0, outputSize >= sourceByteSize {
-            throw PDFError.alreadySmall
-        }
-
-        try checkpoint()
-        guard link(partial.path, output.path) == 0 else {
-            throw errno == EEXIST ? PDFError.exists : PDFError.write
-        }
     }
 
     private static func renderCompressedPageImage(
         cgPage: CGPDFPage,
         mediaBox: CGRect,
-        preset: PDFCompressionPreset
+        dpi: CGFloat,
+        jpegQuality: Double
     ) throws -> CGImage {
-        let scale = preset.dpi / 72.0
+        let scale = dpi / 72.0
         let rawWidth = max(mediaBox.width * scale, 1)
         let rawHeight = max(mediaBox.height * scale, 1)
         let clampScale = min(1.0, maxRenderDimension / max(rawWidth, rawHeight))
@@ -193,7 +259,7 @@ enum PDFCompressor {
             throw PDFError.write
         }
         let properties: [CFString: Any] = [
-            kCGImageDestinationLossyCompressionQuality: preset.jpegQuality
+            kCGImageDestinationLossyCompressionQuality: jpegQuality
         ]
         CGImageDestinationAddImage(destination, rendered, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw PDFError.write }

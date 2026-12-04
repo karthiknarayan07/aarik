@@ -21,6 +21,8 @@ enum PDFOutputName {
         case .ocr: "Searchable"
         case .organize: "Organized"
         case .watermark: "Watermarked"
+        case .pageNumbers: "Numbered"
+        case .sign: "Signed"
         case .redact: "Redacted"
         }
     }

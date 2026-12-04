@@ -120,11 +120,27 @@ final class PDFToolModel {
     /// Page index to the extra turn in degrees (90, 180 or 270); a page that is back to its start has no entry.
     private(set) var turns: [Int: Int] = [:]
     var compressionPreset: PDFCompressionPreset = .balanced
+    var compressionTargetMB: Double? = nil
     var keepSearchableText = true
     var ocrAccuracy: PDFOCRAccuracy = .accurate
     var watermarkText = "CONFIDENTIAL"
     var watermarkOpacity = 0.28
     var watermarkColor: PDFWatermarkColor = .gray
+    var pageNumberStyle: PDFPageNumberStyle = .pageOfTotal
+    var pageNumberPosition: PDFPageNumberPosition = .bottomCenter
+    var pageNumberStart = 1
+    var pageNumberBatesPrefix = "DOC-"
+    var pageNumberColor: PDFWatermarkColor = .gray
+    var signStrokes: [[PDFNormalizedPoint]] = []
+    var signTypedText = ""
+    var signStampLabel = ""
+    var signIncludeDate = true
+    var signPlacement: PDFStampPlacement = .bottomRight
+    var signPageScope: PDFStampPageScope = .lastPage
+    var signScale = 1.0
+    var flattenUnsupportedCopy = false
+    var docInputURL: URL?
+    var docPageSize: PDFImagePageSize = .letter
     var redactTermsText = ""
     var redactEmails = false
     var redactPhones = false
@@ -165,6 +181,9 @@ final class PDFToolModel {
         self.session = session
         self.consent = consent
         self.thumbnails = thumbnails
+        let sigStore = PDFSignatureStore()
+        self.signStrokes = sigStore.loadStrokes()
+        self.signTypedText = sigStore.loadTypedSignature()
     }
 
     var isWorking: Bool { processingID != nil }
@@ -174,6 +193,13 @@ final class PDFToolModel {
     var document: PDFDocumentItem? { documents.first }
     var pageCount: Int { document?.info?.pageCount ?? 0 }
     var isReading: Bool { documents.contains { $0.info == nil } }
+
+    var hasUnsupportedFeatures: Bool {
+        documents.contains { infoItem in
+            guard let info = infoItem.info else { return false }
+            return !info.isLocked && !info.unsupported.isEmpty
+        }
+    }
 
     /// The reason the chosen files can't be used, if any, in the words the banner shows.
     var blocker: PDFNotice? {
@@ -186,7 +212,7 @@ final class PDFToolModel {
             if !info.isEncrypted && action == .unlock {
                 return PDFNotice(kind: .warning, text: "\(name) has no password to remove.")
             }
-            if !info.unsupported.isEmpty {
+            if !info.unsupported.isEmpty, !flattenUnsupportedCopy {
                 let features = PDFFeature.sentence(info.unsupported)
                 return PDFNotice(
                     kind: .warning, text: "\(name) has \(features) that a copy could lose, so no copy is made.")
@@ -243,9 +269,44 @@ final class PDFToolModel {
             .map { PDFPagePlan(sourceIndex: $0.sourceIndex, rotation: $0.turn) }
     }
 
+    var signOptions: PDFSignOptions {
+        PDFSignOptions(
+            strokes: signStrokes,
+            typedSignature: signTypedText,
+            stampLabel: signStampLabel,
+            includeDate: signIncludeDate,
+            placement: signPlacement,
+            pageScope: signPageScope,
+            scale: signScale
+        )
+    }
+
+    var pageNumberOptions: PDFPageNumberOptions {
+        PDFPageNumberOptions(
+            style: pageNumberStyle,
+            position: pageNumberPosition,
+            startNumber: pageNumberStart,
+            batesPrefix: pageNumberBatesPrefix,
+            color: pageNumberColor
+        )
+    }
+
+    func saveLocalSignature() {
+        let store = PDFSignatureStore()
+        store.saveStrokes(signStrokes)
+        store.saveTypedSignature(signTypedText)
+    }
+
+    func clearSignatureCanvas() {
+        signStrokes = []
+    }
+
     var canStart: Bool {
         if action == .imagesToPDF {
             return !imageInputs.isEmpty && !isWorking && result == nil
+        }
+        if action == .docToPDF {
+            return docInputURL != nil && !isWorking && result == nil
         }
         guard
             PDFCopyPolicy.canStart(
@@ -255,16 +316,17 @@ final class PDFToolModel {
         switch action {
         case .lock: return passwordIsAllowed && password == confirmation
         case .unlock: return !password.isEmpty
-        case .merge, .compress, .ocr, .pdfToImages: return true
+        case .merge, .compress, .ocr, .pdfToImages, .pageNumbers: return true
         case .extract: return !selection.isEmpty
         case .rotate: return !turns.isEmpty
         case .organize: return keptOrganizedCount > 0 && hasOrganizeChanges
         case .watermark: return !watermarkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .sign: return signOptions.hasSignatureContent
         case .redact: return redactionOptions.hasAnyRule
         case .split:
             return splitEveryPagesMode
                 ? splitEveryNPages >= 1 : !splitRangesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .imagesToPDF: return true
+        case .imagesToPDF, .docToPDF: return true
         }
     }
 
@@ -288,9 +350,16 @@ final class PDFToolModel {
             }
             return
         }
+        if action == .docToPDF {
+            guard let doc = urls.first(where: PDFDocumentConverter.isSupportedDocument) else { return }
+            error = nil
+            docInputURL = doc
+            return
+        }
         let pdfs = urls.filter { $0.pathExtension.lowercased() == "pdf" }
         guard !pdfs.isEmpty else { return }
         error = nil
+        flattenUnsupportedCopy = false
         if !action.takesSeveralFiles { removeAll() }
         for url in (action.takesSeveralFiles ? pdfs : [pdfs[0]]) {
             let item = PDFDocumentItem(id: UUID(), url: url)
@@ -360,6 +429,8 @@ final class PDFToolModel {
         for item in documents { forget(item) }
         documents = []
         imageInputs = []
+        docInputURL = nil
+        flattenUnsupportedCopy = false
         selection.clear()
         turns = [:]
         organizedSlots = []
@@ -670,7 +741,7 @@ final class PDFToolModel {
             Task { @MainActor in self?.advance(to: value) }
         }
 
-        if action == .imagesToPDF || action == .split || action == .pdfToImages {
+        if action == .imagesToPDF || action == .split || action == .pdfToImages || action == .docToPDF {
             startWorkbenchAction(report: report)
             return
         }
@@ -683,19 +754,28 @@ final class PDFToolModel {
         case .extract: operation = .extract(pages: selection.ordered)
         case .rotate: operation = .rotate(turns)
         case .compress:
-            operation = .compress(PDFCompressOptions(preset: compressionPreset, keepSearchableText: keepSearchableText))
+            let targetBytes = compressionTargetMB.map { Int64(($0 * 1_000_000).rounded()) }
+            operation = .compress(
+                PDFCompressOptions(
+                    preset: compressionPreset, keepSearchableText: keepSearchableText, targetByteSize: targetBytes))
         case .ocr: operation = .ocr(ocrAccuracy)
         case .organize: operation = .organize(organizedPlan)
         case .watermark:
             operation = .watermark(
                 PDFWatermarkOptions(
                     text: watermarkText, opacity: watermarkOpacity, color: watermarkColor))
+        case .pageNumbers:
+            operation = .pageNumbers(pageNumberOptions)
+        case .sign:
+            saveLocalSignature()
+            operation = .sign(signOptions)
         case .redact:
             operation = .redact(redactionOptions)
-        case .split, .imagesToPDF, .pdfToImages:
+        case .split, .imagesToPDF, .pdfToImages, .docToPDF:
             preconditionFailure("Handled above")
         }
         let inputs = documents.map(\.url)
+        let flatten = flattenUnsupportedCopy
         let sourcePages = document?.info?.pageCount
         let sourceBytes = document?.info?.byteSize
         let trackCompressionSize = action == .compress
@@ -721,7 +801,8 @@ final class PDFToolModel {
                         defer { for input in staged { try? FileManager.default.removeItem(at: input) } }
                         let sourceDigests = try staged.map { try PDFReplacement.digest($0) }
                         let outcome = try PDFProcessor.runWithOutcome(
-                            inputs: staged, output: destination, operation: operation, progress: report)
+                            inputs: staged, output: destination, operation: operation,
+                            flattenUnsupported: flatten, progress: report)
                         let info = try? PDFDocumentInspector.info(at: destination)
                         let size = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                         let pages = (info?.isLocked ?? true) ? sourcePages : info?.pageCount
@@ -767,7 +848,10 @@ final class PDFToolModel {
         let currentAction = action
         let imageURLs = imageInputs
         let pageSize = imagePageSize
+        let docInput = docInputURL
+        let docSize = docPageSize
         let sourceURL = documents.first?.url
+        let flatten = flattenUnsupportedCopy
         let splitMode: PDFSplitMode =
             splitEveryPagesMode
             ? .everyNPages(max(1, splitEveryNPages)) : .customRanges(splitRangesText)
@@ -803,6 +887,27 @@ final class PDFToolModel {
                             worker.cancel()
                         }
 
+                    case .docToPDF:
+                        guard let docURL = docInput else { throw PDFError.invalidInput }
+                        let stem = PDFOutputName.sanitizedStem(docURL.deletingPathExtension().lastPathComponent)
+                        let destination = try await session.makeOutput(named: "\(stem).pdf")
+                        singleOutput = destination
+                        let worker = Task.detached(priority: .userInitiated) { () -> PDFResult in
+                            let accessed = docURL.startAccessingSecurityScopedResource()
+                            defer { if accessed { docURL.stopAccessingSecurityScopedResource() } }
+                            try PDFDocumentConverter.convert(
+                                input: docURL, output: destination, pageSize: docSize, progress: report)
+                            let info = try? PDFDocumentInspector.info(at: destination)
+                            let size = Int64(
+                                (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                            return PDFResult(url: destination, pageCount: info?.pageCount, byteSize: size)
+                        }
+                        finished = try await withTaskCancellationHandler {
+                            try await worker.value
+                        } onCancel: {
+                            worker.cancel()
+                        }
+
                     case .split, .pdfToImages:
                         guard let inputURL = sourceURL else { throw PDFError.invalidInput }
                         let dir = URL.temporaryDirectory.appending(
@@ -814,7 +919,8 @@ final class PDFToolModel {
                             let outputs: [URL] =
                                 if currentAction == .split {
                                     try PDFSplitter.split(
-                                        input: inputURL, outputDirectory: dir, mode: splitMode, progress: report)
+                                        input: inputURL, outputDirectory: dir, mode: splitMode,
+                                        flattenUnsupported: flatten, progress: report)
                                 } else {
                                     try PDFImageConverter.pdfToImages(
                                         input: inputURL, outputDirectory: dir, format: imageFormat, dpi: dpi,
@@ -942,7 +1048,10 @@ final class PDFToolModel {
         case .split: return "Splitting part \(step) of \(progress.total)"
         case .imagesToPDF: return "Adding image \(step) of \(progress.total)"
         case .pdfToImages: return "Rendering page \(step) of \(progress.total)"
+        case .docToPDF: return "Converting document…"
         case .watermark: return "Watermarking page \(step) of \(progress.total)"
+        case .pageNumbers: return "Numbering page \(step) of \(progress.total)"
+        case .sign: return "Signing page \(step) of \(progress.total)"
         case .redact: return "Redacting page \(step) of \(progress.total)"
         default: return "Page \(step) of \(progress.total)"
         }

@@ -28,7 +28,12 @@ struct PDFActionContent: View {
     @State private var previewURL: URL?
 
     private var isEmpty: Bool {
-        let noInputs = model.action == .imagesToPDF ? model.imageInputs.isEmpty : model.documents.isEmpty
+        let noInputs: Bool
+        switch model.action {
+        case .imagesToPDF: noInputs = model.imageInputs.isEmpty
+        case .docToPDF: noInputs = model.docInputURL == nil
+        default: noInputs = model.documents.isEmpty
+        }
         return noInputs && model.result == nil
     }
 
@@ -60,7 +65,7 @@ struct PDFActionContent: View {
         .toolbar { toolbar }
         .fileImporter(
             isPresented: $isImporting,
-            allowedContentTypes: model.action == .imagesToPDF ? [.image] : [.pdf],
+            allowedContentTypes: allowedImportTypes,
             allowsMultipleSelection: model.action.takesSeveralFiles
         ) {
             switch $0 {
@@ -147,13 +152,55 @@ struct PDFActionContent: View {
         case .split: splitForm
         case .imagesToPDF: imagesToPDFList
         case .pdfToImages: pdfToImagesForm
+        case .docToPDF: docToPDFForm
         case .watermark: watermarkForm
+        case .pageNumbers: pageNumbersForm
+        case .sign: signForm
         case .redact: redactForm
         }
     }
 
+    private var allowedImportTypes: [UTType] {
+        switch model.action {
+        case .imagesToPDF:
+            return [.image]
+        case .docToPDF:
+            var types: [UTType] = [.plainText, .rtf, .html]
+            if let md = UTType(filenameExtension: "md") { types.append(md) }
+            return types
+        default:
+            return [.pdf]
+        }
+    }
+
     @ViewBuilder private var noticeRow: some View {
-        if let notice = model.notice { PDFNoticeBanner(notice: notice) }
+        VStack(alignment: .leading, spacing: 8) {
+            if let notice = model.notice {
+                PDFNoticeBanner(notice: notice)
+            }
+            if model.hasUnsupportedFeatures, !model.documents.contains(where: { $0.info?.isLocked == true }) {
+                if model.flattenUnsupportedCopy {
+                    HStack {
+                        Label(
+                            "Interactive forms, links or bookmarks will be flattened into static pages.",
+                            systemImage: "square.stack.3d.up.fill"
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Revert") { model.flattenUnsupportedCopy = false }
+                            .font(.footnote)
+                    }
+                    .padding(10)
+                    .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 10))
+                } else if model.action != .unlock {
+                    Button("Flatten Copy to Proceed") {
+                        model.flattenUnsupportedCopy = true
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var header: some View {
@@ -163,7 +210,7 @@ struct PDFActionContent: View {
     private var passwordForm: some View {
         Form {
             Section { header }
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
             }
             Section {
@@ -221,7 +268,7 @@ struct PDFActionContent: View {
 
     private var mergeList: some View {
         List {
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 noticeRow.listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             Section {
@@ -251,7 +298,7 @@ struct PDFActionContent: View {
     private var compressForm: some View {
         Form {
             Section { header }
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
             }
             Section {
@@ -265,6 +312,12 @@ struct PDFActionContent: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Keep Existing Searchable Text", isOn: $model.keepSearchableText)
+                Picker("Target Size Limit", selection: $model.compressionTargetMB) {
+                    Text("No Limit").tag(Double?.none)
+                    Text("Under 2 MB").tag(Double?.some(2.0))
+                    Text("Under 5 MB").tag(Double?.some(5.0))
+                    Text("Under 10 MB").tag(Double?.some(10.0))
+                }
             } header: {
                 Text("Compression")
             } footer: {
@@ -278,7 +331,7 @@ struct PDFActionContent: View {
     private var ocrForm: some View {
         Form {
             Section { header }
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
             }
             Section {
@@ -485,7 +538,7 @@ struct PDFActionContent: View {
     private var splitForm: some View {
         Form {
             Section { header }
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
             }
             Section("Split Method") {
@@ -507,7 +560,7 @@ struct PDFActionContent: View {
 
     private var imagesToPDFList: some View {
         List {
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 noticeRow.listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             Section {
@@ -547,7 +600,7 @@ struct PDFActionContent: View {
     private var pdfToImagesForm: some View {
         Form {
             Section { header }
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
             }
             Section("Export Settings") {
@@ -571,7 +624,7 @@ struct PDFActionContent: View {
     private var watermarkForm: some View {
         Form {
             Section { header }
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
             }
             Section("Watermark") {
@@ -597,7 +650,7 @@ struct PDFActionContent: View {
     private var redactForm: some View {
         Form {
             Section { header }
-            if model.notice != nil {
+            if model.notice != nil || model.hasUnsupportedFeatures {
                 Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
             }
             Section("Words or Phrases to Redact") {
@@ -617,6 +670,114 @@ struct PDFActionContent: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var docToPDFForm: some View {
+        Form {
+            if let docURL = model.docInputURL {
+                Section("Selected Document") {
+                    HStack {
+                        Label(docURL.lastPathComponent, systemImage: "doc.text.fill")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button("Choose Another…") { isImporting = true }
+                    }
+                }
+            }
+            Section("Page Sizing") {
+                Picker("Paper Size", selection: $model.docPageSize) {
+                    Text("US Letter").tag(PDFImagePageSize.letter)
+                    Text("A4").tag(PDFImagePageSize.a4)
+                }
+                .pickerStyle(.segmented)
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var pageNumbersForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil || model.hasUnsupportedFeatures {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section("Numbering Format") {
+                Picker("Style", selection: $model.pageNumberStyle) {
+                    ForEach(PDFPageNumberStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if model.pageNumberStyle == .bates {
+                    TextField("Bates Prefix", text: $model.pageNumberBatesPrefix)
+                }
+                Stepper("Start at: \(model.pageNumberStart)", value: $model.pageNumberStart, in: 0...99_999)
+            }
+            Section("Placement & Style") {
+                Picker("Position", selection: $model.pageNumberPosition) {
+                    ForEach(PDFPageNumberPosition.allCases) { pos in
+                        Text(pos.title).tag(pos)
+                    }
+                }
+                Picker("Ink Color", selection: $model.pageNumberColor) {
+                    ForEach(PDFWatermarkColor.allCases) { color in
+                        Text(color.title).tag(color)
+                    }
+                }
+            }
+            Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var signForm: some View {
+        Form {
+            Section { header }
+            if model.notice != nil || model.hasUnsupportedFeatures {
+                Section { noticeRow }.listRowBackground(Color.clear).listRowInsets(.init())
+            }
+            Section("Draw Signature") {
+                PDFSignaturePad(strokes: $model.signStrokes)
+                    .frame(height: 130)
+                HStack {
+                    Button("Clear Drawing") { model.clearSignatureCanvas() }
+                        .disabled(model.signStrokes.isEmpty)
+                    Spacer()
+                    Button("Save Locally") { model.saveLocalSignature() }
+                }
+            }
+            Section("Or Type Signature & Details") {
+                TextField("Typed Name (used when drawing is empty)", text: $model.signTypedText)
+                TextField("Optional Initials / Label", text: $model.signStampLabel)
+                Toggle("Include Today’s Date", isOn: $model.signIncludeDate)
+            }
+            Section("Placement") {
+                Picker("Pages", selection: $model.signPageScope) {
+                    ForEach(PDFStampPageScope.allCases) { scope in
+                        Text(scope.title).tag(scope)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Picker("Corner", selection: $model.signPlacement) {
+                    ForEach(PDFStampPlacement.allCases) { place in
+                        Text(place.title).tag(place)
+                    }
+                }
+                HStack {
+                    Text("Size")
+                    Slider(value: $model.signScale, in: 0.6...1.6, step: 0.1)
+                }
+            }
+            Section {
+                Text("Signatures are flattened into static PDF graphics and saved only on this device.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
         }

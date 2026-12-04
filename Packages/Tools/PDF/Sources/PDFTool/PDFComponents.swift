@@ -504,3 +504,57 @@ struct PDFProgressBar: View {
         .accessibilityIdentifier("pdf.progress")
     }
 }
+
+/// Interactive drawing canvas capturing normalized signature strokes.
+struct PDFSignaturePad: View {
+    @Binding var strokes: [[PDFNormalizedPoint]]
+    @State private var activeStroke: [PDFNormalizedPoint] = []
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(.background)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(.quaternary, lineWidth: 1)
+                    )
+                if strokes.isEmpty && activeStroke.isEmpty {
+                    Text("Sign here")
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                }
+                Canvas { context, size in
+                    let all = strokes + (activeStroke.isEmpty ? [] : [activeStroke])
+                    for stroke in all where stroke.count >= 2 {
+                        var path = Path()
+                        if let first = stroke.first {
+                            path.move(to: CGPoint(x: first.x * size.width, y: first.y * size.height))
+                        }
+                        for pt in stroke.dropFirst() {
+                            path.addLine(to: CGPoint(x: pt.x * size.width, y: pt.y * size.height))
+                        }
+                        context.stroke(
+                            path, with: .color(.primary),
+                            style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                    }
+                }
+            }
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let w = max(geo.size.width, 1)
+                        let h = max(geo.size.height, 1)
+                        activeStroke.append(PDFNormalizedPoint(x: value.location.x / w, y: value.location.y / h))
+                    }
+                    .onEnded { _ in
+                        if activeStroke.count >= 2 {
+                            strokes.append(activeStroke)
+                        }
+                        activeStroke = []
+                    }
+            )
+        }
+    }
+}

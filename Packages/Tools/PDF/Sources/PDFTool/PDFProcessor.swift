@@ -26,6 +26,8 @@ public enum PDFOperation: Sendable {
     /// Ordered sequence of pages to keep, each with an optional clockwise extra turn in degrees (multiple of 90).
     case organize([PDFPagePlan])
     case watermark(PDFWatermarkOptions)
+    case pageNumbers(PDFPageNumberOptions)
+    case sign(PDFSignOptions)
     case redact(PDFRedactionOptions)
 }
 
@@ -84,6 +86,7 @@ extension PDFOperation {
 
 public enum PDFError: LocalizedError, Equatable {
     case invalidInput, password, passwordRequirements, permission, pages, write, exists, alreadySmall
+    case targetSizeUnreachable(limitBytes: Int64, actualBytes: Int64)
     case unsupported([PDFFeature])
     case verification(String)
 
@@ -99,6 +102,8 @@ public enum PDFError: LocalizedError, Equatable {
         case .write: "The PDF could not be saved."
         case .exists: "A file already exists at the destination."
         case .alreadySmall: "This PDF is already smaller than a compressed copy would be."
+        case .targetSizeUnreachable(let limitBytes, let actualBytes):
+            "Could not shrink under \(limitBytes.formatted(.byteCount(style: .file))) (smallest reached \(actualBytes.formatted(.byteCount(style: .file))))."
         case .verification(let reason): "The saved PDF could not be verified (\(reason))."
         }
     }
@@ -106,33 +111,56 @@ public enum PDFError: LocalizedError, Equatable {
 
 public enum PDFProcessor {
     public static func run(
-        inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void = { _ in }
+        inputs: [URL],
+        output: URL,
+        operation: PDFOperation,
+        flattenUnsupported: Bool = false,
+        progress: @Sendable (PDFProgress) -> Void = { _ in }
     ) throws {
-        _ = try runWithOutcome(inputs: inputs, output: output, operation: operation, progress: progress) {
+        _ = try runWithOutcome(
+            inputs: inputs, output: output, operation: operation, flattenUnsupported: flattenUnsupported,
+            progress: progress
+        ) {
             try Task.checkCancellation()
         }
     }
 
     @discardableResult
     public static func runWithOutcome(
-        inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void = { _ in }
+        inputs: [URL],
+        output: URL,
+        operation: PDFOperation,
+        flattenUnsupported: Bool = false,
+        progress: @Sendable (PDFProgress) -> Void = { _ in }
     ) throws -> PDFProcessorOutcome {
-        try runWithOutcome(inputs: inputs, output: output, operation: operation, progress: progress) {
+        try runWithOutcome(
+            inputs: inputs, output: output, operation: operation, flattenUnsupported: flattenUnsupported,
+            progress: progress
+        ) {
             try Task.checkCancellation()
         }
     }
 
     static func run(
-        inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void,
+        inputs: [URL],
+        output: URL,
+        operation: PDFOperation,
+        flattenUnsupported: Bool = false,
+        progress: @Sendable (PDFProgress) -> Void,
         checkpoint: () throws -> Void
     ) throws {
         _ = try runWithOutcome(
-            inputs: inputs, output: output, operation: operation, progress: progress, checkpoint: checkpoint)
+            inputs: inputs, output: output, operation: operation, flattenUnsupported: flattenUnsupported,
+            progress: progress, checkpoint: checkpoint)
     }
 
     @discardableResult
     static func runWithOutcome(
-        inputs: [URL], output: URL, operation: PDFOperation, progress: @Sendable (PDFProgress) -> Void,
+        inputs: [URL],
+        output: URL,
+        operation: PDFOperation,
+        flattenUnsupported: Bool = false,
+        progress: @Sendable (PDFProgress) -> Void,
         checkpoint: () throws -> Void
     ) throws -> PDFProcessorOutcome {
         try checkpoint()
@@ -158,9 +186,15 @@ public enum PDFProcessor {
                 throw PDFError.permission
             }
             guard document.pageCount > 0 else { throw PDFError.invalidInput }
-            // Forms, annotations and outlines can be lost or invalidated by a rewrite.
+            // Forms, annotations and outlines can be lost or invalidated by a rewrite unless explicitly flattened.
             let unsupported = PDFStructuralSafety.unsupportedFeatures(document)
-            guard unsupported.isEmpty else { throw PDFError.unsupported(unsupported) }
+            if !unsupported.isEmpty {
+                if flattenUnsupported {
+                    documents.append(try PDFFlattener.flatten(document, checkpoint: checkpoint))
+                    continue
+                }
+                throw PDFError.unsupported(unsupported)
+            }
             documents.append(document)
         }
 
@@ -178,6 +212,16 @@ public enum PDFProcessor {
             return PDFProcessorOutcome(extractedText: text)
         case .watermark(let options):
             try PDFWatermarker.apply(
+                document: documents[0], output: output, options: options, progress: progress,
+                checkpoint: checkpoint)
+            return PDFProcessorOutcome()
+        case .pageNumbers(let options):
+            try PDFPageNumberer.apply(
+                document: documents[0], output: output, options: options, progress: progress,
+                checkpoint: checkpoint)
+            return PDFProcessorOutcome()
+        case .sign(let options):
+            try PDFSigner.apply(
                 document: documents[0], output: output, options: options, progress: progress,
                 checkpoint: checkpoint)
             return PDFProcessorOutcome()
@@ -245,7 +289,7 @@ public enum PDFProcessor {
         case .protect:
             result = documents[0]
             progress(PDFProgress(completed: 0, total: 1))
-        case .compress, .ocr, .watermark, .redact:
+        case .compress, .ocr, .watermark, .pageNumbers, .sign, .redact:
             preconditionFailure("Handled above")
         }
         var options: [PDFDocumentWriteOption: Any] = [:]

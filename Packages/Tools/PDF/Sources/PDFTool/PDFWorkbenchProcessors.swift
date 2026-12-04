@@ -410,6 +410,7 @@ public enum PDFSplitter {
         input: URL,
         outputDirectory: URL,
         mode: PDFSplitMode,
+        flattenUnsupported: Bool = false,
         progress: @Sendable (PDFProgress) -> Void = { _ in },
         checkpoint: () throws -> Void = { try Task.checkCancellation() }
     ) throws -> [URL] {
@@ -426,8 +427,8 @@ public enum PDFSplitter {
             let suffix = PDFOutputName.extractSuffix(chunk)
             let chunkURL = outputDirectory.appending(path: "\(stem) (\(suffix) · Part \(index + 1)).pdf")
             try PDFProcessor.run(
-                inputs: [input], output: chunkURL, operation: .extract(pages: chunk), progress: { _ in },
-                checkpoint: checkpoint)
+                inputs: [input], output: chunkURL, operation: .extract(pages: chunk),
+                flattenUnsupported: flattenUnsupported, progress: { _ in }, checkpoint: checkpoint)
             outputs.append(chunkURL)
             progress(PDFProgress(completed: index + 1, total: chunks.count))
         }

@@ -34,6 +34,11 @@ public struct PDFServiceRequest: Equatable, Sendable {
             guard !images.isEmpty else { return .failure(.noPDFs) }
             return .success(PDFServiceRequest(action: action, urls: images))
         }
+        if action == .docToPDF {
+            let docs = documents(in: urls)
+            guard !docs.isEmpty else { return .failure(.noPDFs) }
+            return .success(PDFServiceRequest(action: action, urls: [docs[0]]))
+        }
         let pdfs = pdfs(in: urls)
         guard !pdfs.isEmpty else { return .failure(.noPDFs) }
         return .success(PDFServiceRequest(action: action, urls: action.takesSeveralFiles ? pdfs : [pdfs[0]]))
@@ -46,6 +51,16 @@ public struct PDFServiceRequest: Equatable, Sendable {
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
             if values?.isDirectory == true || values?.isPackage == true { return false }
             return PDFImageConverter.isSupportedImage(url)
+        }
+    }
+
+    /// The file URLs among `urls` that are supported text/Markdown/HTML/RTF files, in order.
+    public static func documents(in urls: [URL]) -> [URL] {
+        urls.filter { url in
+            guard url.isFileURL else { return false }
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            if values?.isDirectory == true || values?.isPackage == true { return false }
+            return PDFDocumentConverter.isSupportedDocument(url)
         }
     }
 
@@ -76,7 +91,10 @@ extension PDFAction {
         case .split: "Split PDF"
         case .imagesToPDF: "Images to PDF"
         case .pdfToImages: "Export PDF Pages as Images"
+        case .docToPDF: "Convert Document to PDF"
         case .watermark: "Watermark PDF"
+        case .pageNumbers: "Number PDF Pages"
+        case .sign: "Sign PDF"
         case .redact: "Redact PDF"
         }
     }

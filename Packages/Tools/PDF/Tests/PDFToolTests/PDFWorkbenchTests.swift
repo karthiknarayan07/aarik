@@ -161,4 +161,134 @@ private func makePNG(at url: URL, width: Int, height: Int) throws {
             #expect(CGImageSourceGetCount(source) == 1)
         }
     }
+
+    @Test func pageNumbersAndBatesStampPreservePagesAndWriteLabels() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let input = dir.appending(path: "packet.pdf")
+        let output = dir.appending(path: "bates.pdf")
+        try makeTextPDF(at: input, pageTexts: ["First", "Second", "Third"])
+
+        try PDFProcessor.run(
+            inputs: [input],
+            output: output,
+            operation: .pageNumbers(
+                PDFPageNumberOptions(
+                    style: .bates, position: .bottomRight, startNumber: 10, batesPrefix: "EX-", batesDigits: 4)))
+
+        let doc = try #require(PDFDocument(url: output))
+        #expect(doc.pageCount == 3)
+        #expect(doc.page(at: 0)?.string?.contains("EX-0010") == true)
+        #expect(doc.page(at: 2)?.string?.contains("EX-0012") == true)
+    }
+
+    @Test func signerAppliesVectorAndTypedSignaturesAcrossSelectedPages() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let input = dir.appending(path: "agreement.pdf")
+        let output = dir.appending(path: "signed.pdf")
+        try makeTextPDF(at: input, pageTexts: ["Terms", "Signature Block"])
+
+        let strokes = [
+            [PDFNormalizedPoint(x: 0.1, y: 0.5), PDFNormalizedPoint(x: 0.9, y: 0.4)],
+            [PDFNormalizedPoint(x: 0.2, y: 0.7), PDFNormalizedPoint(x: 0.8, y: 0.6)],
+        ]
+        try PDFProcessor.run(
+            inputs: [input],
+            output: output,
+            operation: .sign(
+                PDFSignOptions(
+                    strokes: strokes,
+                    stampLabel: "Approved",
+                    includeDate: true,
+                    dateText: "Dec 4, 2026",
+                    placement: .bottomRight,
+                    pageScope: .lastPage)))
+
+        let signed = try #require(PDFDocument(url: output))
+        #expect(signed.pageCount == 2)
+        #expect(signed.page(at: 0)?.string?.contains("Approved") == false)
+        #expect(signed.page(at: 1)?.string?.contains("Approved") == true)
+        #expect(PDFStructuralSafety.unsupportedFeatures(signed).isEmpty)
+    }
+
+    @Test func flattenUnsupportedAllowsAnnotatedPDFToBeProcessedCleanly() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let input = dir.appending(path: "annotated.pdf")
+        try makeTextPDF(at: input, pageTexts: ["Annotated Page"])
+        let doc = try #require(PDFDocument(url: input))
+        let note = PDFAnnotation(
+            bounds: CGRect(x: 40, y: 40, width: 100, height: 30), forType: .text, withProperties: nil)
+        note.contents = "Review note"
+        doc.page(at: 0)?.addAnnotation(note)
+        #expect(doc.write(to: input))
+
+        let strictOutput = dir.appending(path: "strict.pdf")
+        #expect(throws: PDFError.unsupported([.comments])) {
+            try PDFProcessor.run(
+                inputs: [input], output: strictOutput,
+                operation: .watermark(PDFWatermarkOptions(text: "FINAL")))
+        }
+
+        let flattenedOutput = dir.appending(path: "flattened.pdf")
+        try PDFProcessor.run(
+            inputs: [input], output: flattenedOutput,
+            operation: .watermark(PDFWatermarkOptions(text: "FINAL")),
+            flattenUnsupported: true)
+
+        let result = try #require(PDFDocument(url: flattenedOutput))
+        #expect(result.pageCount == 1)
+        #expect(PDFStructuralSafety.unsupportedFeatures(result).isEmpty)
+    }
+
+    @Test func documentConverterHandlesMarkdownAndHTML() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let md = dir.appending(path: "readme.md")
+        try Data("# Project Notes\n\n- Item one\n- Item two\n\nParagraph text.".utf8).write(to: md)
+        let mdPDF = dir.appending(path: "readme.pdf")
+        try PDFDocumentConverter.convert(input: md, output: mdPDF, pageSize: .a4)
+        let mdDoc = try #require(PDFDocument(url: mdPDF))
+        #expect(mdDoc.pageCount >= 1)
+        #expect(mdDoc.page(at: 0)?.string?.contains("Project Notes") == true)
+
+        let html = dir.appending(path: "page.html")
+        try Data("<html><body><h1>Invoice</h1><p>Total: $42.00</p><script>alert(1)</script></body></html>".utf8)
+            .write(to: html)
+        let htmlPDF = dir.appending(path: "page.pdf")
+        try PDFDocumentConverter.convert(input: html, output: htmlPDF, pageSize: .letter)
+        let htmlDoc = try #require(PDFDocument(url: htmlPDF))
+        #expect(htmlDoc.pageCount >= 1)
+        let text = htmlDoc.page(at: 0)?.string ?? ""
+        #expect(text.contains("Invoice"))
+        #expect(!text.contains("alert(1)"))
+    }
+
+    @Test func compressionReportsUnreachableWhenTargetIsImpossiblySmall() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let input = dir.appending(path: "sample.pdf")
+        let output = dir.appending(path: "tiny.pdf")
+        try makeTextPDF(at: input, pageTexts: ["Page one content with text"])
+
+        #expect(throws: PDFError.targetSizeUnreachable(limitBytes: 10, actualBytes: 0)) {
+            do {
+                try PDFProcessor.run(
+                    inputs: [input],
+                    output: output,
+                    operation: .compress(PDFCompressOptions(preset: .smaller, targetByteSize: 10)))
+            } catch let err as PDFError {
+                if case .targetSizeUnreachable(let limit, _) = err {
+                    throw PDFError.targetSizeUnreachable(limitBytes: limit, actualBytes: 0)
+                }
+                throw err
+            }
+        }
+    }
 }
