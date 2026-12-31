@@ -25,6 +25,8 @@ final class IOSShell {
     let scenes: [AnyIOSToolScene]
     /// On-device application support directory storing queues and local workspace state.
     let storageDirectory: URL
+    /// Single root file importer host avoiding iOS SwiftUI sibling `.fileImporter` collisions.
+    let fileImporter = FileImporterCoordinator()
     /// Tracks pinned favorite tools and recently opened tool pages across the Browse launchpad.
     let toolUsage: ToolUsageStore
     /// Controls which optional tools are enabled across Browse and Search without deleting their settings.
@@ -55,6 +57,7 @@ final class IOSShell {
     private let widgetSync = WidgetSync()
     @ObservationIgnored private var stagedObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var quickLaunchObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var memoryWarningObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var recordedJobIDs: Set<UUID> = []
     @ObservationIgnored private var hasSeededRecordedJobs = false
 
@@ -74,6 +77,7 @@ final class IOSShell {
                 defaults.set(false, forKey: IOSOnboarding.completedKey)
             }
         #endif
+        _ = SettingsMigrationRunner.run(in: defaults)
         // On iOS a run starts only when the person starts it: it holds a Live Activity and background time.
         // The Mac's auto-start setting, if an earlier build stored one, doesn't apply.
         defaults.removeObject(forKey: SettingsStore.Keys.autoStartQueue)
@@ -118,6 +122,13 @@ final class IOSShell {
         services.observeJobs { [weak self] jobs in
             self?.recordCompletedJobs(jobs)
         }
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            AppMemoryPressureBus.postLowMemory()
+        }
 
         var host = ConvertHost()
         host.open = { urls in
@@ -152,6 +163,7 @@ final class IOSShell {
         liveActivity.start()
         observeStagedHandoffs()
         observeQuickLaunchNotifications()
+        startStagingDirectoryWatch()
         consumeQuickLaunchRoute()
         pickUpStaged()
         let args = ProcessInfo.processInfo.arguments
@@ -170,6 +182,25 @@ final class IOSShell {
         highlightsTracker.markSeen(version: AppInfo.version)
         isShowingSettings = false
         isShowingWhatsNew = true
+    }
+
+    /// Builds a privacy-redacted offline diagnostics report for sharing or copying in Settings.
+    func buildDiagnosticsReport(redactUserPaths: Bool = true) async -> String {
+        let errors = await services.errorLog.entries()
+        let activities = services.activityLog.entries
+        let enabledIDs = visibleScenes.map(\.id)
+        let disabledIDs = scenes.map(\.id).filter { !toolAvailability.isEnabled($0) }
+        let osLines = await Task.detached(priority: .utility) {
+            DiagnosticsExporter.collectRecentOSLogLines()
+        }.value
+        let snapshot = DiagnosticsSnapshot(
+            enabledToolIDs: enabledIDs,
+            disabledToolIDs: disabledIDs,
+            recentErrors: errors,
+            recentActivities: activities,
+            osLogLines: osLines
+        )
+        return DiagnosticsExporter.renderReport(snapshot, redactUserPaths: redactUserPaths)
     }
 
     /// Re-reads in-memory stores after importing a settings backup or resetting portable preferences.
@@ -296,12 +327,24 @@ final class IOSShell {
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
-        if phase == .active {
+        switch phase {
+        case .active:
             // Re-check Apple Intelligence availability and Photos access when returning to the foreground.
             convert.assistant.availability.refresh()
             Task { await convert.photos.start() }
+            startStagingDirectoryWatch()
             consumeQuickLaunchRoute()
             pickUpStaged()
+        case .background:
+            StagedPickup.shared.stopWatchingDirectory()
+        default:
+            break
+        }
+    }
+
+    private func startStagingDirectoryWatch() {
+        StagedPickup.shared.startWatchingDirectory { [weak self] in
+            self?.pickUpStaged()
         }
     }
 

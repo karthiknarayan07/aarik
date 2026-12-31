@@ -90,7 +90,15 @@ struct IOSRootView: View {
         }
         .animation(.smooth, value: hasOnboarded)
         .preferredColorScheme(shell.appearance.preferredColorScheme)
+        .studioFileImporterHost(shell.fileImporter)
         .modifier(SheetsModifier(scenes: shell.scenes))
+        .background {
+            IOSKeyboardShortcutsOverlay(
+                shell: shell,
+                tab: $tab,
+                onTriggerQuickImport: { tab = .browse }
+            )
+        }
         .sheet(isPresented: $shell.isShowingSettings) {
             IOSSettingsSheet(shell: shell) {
                 shell.isShowingSettings = false
@@ -464,5 +472,39 @@ private struct SheetsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         scenes.reduce(AnyView(content)) { $1.sheets(around: $0) }
+    }
+}
+
+/// Hardware keyboard shortcuts for iPadOS and iOS external keyboards (`⌘1–⌘4`, `⌘,`, `⌘O`, `⌥⌘P`, `⌘F`).
+private struct IOSKeyboardShortcutsOverlay: View {
+    let shell: IOSShell
+    @Binding var tab: IOSTab
+    let onTriggerQuickImport: () -> Void
+
+    var body: some View {
+        ZStack {
+            Button("Home") { tab = .home }
+                .keyboardShortcut("1", modifiers: .command)
+            Button("Browse") { tab = .browse }
+                .keyboardShortcut("2", modifiers: .command)
+            if shell.services.assistantAvailability.isAvailable {
+                Button("Ask") { tab = .ask }
+                    .keyboardShortcut("3", modifiers: .command)
+            }
+            Button("Search") { tab = .search }
+                .keyboardShortcut("4", modifiers: .command)
+            Button("Find") { tab = .search }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("Settings") { shell.openSettings() }
+                .keyboardShortcut(",", modifiers: .command)
+            Button("Browse Files") { onTriggerQuickImport() }
+                .keyboardShortcut("o", modifiers: .command)
+            Button("Pause or Resume Queue") { shell.services.toggleQueuePaused() }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+        }
+        .labelsHidden()
+        .frame(width: 0, height: 0)
+        .opacity(0.001)
+        .accessibilityHidden(true)
     }
 }

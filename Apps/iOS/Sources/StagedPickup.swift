@@ -47,8 +47,28 @@ public final class StagedPickup {
     public private(set) var pendingOptions: IntentHandoffOptions?
 
     private var deliveredCanonicalPaths: Set<String> = []
+    private var directoryPresenter: StagedDirectoryPresenter?
 
     public init() {}
+
+    /// Begins observing the shared staging directory via `NSFilePresenter` for live Share Extension handoffs.
+    public func startWatchingDirectory(
+        store: StagedInputs = stagingStore(),
+        onChange: @escaping @MainActor () -> Void
+    ) {
+        stopWatchingDirectory()
+        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        let presenter = StagedDirectoryPresenter(directoryURL: store.directory, onChange: onChange)
+        NSFileCoordinator.addFilePresenter(presenter)
+        directoryPresenter = presenter
+    }
+
+    /// Suspends `NSFilePresenter` observation when backgrounded so iOS never kills a suspended presenter.
+    public func stopWatchingDirectory() {
+        guard let presenter = directoryPresenter else { return }
+        NSFileCoordinator.removeFilePresenter(presenter)
+        directoryPresenter = nil
+    }
 
     /// Resolves the shared App Group `StagedInputs` store, falling back to the app's Application Support staging
     /// directory if the App Group container is unavailable.
@@ -77,7 +97,8 @@ public final class StagedPickup {
     }
 
     /// Scans the staging directory off the main actor for newly staged files not already in `services.jobs` or
-    /// previously delivered in this session, watches them in `services`, and hands them to `deliver`, the tool scene's `receive(_:)`.
+    /// previously delivered in this session, watches them in `services`, and hands them to `deliver`, the tool scene's
+    /// `receive(_:)`.
     @discardableResult
     public func pickUp(
         into deliver: ([MediaInput]) -> Void,
@@ -111,5 +132,36 @@ public final class StagedPickup {
     public func resetDelivered() {
         deliveredCanonicalPaths.removeAll()
         pendingOptions = nil
+    }
+}
+
+private final class StagedDirectoryPresenter: NSObject, NSFilePresenter, @unchecked Sendable {
+    let presentedItemURL: URL?
+    let presentedItemOperationQueue: OperationQueue
+    private let onChange: @MainActor () -> Void
+
+    init(directoryURL: URL, onChange: @escaping @MainActor () -> Void) {
+        self.presentedItemURL = directoryURL
+        let queue = OperationQueue()
+        queue.name = "studio.staged-pickup.presenter"
+        queue.maxConcurrentOperationCount = 1
+        self.presentedItemOperationQueue = queue
+        self.onChange = onChange
+        super.init()
+    }
+
+    func presentedItemDidChange() {
+        notifyChange()
+    }
+
+    func presentedSubitemDidAppear(at url: URL) {
+        notifyChange()
+    }
+
+    private func notifyChange() {
+        let callback = onChange
+        Task { @MainActor in
+            callback()
+        }
     }
 }

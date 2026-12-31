@@ -49,6 +49,11 @@ struct IOSSettingsSheet: View {
     @State private var storageMessageIsWarning = false
     @State private var storageScanTask: Task<Void, Never>?
 
+    @State private var errorLogCount = 0
+    @State private var diagnosticsReport = ""
+    @State private var diagnosticsStatus: String?
+    @State private var isBuildingDiagnostics = false
+
     static var currentVersion: String {
         let raw =
             (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
@@ -88,13 +93,18 @@ struct IOSSettingsSheet: View {
         ])
     }
 
+    private var showDiagnosticsSection: Bool {
+        matchesSearch(["diagnostics", "logs", "error", "activity", "debug", "report", "support"])
+    }
+
     private var showAboutSection: Bool {
         matchesSearch(["about", "updates", "version", "what's new", "what’s new", "release", "highlights"])
             || AppInfo.displayName.localizedCaseInsensitiveContains(normalizedQuery)
     }
 
     private var hasVisibleSections: Bool {
-        showAppearanceSection || showToolsSection || showBackupSection || showStorageSection || showAboutSection
+        showAppearanceSection || showToolsSection || showBackupSection || showStorageSection
+            || showDiagnosticsSection || showAboutSection
     }
 
     var body: some View {
@@ -111,6 +121,9 @@ struct IOSSettingsSheet: View {
                 }
                 if showStorageSection {
                     storageSection
+                }
+                if showDiagnosticsSection {
+                    diagnosticsSection
                 }
                 if showAboutSection {
                     aboutSection
@@ -308,6 +321,89 @@ struct IOSSettingsSheet: View {
                 "Manage Photos and Speech Recognition permissions in iOS Settings. "
                     + "Temporary caches clear safely when idle."
             )
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        Section {
+            LabeledContent("Recorded Errors") {
+                Text("\(errorLogCount)")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            LabeledContent("Recent Activities") {
+                Text("\(shell.services.activityLog.entries.count)")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+
+            Button {
+                copyDiagnosticsReport()
+            } label: {
+                HStack {
+                    Label("Copy Redacted Diagnostics", systemImage: "doc.on.doc")
+                    Spacer()
+                    if isBuildingDiagnostics {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isBuildingDiagnostics)
+            .accessibilityIdentifier("settings.copyDiagnostics")
+
+            if !diagnosticsReport.isEmpty {
+                ShareLink(item: diagnosticsReport) {
+                    Label("Share Diagnostics Report…", systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("settings.shareDiagnostics")
+            }
+
+            Button(role: .destructive) {
+                clearDiagnostics()
+            } label: {
+                Label("Clear Diagnostic Logs", systemImage: "trash")
+            }
+            .disabled(errorLogCount == 0 && shell.services.activityLog.entries.isEmpty)
+            .accessibilityIdentifier("settings.clearDiagnostics")
+
+            if let diagnosticsStatus {
+                statusBanner(diagnosticsStatus, systemImage: "checkmark.circle.fill", tint: .green)
+            }
+        } header: {
+            Text("Diagnostics & Logs")
+        } footer: {
+            Text("Builds an offline report with device usernames and container IDs automatically redacted.")
+        }
+        .task {
+            await refreshDiagnostics()
+        }
+    }
+
+    private func refreshDiagnostics() async {
+        errorLogCount = await shell.services.errorLog.entries().count
+        diagnosticsReport = await shell.buildDiagnosticsReport(redactUserPaths: true)
+    }
+
+    private func copyDiagnosticsReport() {
+        isBuildingDiagnostics = true
+        diagnosticsStatus = nil
+        Task {
+            let report = await shell.buildDiagnosticsReport(redactUserPaths: true)
+            diagnosticsReport = report
+            errorLogCount = await shell.services.errorLog.entries().count
+            UIPasteboard.general.string = report
+            isBuildingDiagnostics = false
+            diagnosticsStatus = "Copied redacted diagnostics report to the clipboard."
+        }
+    }
+
+    private func clearDiagnostics() {
+        Task {
+            await shell.services.errorLog.clear()
+            shell.services.activityLog.clear()
+            errorLogCount = 0
+            diagnosticsReport = await shell.buildDiagnosticsReport(redactUserPaths: true)
+            diagnosticsStatus = "Cleared recorded errors and activity history."
         }
     }
 
