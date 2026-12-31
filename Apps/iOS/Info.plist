@@ -26,6 +26,8 @@
 	<string>Lets the app list the videos in your Photos library, shrink the ones you choose, and save the smaller copies back.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Lets you scan paper documents into PDFs.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribes audio and video files locally on this device. Nothing is uploaded.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>UIFileSharingEnabled</key>

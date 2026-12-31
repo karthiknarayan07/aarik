@@ -130,9 +130,6 @@ public enum QRBarcodeService {
             else { throw FileLabError.invalidInput }
 
             let request = VNDetectBarcodesRequest()
-            #if targetEnvironment(simulator)
-                request.usesCPUOnly = true
-            #endif
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             var results: [DecodedBarcode] = []
             if (try? handler.perform([request])) != nil {

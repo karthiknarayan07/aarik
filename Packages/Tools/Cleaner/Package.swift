@@ -19,6 +19,8 @@ let package = Package(
             name: "CleanerToolTests",
             dependencies: [
                 "CleanerTool",
+                .product(name: "AppCore", package: "Core"),
+                .product(name: "PhotosLibrary", package: "Core"),
                 .product(name: "MediaTestSupport", package: "Core"),
             ]),
     ]

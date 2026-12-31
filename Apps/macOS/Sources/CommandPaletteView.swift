@@ -197,7 +197,7 @@ struct RecipesStudioView: View {
 
     @State private var store = RecipeStore()
     @State private var recipes: [WorkflowRecipe] = []
-    @State private var selectedRecipe: WorkflowRecipe?
+    @State private var selectedRecipeID: UUID?
     @State private var pickedInputs: [URL] = []
     @State private var isPickingFiles = false
     @State private var isPickingOutput = false
@@ -205,6 +205,10 @@ struct RecipesStudioView: View {
     @State private var statusText: String?
     @State private var resultURLs: [URL] = []
     @State private var errorMessage: String?
+
+    private var selectedRecipe: WorkflowRecipe? {
+        recipes.first { $0.id == selectedRecipeID }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -221,7 +225,7 @@ struct RecipesStudioView: View {
 
             Divider()
 
-            List(recipes, selection: $selectedRecipe.mapID) { recipe in
+            List(recipes, selection: $selectedRecipeID) { recipe in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(recipe.name).font(.headline)
                     Text(recipe.summary).font(.caption).foregroundStyle(.secondary)
@@ -283,7 +287,7 @@ struct RecipesStudioView: View {
         }
         .onAppear {
             recipes = store.allRecipes()
-            selectedRecipe = recipes.first
+            selectedRecipeID = recipes.first?.id
         }
         .fileImporter(isPresented: $isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
             res in
@@ -327,20 +331,5 @@ struct RecipesStudioView: View {
                 }
             }
         }
-    }
-}
-
-extension Binding where Value == WorkflowRecipe? {
-    fileprivate var mapID: Binding<UUID?> {
-        Binding<UUID?>(
-            get: { wrappedValue?.id },
-            set: { newID in
-                if let newID {
-                    wrappedValue = RecipeStore().allRecipes().first { $0.id == newID }
-                } else {
-                    wrappedValue = nil
-                }
-            }
-        )
     }
 }

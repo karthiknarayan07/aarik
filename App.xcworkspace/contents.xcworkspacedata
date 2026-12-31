@@ -13,4 +13,22 @@
    <FileRef
       location = "group:Packages/Tools/Convert">
    </FileRef>
+   <FileRef
+      location = "group:Packages/Tools/PDF">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/Tools/Audio">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/Tools/Metadata">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/Tools/Cleaner">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/Tools/FileLab">
+   </FileRef>
+   <FileRef
+      location = "group:Apps/CLI">
+   </FileRef>
 </Workspace>

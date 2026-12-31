@@ -13,6 +13,12 @@ let package = Package(
                 .product(name: "AppCore", package: "Core"),
                 .product(name: "Assistant", package: "Core"),
             ]),
-        .testTarget(name: "AudioToolTests", dependencies: ["AudioTool"]),
+        .testTarget(
+            name: "AudioToolTests",
+            dependencies: [
+                "AudioTool",
+                .product(name: "AppCore", package: "Core"),
+                .product(name: "Assistant", package: "Core"),
+            ]),
     ]
 )

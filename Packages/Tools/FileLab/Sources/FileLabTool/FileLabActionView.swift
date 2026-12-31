@@ -1,4 +1,5 @@
 import AppCore
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 

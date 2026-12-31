@@ -1,4 +1,7 @@
 import AppCore
+#if os(macOS)
+    import AppKit
+#endif
 import SwiftUI
 import UniformTypeIdentifiers
 

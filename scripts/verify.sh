@@ -111,7 +111,7 @@ lint_paths() {
     [[ -d $p/Sources ]] && echo "$p/Sources"
     [[ -d $p/Tests ]] && echo "$p/Tests"
   done
-  for p in Apps/macOS/Sources Apps/iOS; do [[ -d $p ]] && echo "$p"; done
+  for p in Apps/CLI/Sources Apps/CLI/Tests Apps/macOS/Sources Apps/iOS; do [[ -d $p ]] && echo "$p"; done
 }
 brand_check() { # no product name in source, plists, project files or schemes
   local hits
@@ -181,6 +181,10 @@ for ((n = 1; n <= REPEAT; n++)); do
     run $n "swift test: $p" "mac packages" swift_test "$p"
     run $n "warnings-as-errors: $p" "mac packages" warnings_build "$p"
   done
+  if [[ -f Apps/CLI/Package.swift ]]; then
+    run $n "swift test: Apps/CLI" "mac packages" swift_test "Apps/CLI"
+    run $n "warnings-as-errors: Apps/CLI" "mac packages" warnings_build "Apps/CLI"
+  fi
 
   if [[ -z $SIM ]]; then
     fail_check $n "iOS simulator" ios "no available iPhone simulator in 'xcrun simctl list devices available -j'"

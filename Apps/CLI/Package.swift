@@ -30,6 +30,9 @@ let package = Package(
             dependencies: ["StudioCLIKit"]),
         .testTarget(
             name: "StudioCLITests",
-            dependencies: ["StudioCLIKit"]),
+            dependencies: [
+                "StudioCLIKit",
+                .product(name: "PDFTool", package: "PDF"),
+            ]),
     ]
 )

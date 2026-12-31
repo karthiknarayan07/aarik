@@ -1,4 +1,4 @@
-@preconcurrency import AVFoundation
+import AVFoundation
 import Assistant
 import CoreMedia
 import Foundation

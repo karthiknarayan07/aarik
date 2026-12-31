@@ -1,4 +1,7 @@
 import AppCore
+#if os(macOS)
+    import Darwin
+#endif
 import Foundation
 import Observation
 import UniformTypeIdentifiers
