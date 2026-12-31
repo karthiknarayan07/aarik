@@ -1,3 +1,4 @@
+import AppCore
 import CoreGraphics
 import Foundation
 import PDFKit
@@ -9,38 +10,67 @@ import SwiftUI
     import UIKit
 #endif
 
-/// Page images, rendered off the main actor and kept until the chosen file changes. The documents it opens are
-/// read through a coordinated, security-scoped read and live only inside this actor.
+/// Page images, rendered off the main actor and bounded by a cost-aware LRU pixel cache that automatically evicts
+/// under memory pressure. The documents it opens are read through a coordinated, security-scoped read and live only
+/// inside this actor.
 actor PDFThumbnailCache {
-    private struct Key: Hashable {
-        let url: URL
-        let page: Int
-        let side: Int
-    }
+    #if os(macOS)
+        static let defaultMaxCostBytes = 48 * 1024 * 1024
+        static let defaultMaxEntries = 256
+    #else
+        static let defaultMaxCostBytes = 24 * 1024 * 1024
+        static let defaultMaxEntries = 128
+    #endif
 
+    private let imageCache: StudioImageCache
     private var documents: [URL: PDFDocument] = [:]
-    private var images: [Key: CGImage] = [:]
+
+    init(
+        maxCostBytes: Int = PDFThumbnailCache.defaultMaxCostBytes,
+        maxEntries: Int = PDFThumbnailCache.defaultMaxEntries,
+        notificationCenter: NotificationCenter = .default
+    ) {
+        self.imageCache = StudioImageCache(
+            maxCostBytes: maxCostBytes,
+            maxEntries: maxEntries,
+            notificationCenter: notificationCenter
+        )
+    }
 
     /// The page's image fitting a square of `side` points at `scale`, nil when it can't be drawn (locked file).
     func image(url: URL, page: Int, side: CGFloat, scale: CGFloat) -> CGImage? {
         let pixels = max(Int((side * scale).rounded()), 1)
-        let key = Key(url: url, page: page, side: pixels)
-        if let cached = images[key] { return cached }
+        let key = Self.cacheKey(url: url, page: page, pixels: pixels)
+        if let cached = imageCache.image(forKey: key) { return cached }
         guard let document = document(for: url), let pdfPage = document.page(at: page) else { return nil }
         let image = Self.render(pdfPage, pixels: pixels)
-        if let image { images[key] = image }
+        if let image { imageCache.insert(image, forKey: key) }
         return image
     }
 
     /// Forgets one file: its pages are no longer in use.
     func drop(_ url: URL) {
         documents[url] = nil
-        for key in images.keys where key.url == url { images[key] = nil }
+        let prefix = Self.keyPrefix(for: url)
+        imageCache.removeValues { $0.hasPrefix(prefix) }
     }
 
     func dropAll() {
         documents.removeAll()
-        images.removeAll()
+        imageCache.removeAll()
+    }
+
+    /// Applies explicit memory-pressure trimming to cached thumbnails (and drops open document handles on critical).
+    func handleMemoryPressure(_ level: StudioMemoryPressureLevel) {
+        imageCache.handleMemoryPressure(level)
+        if level == .critical {
+            documents.removeAll()
+        }
+    }
+
+    /// Returns current pixel-cache occupancy, byte budget usage, and hit/miss telemetry.
+    func stats() -> StudioImageCache.Stats {
+        imageCache.stats()
     }
 
     private func document(for url: URL) -> PDFDocument? {
@@ -52,6 +82,14 @@ actor PDFThumbnailCache {
         guard let document = loaded ?? nil, !document.isLocked else { return nil }
         documents[url] = document
         return document
+    }
+
+    private static func keyPrefix(for url: URL) -> String {
+        "\(url.absoluteString)\u{1F}"
+    }
+
+    private static func cacheKey(url: URL, page: Int, pixels: Int) -> String {
+        "\(keyPrefix(for: url))\(page)\u{1F}\(pixels)"
     }
 
     private static func render(_ page: PDFPage, pixels: Int) -> CGImage? {
