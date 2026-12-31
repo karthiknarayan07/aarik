@@ -98,6 +98,12 @@ private struct MainWindowContent: View {
             }
             .frame(minWidth: 560, minHeight: 460)
         }
+        .sheet(isPresented: $shell.isShowingContinuityDrop) {
+            LocalContinuityDropView(model: shell.continuityDrop) {
+                shell.isShowingContinuityDrop = false
+            }
+            .frame(minWidth: 540, minHeight: 500)
+        }
         .overlay(alignment: .bottomTrailing) {
             ActivityBannerPill(entry: shell.services.activityLog.activeBannerEntry) {
                 shell.openDiagnostics()

@@ -140,6 +140,19 @@ struct MacHomeHeaderView: View {
             .help("Toggle Floating Drop Shelf (⇧⌘D)")
 
             Button {
+                shell.openContinuityDrop()
+            } label: {
+                Label("Nearby", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.teal)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.teal.opacity(0.12), in: .rect(cornerRadius: 9))
+            }
+            .buttonStyle(.plain)
+            .help("Open Offline Continuity Drop to send or receive files with nearby devices")
+
+            Button {
                 withAnimation(.snappy(duration: 0.2)) {
                     isExpanded.toggle()
                 }

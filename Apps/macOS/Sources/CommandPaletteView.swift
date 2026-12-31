@@ -147,6 +147,15 @@ struct CommandPaletteView: View {
                 isPresented = false
                 shell.openKeyboardShortcuts()
             })
+        list.append(
+            CommandPaletteItem(
+                id: "app.continuityDrop", category: "App", title: "Continuity Drop…",
+                subtitle: "Send or receive verified files with nearby Mac, iPhone, or iPad offline",
+                systemImage: "antenna.radiowaves.left.and.right", tint: .teal
+            ) {
+                isPresented = false
+                shell.openContinuityDrop()
+            })
 
         // Individual Workflow Recipes searchable directly by name
         for recipe in cachedRecipes {

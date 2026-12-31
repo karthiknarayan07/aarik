@@ -50,8 +50,16 @@ final class IOSShell {
     var isShowingRecipes = false
     /// Whether the live Diagnostics Console sheet is presented.
     var isShowingDiagnostics = false
+    /// Whether the local Mac ↔ iPhone/iPad Continuity Drop sheet is presented.
+    var isShowingContinuityDrop = false
     /// Tracks recent output batches across tools so users can quickly share or inspect them.
     let recentOutputs: RecentOutputsStore
+    /// Local encrypted peer-to-peer Continuity Drop session model.
+    @ObservationIgnored lazy var continuityDrop = LocalContinuityDropModel(
+        recentOutputs: recentOutputs
+    ) { [weak self] received in
+        self?.handleContinuityReceived(received)
+    }
     /// Where a hand-off should land (the Queue); the root view consumes it once it is showing the tabs, so a
     /// cold launch or the onboarding never loses or interrupts it.
     var handoff = HandoffGate()
@@ -196,6 +204,17 @@ final class IOSShell {
     func openDiagnostics() {
         isShowingSettings = false
         isShowingDiagnostics = true
+    }
+
+    func openContinuityDrop() {
+        isShowingSettings = false
+        isShowingContinuityDrop = true
+    }
+
+    func handleContinuityReceived(_ received: ContinuityReceivedFile) {
+        isShowingContinuityDrop = false
+        let url = received.url
+        Task { await routeImportedFiles([url]) }
     }
 
     /// Builds a privacy-redacted offline diagnostics report for sharing or copying in Settings.

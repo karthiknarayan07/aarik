@@ -49,6 +49,12 @@ final class MacShell {
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
     @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
     @ObservationIgnored lazy var instantHUD = InstantActionHUDController(shell: self)
+    @ObservationIgnored lazy var continuityDrop = LocalContinuityDropModel(
+        relaunchGate: services.relaunchGate,
+        recentOutputs: recentOutputs
+    ) { [weak self] received in
+        self?.handleContinuityReceived(received)
+    }
 
     /// User-selected app appearance (`System`, `Light`, or `Dark`).
     var appearance: AppAppearance {
@@ -69,6 +75,8 @@ final class MacShell {
     var isShowingWhatsNew = false
     /// Whether the live Diagnostics Console sheet is presented in the main window.
     var isShowingDiagnostics = false
+    /// Whether the local Mac ↔ iPhone/iPad Continuity Drop sheet is presented.
+    var isShowingContinuityDrop = false
     /// Whether the floating always-on-top drop shelf is currently visible.
     var isDropShelfVisible = false
     /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
@@ -214,6 +222,7 @@ final class MacShell {
         instantHUD.hide()
         clipboardGuard.stop()
         folderWatcher.stop()
+        await continuityDrop.cancelAndWait()
         await convert.prepareForTermination()
     }
 
@@ -273,6 +282,35 @@ final class MacShell {
     func openDiagnostics() {
         showMainWindow()
         isShowingDiagnostics = true
+    }
+
+    func openContinuityDrop() {
+        showMainWindow()
+        isShowingContinuityDrop = true
+    }
+
+    func handleContinuityReceived(_ received: ContinuityReceivedFile) {
+        isShowingContinuityDrop = false
+        let url = received.url
+        switch received.targetHint {
+        case .auto:
+            handleWindowDrop([url])
+        case .convert:
+            openTool(id: convert.tool.id)
+            handleWindowDrop([url])
+        case .pdf:
+            pdf.receive(PDFServiceRequest(action: .compress, urls: [url]))
+            openTool(id: DocumentTool().id, page: PDFAction.compress.id)
+        case .privacy:
+            metadata.receive(urls: [url], action: .scrub)
+            openTool(id: MetadataTool().id, page: MetadataAction.scrub.id)
+        case .fileLab:
+            fileLab.receive(urls: [url], action: .archive)
+            openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
+        case .cleaner:
+            cleaner.receive(urls: [url], action: .duplicates)
+            openTool(id: CleanerTool().id, page: CleanerAction.duplicates.id)
+        }
     }
 
     /// Builds a privacy-redacted offline diagnostics report for copying or saving in Settings.

@@ -129,6 +129,16 @@ struct IOSRootView: View {
             }
             .preferredColorScheme(shell.appearance.preferredColorScheme)
         }
+        .sheet(isPresented: $shell.isShowingContinuityDrop) {
+            NavigationStack {
+                LocalContinuityDropView(model: shell.continuityDrop) {
+                    shell.isShowingContinuityDrop = false
+                }
+                .navigationTitle("Continuity Drop")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
+        }
         .overlay(alignment: .top) {
             ActivityBannerPill(entry: shell.services.activityLog.activeBannerEntry) {
                 shell.openDiagnostics()
@@ -246,6 +256,13 @@ private struct IOSToolsGrid: View {
                     Label("Recipes", systemImage: "flowchart")
                 }
                 .accessibilityIdentifier("browse.recipes")
+
+                Button {
+                    shell.openContinuityDrop()
+                } label: {
+                    Label("Continuity Drop", systemImage: "antenna.radiowaves.left.and.right")
+                }
+                .accessibilityIdentifier("browse.continuityDrop")
 
                 Button {
                     isImporterPresented = true

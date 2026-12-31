@@ -102,6 +102,10 @@ struct MenuBarPanel: View {
                 close()
                 shell.openRecipesStudio()
             }
+            headerAction(systemImage: "antenna.radiowaves.left.and.right", label: "Continuity Drop") {
+                close()
+                shell.openContinuityDrop()
+            }
             headerAction(systemImage: "gearshape", label: "Settings (⌘,)") {
                 close()
                 shell.openSettings()

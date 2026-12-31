@@ -419,6 +419,13 @@
 	<true/>
 	<key>SUEnableInstallerLauncherService</key>
 	<false/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Discovers your nearby Mac, iPhone, or iPad on the same local network for encrypted offline Continuity Drop transfers.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_studio-drop._tcp</string>
+		<string>_studio-drop._udp</string>
+	</array>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>OSAScriptingDefinition</key>
