@@ -4,6 +4,11 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Complete the **Apple Pro Studio + Liquid Glass** visual rollout across Mac and iOS:
+  - Upgrade all 4 remaining visual editors (`ImageStudioView`, `VideoStoryboardView`, `ColorPaletteAndSlicerView`, `PDFPageOrganizerView`) to the unified `StudioCanvasInspectorLayout` (Mac right-hand `.inspector` / iPhone detent sheet), `StudioHeroDropCanvas`, and `StudioResultBar`.
+  - Unify Mac floating surfaces (`MenuBarPanel`, `FloatingDropShelf`, `InstantActionHUD`, `CommandPaletteView`) with `.studioGlassSurface`, `StudioDensity`, and consistent monospaced status badges and keyboard hints.
+  - Add a **Studio Quick Launch & Storage Widget** (`StudioQuickLaunchWidget`, `StudioQuickLaunchLink`) for iOS/iPadOS Home Screen (Small/Medium/Large) and Lock Screen (Circular/Rectangular) with `studio-launch://` deep links to Scan Document, Continuity Drop, Photos Deep Hygiene, Video Crop, Workflow Recipes, and Batch OCR.
+  - Add a skip-friendly 3-step **Studio Welcome & Setup Flow** (`StudioWelcomeSetupView`, `StudioWelcomeState`) across Mac (`Help → Welcome Guide…`, never interrupting returning users) and iOS onboarding with Starter Preset selection, live Appearance & Density preview, and offline privacy pledge.
 - Redesign the Mac and iOS interface around an **Apple Pro Studio + Liquid Glass** visual architecture:
   - Add a shared **Studio Design System & Density Engine** (`StudioDensity`, `StudioGlassSurface`, `StudioHeroDropCanvas`, `StudioSubToolStrip`, `StudioBentoCard`, `StudioCanvasInspectorLayout`, `StudioResultBar`, `StudioHaptics`) with `Comfortable` and `Compact` interface density synced across macOS View menu, Mac Settings, iOS Settings, and portable settings backups.
   - Add a unified **Floating Glass Activity Pill & Multi-Tool Queue Drawer** (`StudioGlobalActivityModel`, `StudioActivityDrawerPill`) across Mac and iOS surfacing live queue progress, studio tasks, Pause/Resume, Reveal in Finder / `ShareLink`, and 1-click Diagnostics Console access.
