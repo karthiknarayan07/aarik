@@ -35,6 +35,10 @@ public final class AppServices {
     @ObservationIgnored public let assistantClient: any LanguageModelClient
     /// Holds an update's relaunch while a job runs or jobs are waiting; the updater asks it, the queue feeds it.
     @ObservationIgnored public let relaunchGate = RelaunchGate()
+    /// Persistent bounded error journal for offline diagnostics and bug reports.
+    @ObservationIgnored public let errorLog: DiagnosticErrorLog
+    /// Live and historical cross-tool activity log with a linger banner for fast tasks.
+    public let activityLog = StudioActivityLog()
     /// Reads the thermal state and power source, keeps the device awake while the queue works, and tells the queue and
     /// the downscale limit what to do.
     @ObservationIgnored public lazy var pressure = makePressure()
@@ -128,6 +132,8 @@ public final class AppServices {
         self.settings = settings
         self.speed = settings.speed
         self.assistantClient = assistantClient
+        self.errorLog = DiagnosticErrorLog(
+            fileURL: directory.appending(path: "diagnostics-errors.json", directoryHint: .notDirectory))
         self.staging = StagedInputs(
             directory: directory.appending(path: Self.stagingFolderName, directoryHint: .isDirectory))
         self.library = LibraryService(directory: directory, photoStore: photoStore)
