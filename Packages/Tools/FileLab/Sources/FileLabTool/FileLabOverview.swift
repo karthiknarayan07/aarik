@@ -45,12 +45,15 @@ public struct FileLabOverviewView: View {
             Section {
                 row(.imageStudio)
                 row(.batchResize)
+                row(.colorPalette)
+                row(.photoCollage)
+                row(.videoStoryboard)
             } header: {
-                Text("Image Studio")
+                Text("Image & Media Studio")
             } footer: {
                 Text(
-                    "Remove backgrounds offline with Vision, frame screenshots, redact sensitive regions, "
-                        + "or batch resize and crop images for web and social."
+                    "Remove backgrounds, batch resize, extract palettes & icons, compose photo collages, "
+                        + "or build timestamped video storyboards offline."
                 )
             }
             Section {

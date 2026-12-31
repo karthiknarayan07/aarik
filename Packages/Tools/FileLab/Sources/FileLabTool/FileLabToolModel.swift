@@ -13,12 +13,18 @@ public final class FileLabWorkspace {
     public let devUtils = DevUtilsModel()
     public let imageStudio: ImageStudioModel
     public let batchResize: BatchImageResizerModel
+    public let videoStoryboard: VideoStoryboardModel
+    public let colorPalette: ColorPaletteAndSlicerModel
+    public let photoCollage: PhotoCollageModel
 
     public init(relaunchGate: RelaunchGate? = nil, recentOutputs: RecentOutputsStore? = nil) {
         self.relaunchGate = relaunchGate
         self.recentOutputs = recentOutputs
         self.imageStudio = ImageStudioModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.batchResize = BatchImageResizerModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
+        self.videoStoryboard = VideoStoryboardModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
+        self.colorPalette = ColorPaletteAndSlicerModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
+        self.photoCollage = PhotoCollageModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         Self.sweepStaleWorkDirs()
         build()
     }
@@ -37,6 +43,9 @@ public final class FileLabWorkspace {
         devUtils.isWorking
             || imageStudio.isWorking
             || batchResize.isWorking
+            || videoStoryboard.isWorking
+            || colorPalette.isWorking
+            || photoCollage.isWorking
             || models.values.contains(where: \.isWorking)
     }
 
@@ -51,6 +60,22 @@ public final class FileLabWorkspace {
             batchResize.addFiles(urls)
             return
         }
+        if action == .videoStoryboard {
+            if let first = urls.first {
+                videoStoryboard.loadVideo(from: first)
+            }
+            return
+        }
+        if action == .colorPalette {
+            if let first = urls.first {
+                colorPalette.loadImage(from: first)
+            }
+            return
+        }
+        if action == .photoCollage {
+            photoCollage.addFiles(urls)
+            return
+        }
         model(for: action).addFiles(urls)
     }
 
@@ -63,6 +88,9 @@ public final class FileLabWorkspace {
         await devUtils.cancelAndWait()
         await imageStudio.cancelAndWait()
         await batchResize.cancelAndWait()
+        await videoStoryboard.cancelAndWait()
+        await colorPalette.cancelAndWait()
+        await photoCollage.cancelAndWait()
         for model in models.values {
             await model.cancelAndWait()
         }
@@ -123,7 +151,11 @@ final class FileLabToolModel {
     }
 
     func addFiles(_ urls: [URL]) {
-        guard !isWorking, action != .devUtils, action != .imageStudio, action != .batchResize else { return }
+        guard
+            !isWorking,
+            action != .devUtils, action != .imageStudio, action != .batchResize,
+            action != .videoStoryboard, action != .colorPalette, action != .photoCollage
+        else { return }
         error = nil
         if action == .checksum || action == .qrStudio {
             inputURLs = urls.prefix(1).map { $0 }

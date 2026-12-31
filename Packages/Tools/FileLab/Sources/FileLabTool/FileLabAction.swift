@@ -23,6 +23,9 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case devUtils = "dev-utils"
     case imageStudio = "image-studio"
     case batchResize = "batch-resize"
+    case videoStoryboard = "video-storyboard"
+    case colorPalette = "color-palette"
+    case photoCollage = "photo-collage"
 
     public var id: String { rawValue }
 
@@ -34,6 +37,9 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .devUtils: "Text & Dev Utils"
         case .imageStudio: "Screenshot & Image Studio"
         case .batchResize: "Batch Resize & Crop"
+        case .videoStoryboard: "Video Storyboard"
+        case .colorPalette: "Palette & Asset Slicer"
+        case .photoCollage: "Photo Collage Studio"
         }
     }
 
@@ -45,6 +51,9 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .devUtils: "chevron.left.forwardslash.chevron.right"
         case .imageStudio: "wand.and.stars.inverse"
         case .batchResize: "aspectratio"
+        case .videoStoryboard: "film.stack"
+        case .colorPalette: "paintpalette.fill"
+        case .photoCollage: "rectangle.grid.2x2.fill"
         }
     }
 
@@ -56,6 +65,9 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .devUtils: .orange
         case .imageStudio: .purple
         case .batchResize: .blue
+        case .videoStoryboard: .indigo
+        case .colorPalette: .pink
+        case .photoCollage: .orange
         }
     }
 
@@ -83,6 +95,9 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .devUtils: "Offline JSON, Base64, URL, JWT & Timestamp tools"
         case .imageStudio: "Remove background, frame screenshots & blur redaction"
         case .batchResize: "Resize & crop images for web, social & thumbnails"
+        case .videoStoryboard: "Generate timestamped contact sheets & frame grids from videos"
+        case .colorPalette: "Extract color palettes, audit WCAG contrast & slice app icons"
+        case .photoCollage: "Arrange photos into clean grids, bento layouts & polaroid sheets"
         }
     }
 

@@ -12,10 +12,10 @@ private func makeLabTempDir() throws -> URL {
 }
 
 @Suite struct FileLabToolTests {
-    @Test func catalogIncludesAllSixActions() {
+    @Test func catalogIncludesAllNineActions() {
         let tool = FileLabTool()
         #expect(tool.id == "filelab")
-        #expect(FileLabAction.allCases.count == 6)
+        #expect(FileLabAction.allCases.count == 9)
         #expect(FileLabAction.devUtils.id == "dev-utils")
         #expect(FileLabAction(rawValue: "dev-utils") == .devUtils)
         #expect(FileLabAction.devUtils.title == "Text & Dev Utils")
@@ -28,6 +28,18 @@ private func makeLabTempDir() throws -> URL {
         #expect(FileLabAction(rawValue: "batch-resize") == .batchResize)
         #expect(FileLabAction.batchResize.title == "Batch Resize & Crop")
         #expect(FileLabAction.batchResize.systemImage == "aspectratio")
+        #expect(FileLabAction.videoStoryboard.id == "video-storyboard")
+        #expect(FileLabAction(rawValue: "video-storyboard") == .videoStoryboard)
+        #expect(FileLabAction.videoStoryboard.title == "Video Storyboard")
+        #expect(FileLabAction.videoStoryboard.systemImage == "film.stack")
+        #expect(FileLabAction.colorPalette.id == "color-palette")
+        #expect(FileLabAction(rawValue: "color-palette") == .colorPalette)
+        #expect(FileLabAction.colorPalette.title == "Palette & Asset Slicer")
+        #expect(FileLabAction.colorPalette.systemImage == "paintpalette.fill")
+        #expect(FileLabAction.photoCollage.id == "photo-collage")
+        #expect(FileLabAction(rawValue: "photo-collage") == .photoCollage)
+        #expect(FileLabAction.photoCollage.title == "Photo Collage Studio")
+        #expect(FileLabAction.photoCollage.systemImage == "rectangle.grid.2x2.fill")
     }
 
     @Test func streamingChecksumComputesExactSHA256AndVerifiesMatch() async throws {
