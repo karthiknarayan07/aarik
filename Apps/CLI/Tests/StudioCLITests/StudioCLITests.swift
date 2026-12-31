@@ -473,4 +473,47 @@ private func makeTextPDF(at url: URL, pageTexts: [String]) throws {
             _ = try CLIRunner.executeSettings(.import(input: missingPath), defaults: defaults)
         }
     }
+
+    @Test func parserHandlesAppIPCSubcommandsAndRejectsInvalidArgs() throws {
+        #expect(try CLIParser.parse(["app", "status"]) == .app(.status, bundleID: nil))
+        #expect(try CLIParser.parse(["app", "jobs"]) == .app(.jobs, bundleID: nil))
+        #expect(try CLIParser.parse(["app", "pause"]) == .app(.pause, bundleID: nil))
+        #expect(try CLIParser.parse(["app", "resume"]) == .app(.resume, bundleID: nil))
+        #expect(
+            try CLIParser.parse(["app", "--bundle-id", "com.example.studio", "enqueue", "/tmp/a.mov", "/tmp/b.mov"])
+                == .app(.enqueue(paths: ["/tmp/a.mov", "/tmp/b.mov"]), bundleID: "com.example.studio"))
+        #expect(
+            try CLIParser.parse(["app", "recipe", "Share Safe", "/tmp/a.jpg"])
+                == .app(.runRecipe(name: "Share Safe", paths: ["/tmp/a.jpg"]), bundleID: nil))
+        #expect(CLICommand.usageText.contains("studiocli app"))
+
+        let invalidInputs: [[String]] = [
+            ["app"],
+            ["app", "--bundle-id"],
+            ["app", "--bundle-id", "com.example.studio"],
+            ["app", "status", "extra"],
+            ["app", "enqueue"],
+            ["app", "recipe", "OnlyName"],
+            ["app", "unknown"],
+        ]
+        for args in invalidInputs {
+            #expect(throws: CLIParseError.self) { _ = try CLIParser.parse(args) }
+        }
+    }
+
+    @Test func buildAppleScriptEscapesQuotesBackslashesAndNewlinesSafely() {
+        let script = CLIRunner.buildAppleScript(
+            for: .runRecipe(name: "Quote \"Test\" \\ Line\nBreak", paths: ["/tmp/a \"b\".pdf"]),
+            appBundleID: "com.example.studio")
+        #expect(script.contains("tell application id \"com.example.studio\""))
+        #expect(script.contains("Quote \\\"Test\\\" \\\\ Line Break"))
+        #expect(script.contains("/tmp/a \\\"b\\\".pdf"))
+        #expect(!script.contains("Line\nBreak"))
+
+        #expect(
+            CLIRunner.resolveAppBundleID(
+                explicit: nil,
+                environment: ["STUDIO_APP_BUNDLE_ID": "com.example.env"],
+                executableURL: nil) == "com.example.env")
+    }
 }

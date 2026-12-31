@@ -24,6 +24,15 @@ public enum CLISettingsOperation: Equatable, Sendable {
     case reset
 }
 
+public enum CLIAppOperation: Equatable, Sendable {
+    case status
+    case jobs
+    case pause
+    case resume
+    case enqueue(paths: [String])
+    case runRecipe(name: String, paths: [String])
+}
+
 public enum CLICommand: Equatable, Sendable {
     case help
     case shrink(input: String, output: String, shortSide: Int?, h264: Bool, targetMB: Double?)
@@ -34,6 +43,7 @@ public enum CLICommand: Equatable, Sendable {
     case cleanAudit(folder: String, json: Bool)
     case dev(CLIDevOperation)
     case settings(CLISettingsOperation)
+    case app(CLIAppOperation, bundleID: String?)
     case scrub(input: String, output: String)
     case transcribe(input: String, format: TranscriptExportFormat)
     case checksum(input: String, expected: String?)
@@ -53,6 +63,7 @@ public enum CLICommand: Equatable, Sendable {
           studiocli dev jwt [decode] <token>
           studiocli dev uuid [--lowercase]
           studiocli settings <export <file.json>|import <file.json>|reset>
+          studiocli app [--bundle-id ID] <status|jobs|pause|resume|enqueue <file…>|recipe <name> <file…>>
           studiocli scrub <in> <out>
           studiocli transcribe <in> [--format txt|md|srt|vtt]
           studiocli checksum <file> [--expect HEX]
@@ -75,6 +86,8 @@ public enum CLIRunError: Error, Equatable, LocalizedError {
     case checksumMismatch(expected: String, actual: String)
     case pathNotFound(String)
     case notADirectory(String)
+    case automationDenied(String)
+    case automationFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -86,6 +99,11 @@ public enum CLIRunError: Error, Equatable, LocalizedError {
             "Path does not exist: \(path)"
         case .notADirectory(let path):
             "Expected a folder path: \(path)"
+        case .automationDenied(let detail):
+            "Automation permission denied (\(detail)). Grant access in System Settings → Privacy & Security "
+                + "→ Automation, or run from an interactive desktop session."
+        case .automationFailed(let detail):
+            "Live app command failed: \(detail)"
         }
     }
 }
@@ -182,6 +200,9 @@ public enum CLIParser {
 
         case "settings":
             return try parseSettings(Array(args.dropFirst()))
+
+        case "app":
+            return try parseApp(Array(args.dropFirst()))
 
         case "scrub":
             guard args.count == 3 else { throw CLIParseError.usage(helpText) }
@@ -412,6 +433,53 @@ public enum CLIParser {
             throw CLIParseError.usage(helpText)
         }
     }
+
+    private static func parseApp(_ args: [String]) throws -> CLICommand {
+        var remaining = args
+        var bundleID: String?
+        if remaining.first == "--bundle-id" {
+            guard remaining.count >= 2, !remaining[1].isEmpty, !remaining[1].hasPrefix("-") else {
+                throw CLIParseError.usage(helpText)
+            }
+            bundleID = remaining[1]
+            remaining = Array(remaining.dropFirst(2))
+        }
+        guard let action = remaining.first else {
+            throw CLIParseError.usage(helpText)
+        }
+        switch action {
+        case "status":
+            guard remaining.count == 1 else { throw CLIParseError.usage(helpText) }
+            return .app(.status, bundleID: bundleID)
+        case "jobs":
+            guard remaining.count == 1 else { throw CLIParseError.usage(helpText) }
+            return .app(.jobs, bundleID: bundleID)
+        case "pause":
+            guard remaining.count == 1 else { throw CLIParseError.usage(helpText) }
+            return .app(.pause, bundleID: bundleID)
+        case "resume":
+            guard remaining.count == 1 else { throw CLIParseError.usage(helpText) }
+            return .app(.resume, bundleID: bundleID)
+        case "enqueue":
+            let paths = Array(remaining.dropFirst())
+            guard !paths.isEmpty, paths.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") }) else {
+                throw CLIParseError.usage(helpText)
+            }
+            return .app(.enqueue(paths: paths), bundleID: bundleID)
+        case "recipe":
+            guard remaining.count >= 3 else { throw CLIParseError.usage(helpText) }
+            let name = remaining[1]
+            let paths = Array(remaining.dropFirst(2))
+            guard !name.isEmpty, !name.hasPrefix("-"),
+                paths.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") })
+            else {
+                throw CLIParseError.usage(helpText)
+            }
+            return .app(.runRecipe(name: name, paths: paths), bundleID: bundleID)
+        default:
+            throw CLIParseError.usage(helpText)
+        }
+    }
 }
 
 public enum CLIRunner {
@@ -521,6 +589,9 @@ public enum CLIRunner {
 
         case .settings(let operation):
             return try executeSettings(operation)
+
+        case .app(let operation, let bundleID):
+            return try executeApp(operation, bundleID: bundleID)
 
         case .scrub(let input, let output):
             let outURL = URL(filePath: output)
@@ -674,6 +745,101 @@ public enum CLIRunner {
             SettingsBackupService.resetPortablePreferences(in: defaults)
             return "Reset portable preferences to defaults"
         }
+    }
+
+    /// Escapes a string literal safely for AppleScript double-quoted strings.
+    public static func escapeAppleScript(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// Resolves the target Mac app bundle identifier from explicit flag, `STUDIO_APP_BUNDLE_ID`, or enclosing `.app`.
+    public static func resolveAppBundleID(
+        explicit: String?,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        executableURL: URL? = Bundle.main.executableURL
+    ) -> String? {
+        if let explicit = explicit?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        if let env = environment["STUDIO_APP_BUNDLE_ID"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !env.isEmpty
+        {
+            return env
+        }
+        if var cursor = executableURL?.resolvingSymlinksInPath() {
+            for _ in 0..<8 {
+                if cursor.pathExtension.lowercased() == "app",
+                    let bundle = Bundle(url: cursor),
+                    let id = bundle.bundleIdentifier,
+                    !id.isEmpty
+                {
+                    return id
+                }
+                let parent = cursor.deletingLastPathComponent()
+                if parent.path == cursor.path { break }
+                cursor = parent
+            }
+        }
+        return nil
+    }
+
+    /// Builds a safely escaped AppleScript targeting `appBundleID` for a live `CLIAppOperation`.
+    public static func buildAppleScript(for operation: CLIAppOperation, appBundleID: String) -> String {
+        let target = escapeAppleScript(appBundleID)
+        let body: String
+        switch operation {
+        case .status:
+            body = "return status summary"
+        case .jobs:
+            body = "return list jobs"
+        case .pause:
+            body = "return pause queue"
+        case .resume:
+            body = "return resume queue"
+        case .enqueue(let paths):
+            let items = paths.map { "\"\(escapeAppleScript($0))\"" }.joined(separator: ", ")
+            body = "return enqueue files {\(items)}"
+        case .runRecipe(let name, let paths):
+            let escapedName = escapeAppleScript(name)
+            let items = paths.map { "\"\(escapeAppleScript($0))\"" }.joined(separator: ", ")
+            body = "return run recipe \"\(escapedName)\" with files {\(items)}"
+        }
+        return "tell application id \"\(target)\"\n    \(body)\nend tell"
+    }
+
+    /// Sends a live AppleEvent command to the running Mac app via `/usr/bin/osascript`.
+    public static func executeApp(_ operation: CLIAppOperation, bundleID: String?) throws -> String {
+        guard let targetBundleID = resolveAppBundleID(explicit: bundleID) else {
+            throw CLIRunError.automationFailed(
+                "Could not determine target app bundle ID. Pass --bundle-id <id> or set STUDIO_APP_BUNDLE_ID.")
+        }
+        let script = buildAppleScript(for: operation, appBundleID: targetBundleID)
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/osascript")
+        process.arguments = ["-e", script]
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        try process.run()
+        process.waitUntilExit()
+
+        let outText = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let errText = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard process.terminationStatus == 0 else {
+            if errText.contains("-1743") || errText.localizedCaseInsensitiveContains("Not authorized") {
+                throw CLIRunError.automationDenied(errText)
+            }
+            throw CLIRunError.automationFailed(errText.isEmpty ? "exit \(process.terminationStatus)" : errText)
+        }
+        return outText
     }
 
     private static func formatCleanAuditJSON(_ report: StorageBreakdownReport) throws -> String {

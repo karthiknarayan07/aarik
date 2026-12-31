@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Studio Scripting Terminology">
+    <suite name="Standard Suite" code="????" description="Common classes and commands for all applications.">
+        <class name="application" code="capp" description="The application's top-level scripting object.">
+            <cocoa class="NSApplication"/>
+            <property name="name" code="pnam" type="text" access="r" description="The name of the application."/>
+            <property name="frontmost" code="pisf" type="boolean" access="r" description="Is this the active application?"/>
+            <property name="version" code="vers" type="text" access="r" description="The version number of the application."/>
+        </class>
+    </suite>
+
+    <suite name="Studio Suite" code="STDO" description="Automation commands for inspecting and controlling the running studio app.">
+        <class-extension extends="application" description="Studio automation properties on the application object.">
+            <property name="queue paused" code="STQP" type="boolean" access="r" description="Whether the background queue is currently paused.">
+                <cocoa key="studioQueuePaused"/>
+            </property>
+            <property name="status summary" code="STSM" type="text" access="r" description="Human-readable summary of queue activity and pause state.">
+                <cocoa key="studioStatusSummary"/>
+            </property>
+            <property name="active job count" code="STJC" type="integer" access="r" description="Number of running and waiting jobs in the queue.">
+                <cocoa key="studioActiveJobCount"/>
+            </property>
+            <property name="recipe names" code="STRN" access="r" description="Names of all built-in and saved workflow recipes.">
+                <type type="text" list="yes"/>
+                <cocoa key="studioRecipeNames"/>
+            </property>
+        </class-extension>
+
+        <command name="pause queue" code="STDOSTPQ" description="Pause the active queue without cancelling finished outputs.">
+            <cocoa class="StudioPauseQueueCommand"/>
+            <result type="text" description="Updated queue status."/>
+        </command>
+
+        <command name="resume queue" code="STDOSTRQ" description="Resume a paused queue.">
+            <cocoa class="StudioResumeQueueCommand"/>
+            <result type="text" description="Updated queue status."/>
+        </command>
+
+        <command name="list jobs" code="STDOSTLJ" description="Return a JSON summary of jobs currently in the queue.">
+            <cocoa class="StudioListJobsCommand"/>
+            <result type="text" description="JSON array of job status summaries."/>
+        </command>
+
+        <command name="enqueue files" code="STDOSTEN" description="Queue local files for background processing without opening a window.">
+            <cocoa class="StudioEnqueueFilesCommand"/>
+            <direct-parameter description="POSIX file paths to queue.">
+                <type type="text" list="yes"/>
+            </direct-parameter>
+            <result type="text" description="Summary of queued files."/>
+        </command>
+
+        <command name="run recipe" code="STDOSTRR" description="Run a saved workflow recipe on the given POSIX file paths.">
+            <cocoa class="StudioRunRecipeCommand"/>
+            <direct-parameter type="text" description="Name of the workflow recipe to run."/>
+            <parameter name="with files" code="STFL" optional="no" description="POSIX file paths to process.">
+                <type type="text" list="yes"/>
+                <cocoa key="filePaths"/>
+            </parameter>
+            <result type="text" description="Summary of produced output files."/>
+        </command>
+    </suite>
+</dictionary>
