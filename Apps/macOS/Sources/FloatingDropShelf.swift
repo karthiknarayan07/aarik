@@ -1,16 +1,23 @@
 import AppCore
 import AppKit
+import AppServices
+import AppUI
 import AudioTool
-import CleanerTool
+import Convert
 import FileLabTool
 import MetadataTool
+import Observation
 import PDFTool
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Floating always-on-top shelf for dragging files from any app and picking a contextual action.
+/// Floating always-on-top staging basket and instant action shelf for dragging files from any app.
 @MainActor
 final class FloatingDropShelfController: NSObject, NSWindowDelegate {
+    private static let defaultSize = NSSize(width: 312, height: 400)
+    private static let minSize = NSSize(width: 288, height: 340)
+    private static let maxSize = NSSize(width: 440, height: 640)
+
     private var panel: NSPanel?
     private let shell: MacShell
     private let state = FloatingDropShelfState()
@@ -39,8 +46,8 @@ final class FloatingDropShelfController: NSObject, NSWindowDelegate {
     func show() {
         if panel == nil {
             let newPanel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 300, height: 248),
-                styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
+                contentRect: NSRect(origin: .zero, size: Self.defaultSize),
+                styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow, .resizable],
                 backing: .buffered,
                 defer: false
             )
@@ -50,12 +57,17 @@ final class FloatingDropShelfController: NSObject, NSWindowDelegate {
             newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             newPanel.isMovableByWindowBackground = true
             newPanel.hidesOnDeactivate = false
+            newPanel.minSize = Self.minSize
+            newPanel.maxSize = Self.maxSize
             newPanel.delegate = self
             newPanel.contentView = NSHostingView(rootView: FloatingDropShelfView(shell: shell, state: state))
 
             if let screen = NSScreen.main ?? NSScreen.screens.first {
                 let frame = screen.visibleFrame
-                let origin = NSPoint(x: frame.maxX - 320, y: frame.midY - 124)
+                let origin = NSPoint(
+                    x: frame.maxX - Self.defaultSize.width - 20,
+                    y: frame.midY - (Self.defaultSize.height / 2)
+                )
                 newPanel.setFrameOrigin(origin)
             }
             newPanel.setFrameAutosaveName("drop-shelf")
@@ -71,20 +83,400 @@ final class FloatingDropShelfController: NSObject, NSWindowDelegate {
     }
 }
 
+private enum ShelfFileCategory: Equatable, Sendable {
+    case video
+    case image
+    case pdf
+    case audio
+    case archive
+    case folder
+    case document
+
+    var symbolName: String {
+        switch self {
+        case .video: "film.fill"
+        case .image: "photo.fill"
+        case .pdf: "doc.richtext.fill"
+        case .audio: "waveform"
+        case .archive: "archivebox.fill"
+        case .folder: "folder.fill"
+        case .document: "doc.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .video: .blue
+        case .image: .cyan
+        case .pdf: .orange
+        case .audio: .teal
+        case .archive: .indigo
+        case .folder: .secondary
+        case .document: .secondary
+        }
+    }
+}
+
+private struct StagedShelfItem: Identifiable, Equatable, Sendable {
+    let url: URL
+    let canonicalPath: String
+    let displayName: String
+    let byteSize: Int64
+    let formattedSize: String
+    let category: ShelfFileCategory
+
+    var id: String { canonicalPath }
+}
+
+private struct BasketAnalysis: Sendable {
+    let items: [StagedShelfItem]
+    let cache: [String: StagedShelfItem]
+    let partition: UniversalDropPartition
+    let totalByteCount: Int64
+    let formattedTotalSize: String
+}
+
+private struct ShelfActionChip: Identifiable {
+    let id: String
+    let title: String
+    let systemImage: String
+    let tint: Color
+    let action: @MainActor () -> Void
+}
+
 @MainActor
 @Observable
 private final class FloatingDropShelfState {
-    var partition: UniversalDropPartition?
-    var allURLs: [URL] = []
+    private static let knownAudioExtensions: Set<String> = [
+        "m4a", "mp3", "wav", "aiff", "aif", "caf", "flac", "aac", "opus", "ogg",
+    ]
+    private static let knownArchiveExtensions: Set<String> = [
+        "zip", "aar", "tar", "gz", "tgz", "7z", "rar",
+    ]
 
-    func accept(urls: [URL], partition: UniversalDropPartition) {
-        self.allURLs = urls
-        self.partition = partition
+    var stagedURLs: [URL] = []
+    var items: [StagedShelfItem] = []
+    var partition: UniversalDropPartition?
+    var totalByteCount: Int64 = 0
+    var formattedTotalSize = ""
+    var isAnalyzing = false
+
+    var isRunningRecipe = false
+    var activeRecipeName: String?
+    var recipeStatusText: String?
+    var recipeErrorMessage: String?
+    var lastRecipeOutputs: [URL] = []
+
+    @ObservationIgnored private var itemCache: [String: StagedShelfItem] = [:]
+    @ObservationIgnored private var analysisTask: Task<Void, Never>?
+    @ObservationIgnored private var analysisRevision = 0
+    @ObservationIgnored private var recipeTask: Task<Void, Never>?
+    @ObservationIgnored private var activeRunID: UUID?
+
+    var showsRecipeBanner: Bool {
+        isRunningRecipe || !lastRecipeOutputs.isEmpty || recipeErrorMessage != nil || recipeStatusText != nil
+    }
+
+    func append(urls: [URL]) {
+        var existingPaths = Set(stagedURLs.map(Self.canonicalPath(for:)))
+        var didAdd = false
+        for url in urls where url.isFileURL {
+            let key = Self.canonicalPath(for: url)
+            if existingPaths.insert(key).inserted {
+                stagedURLs.append(url)
+                items.append(
+                    itemCache[key]
+                        ?? StagedShelfItem(
+                            url: url,
+                            canonicalPath: key,
+                            displayName: url.lastPathComponent,
+                            byteSize: 0,
+                            formattedSize: "",
+                            category: .document
+                        )
+                )
+                didAdd = true
+            }
+        }
+        guard didAdd else { return }
+        if !isRunningRecipe {
+            recipeErrorMessage = nil
+        }
+        scheduleAnalysis()
+    }
+
+    func remove(id: String) {
+        guard !isRunningRecipe else { return }
+        stagedURLs.removeAll { Self.canonicalPath(for: $0) == id }
+        items.removeAll { $0.id == id }
+        itemCache.removeValue(forKey: id)
+        if stagedURLs.isEmpty {
+            analysisTask?.cancel()
+            analysisTask = nil
+            analysisRevision += 1
+            partition = nil
+            totalByteCount = 0
+            formattedTotalSize = ""
+            isAnalyzing = false
+            return
+        }
+        scheduleAnalysis()
     }
 
     func clear() {
+        analysisTask?.cancel()
+        analysisTask = nil
+        analysisRevision += 1
+        activeRunID = nil
+        recipeTask?.cancel()
+        recipeTask = nil
+        stagedURLs = []
+        items = []
+        itemCache = [:]
         partition = nil
-        allURLs = []
+        totalByteCount = 0
+        formattedTotalSize = ""
+        isAnalyzing = false
+        isRunningRecipe = false
+        activeRecipeName = nil
+        recipeStatusText = nil
+        recipeErrorMessage = nil
+        lastRecipeOutputs = []
+    }
+
+    func runRecipe(
+        _ recipe: WorkflowRecipe,
+        relaunchGate: RelaunchGate,
+        recentOutputs: RecentOutputsStore
+    ) {
+        guard !isRunningRecipe, !stagedURLs.isEmpty else { return }
+        let inputs = stagedURLs
+        let recipeName = recipe.name
+        let runID = UUID()
+
+        activeRunID = runID
+        isRunningRecipe = true
+        activeRecipeName = recipeName
+        recipeStatusText = "Starting “\(recipeName)”…"
+        recipeErrorMessage = nil
+        lastRecipeOutputs = []
+
+        let gateToken = relaunchGate.beginIndependentWork()
+
+        recipeTask = Task { [weak self] in
+            defer {
+                relaunchGate.endIndependentWork(gateToken)
+                if let self, self.activeRunID == runID {
+                    self.isRunningRecipe = false
+                    self.recipeTask = nil
+                }
+            }
+            do {
+                let outputDirectory = await Task.detached(priority: .userInitiated) {
+                    Self.resolveOutputDirectory(for: inputs)
+                }.value
+
+                let scopedOutput = outputDirectory.startAccessingSecurityScopedResource()
+                let scopedInputs = inputs.map { ($0, $0.startAccessingSecurityScopedResource()) }
+                defer {
+                    if scopedOutput { outputDirectory.stopAccessingSecurityScopedResource() }
+                    for (url, started) in scopedInputs where started {
+                        url.stopAccessingSecurityScopedResource()
+                    }
+                }
+
+                let result = try await RecipeExecutor.run(
+                    recipe: recipe,
+                    inputs: inputs,
+                    outputDirectory: outputDirectory
+                ) { [weak self] status in
+                    Task { @MainActor in
+                        guard let self, self.activeRunID == runID else { return }
+                        self.recipeStatusText = status
+                    }
+                }
+
+                guard let self, self.activeRunID == runID else { return }
+                self.lastRecipeOutputs = result.outputURLs
+                if result.log.isEmpty {
+                    let count = result.outputURLs.count
+                    self.recipeStatusText = count == 1 ? "Created 1 output file" : "Created \(count) output files"
+                } else {
+                    self.recipeStatusText = result.log.joined(separator: " · ")
+                }
+
+                if !result.outputURLs.isEmpty {
+                    recentOutputs.record(
+                        toolID: "recipes",
+                        actionTitle: recipeName,
+                        outputs: result.outputURLs,
+                        inputCount: inputs.count
+                    )
+                }
+            } catch is CancellationError {
+                guard let self, self.activeRunID == runID else { return }
+                self.recipeStatusText = "Cancelled “\(recipeName)”."
+            } catch {
+                guard let self, self.activeRunID == runID else { return }
+                self.recipeErrorMessage = error.localizedDescription
+                self.recipeStatusText = nil
+            }
+        }
+    }
+
+    func cancelRecipe() {
+        recipeTask?.cancel()
+    }
+
+    func dismissRecipeBanner() {
+        guard !isRunningRecipe else { return }
+        activeRecipeName = nil
+        recipeStatusText = nil
+        recipeErrorMessage = nil
+        lastRecipeOutputs = []
+    }
+
+    private func scheduleAnalysis() {
+        analysisTask?.cancel()
+        analysisRevision += 1
+        let revision = analysisRevision
+        let snapshotURLs = stagedURLs
+        let existingCache = itemCache
+        isAnalyzing = true
+
+        analysisTask = Task { [weak self] in
+            let analysis = await Task.detached(priority: .userInitiated) {
+                Self.analyzeBasket(urls: snapshotURLs, cached: existingCache)
+            }.value
+            guard !Task.isCancelled, let self, self.analysisRevision == revision else { return }
+            self.items = analysis.items
+            self.itemCache = analysis.cache
+            self.partition = analysis.partition
+            self.totalByteCount = analysis.totalByteCount
+            self.formattedTotalSize = analysis.formattedTotalSize
+            self.isAnalyzing = false
+        }
+    }
+
+    nonisolated private static func canonicalPath(for url: URL) -> String {
+        url.standardizedFileURL.path(percentEncoded: false)
+    }
+
+    nonisolated private static func analyzeBasket(
+        urls: [URL],
+        cached: [String: StagedShelfItem]
+    ) -> BasketAnalysis {
+        let scoped = urls.map { ($0, $0.startAccessingSecurityScopedResource()) }
+        defer {
+            for (url, started) in scoped where started {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        var nextCache = cached
+        var resolvedItems: [StagedShelfItem] = []
+        resolvedItems.reserveCapacity(urls.count)
+        var totalBytes: Int64 = 0
+
+        for url in urls {
+            let key = canonicalPath(for: url)
+            let item: StagedShelfItem
+            if let cachedItem = nextCache[key] {
+                item = cachedItem
+            } else {
+                item = inspectItem(url, canonicalPath: key)
+                nextCache[key] = item
+            }
+            resolvedItems.append(item)
+            totalBytes += item.byteSize
+        }
+
+        let partition = UniversalDropClassifier.partition(urls)
+        let formattedTotal = ByteFormat.string(totalBytes)
+        return BasketAnalysis(
+            items: resolvedItems,
+            cache: nextCache,
+            partition: partition,
+            totalByteCount: totalBytes,
+            formattedTotalSize: formattedTotal
+        )
+    }
+
+    nonisolated private static func inspectItem(_ url: URL, canonicalPath: String) -> StagedShelfItem {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey, .contentTypeKey])
+        let isDirectory = values?.isDirectory == true
+        let byteSize = measureByteSize(for: url, isDirectory: isDirectory, knownFileSize: values?.fileSize)
+        let category = detectCategory(for: url, contentType: values?.contentType, isDirectory: isDirectory)
+        let formatted = byteSize > 0 ? ByteFormat.string(byteSize) : ""
+        return StagedShelfItem(
+            url: url,
+            canonicalPath: canonicalPath,
+            displayName: url.lastPathComponent,
+            byteSize: byteSize,
+            formattedSize: formatted,
+            category: category
+        )
+    }
+
+    nonisolated private static func measureByteSize(
+        for url: URL,
+        isDirectory: Bool,
+        knownFileSize: Int?
+    ) -> Int64 {
+        if !isDirectory {
+            return Int64(knownFileSize ?? 0)
+        }
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: url,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            )
+        else { return 0 }
+
+        var total: Int64 = 0
+        var visited = 0
+        let maxEntries = 2_000
+        while let child = enumerator.nextObject() as? URL {
+            visited += 1
+            if visited > maxEntries { break }
+            let values = try? child.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+            )
+            if values?.isSymbolicLink == true { continue }
+            if values?.isRegularFile == true {
+                total += Int64(values?.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    nonisolated private static func detectCategory(
+        for url: URL,
+        contentType: UTType?,
+        isDirectory: Bool
+    ) -> ShelfFileCategory {
+        if isDirectory { return .folder }
+        let ext = url.pathExtension.lowercased()
+        if contentType?.conforms(to: .pdf) == true || ext == "pdf" { return .pdf }
+        if contentType?.conforms(to: .movie) == true { return .video }
+        if contentType?.conforms(to: .image) == true { return .image }
+        if contentType?.conforms(to: .audio) == true || knownAudioExtensions.contains(ext) { return .audio }
+        if contentType?.conforms(to: .archive) == true || knownArchiveExtensions.contains(ext) { return .archive }
+        return .document
+    }
+
+    nonisolated private static func resolveOutputDirectory(for inputs: [URL]) -> URL {
+        if let first = inputs.first {
+            let accessed = first.startAccessingSecurityScopedResource()
+            defer { if accessed { first.stopAccessingSecurityScopedResource() } }
+            let parent = first.deletingLastPathComponent()
+            if FileManager.default.isWritableFile(atPath: parent.path) {
+                return parent
+            }
+        }
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL.temporaryDirectory
     }
 }
 
@@ -93,129 +485,572 @@ private struct FloatingDropShelfView: View {
     @Bindable var state: FloatingDropShelfState
     @State private var isTargeted = false
 
-    private var headerTitle: String {
-        guard let partition = state.partition else { return "Drop Any File Here" }
-        if partition.hasAnySupported { return partition.summaryText }
-        let count = state.allURLs.count
-        return count == 1 ? "1 File Ready" : "\(count) Files Ready"
+    private var fileCountText: String {
+        let count = state.stagedURLs.count
+        return count == 1 ? "1 File" : "\(count) Files"
+    }
+
+    private var subtitleText: String {
+        if let partition = state.partition, partition.hasAnySupported {
+            return partition.summaryText
+        }
+        return state.isAnalyzing ? "Inspecting staged files…" : "Ready for Clean ZIP or SHA-256"
+    }
+
+    private var contextualActions: [ShelfActionChip] {
+        guard !state.stagedURLs.isEmpty else { return [] }
+        let partition = state.partition ?? UniversalDropPartition()
+        let allURLs = state.stagedURLs
+        let scrubbable = partition.convertibleMedia + partition.pdfs + partition.audio
+        var chips: [ShelfActionChip] = []
+        var addedStripMetadata = false
+
+        if !partition.convertibleMedia.isEmpty {
+            let urls = partition.convertibleMedia
+            chips.append(
+                ShelfActionChip(
+                    id: "shrink",
+                    title: "Shrink",
+                    systemImage: "arrow.down.circle.fill",
+                    tint: .blue
+                ) {
+                    state.clear()
+                    shell.toolUsage.recordLaunch(toolID: shell.convert.tool.id)
+                    shell.runFromMenuBar(urls)
+                }
+            )
+            chips.append(stripMetadataChip(urls: scrubbable))
+            addedStripMetadata = true
+        }
+
+        if !partition.images.isEmpty {
+            let urls = partition.images
+            chips.append(
+                ShelfActionChip(
+                    id: "images-to-pdf",
+                    title: "Images → PDF",
+                    systemImage: "photo.on.rectangle.angled",
+                    tint: .blue
+                ) {
+                    state.clear()
+                    shell.toolUsage.recordLaunch(toolID: DocumentTool().id, page: PDFAction.imagesToPDF.id)
+                    shell.openPDF(PDFServiceRequest(action: .imagesToPDF, urls: urls))
+                }
+            )
+        }
+
+        if !partition.pdfs.isEmpty {
+            let urls = partition.pdfs
+            chips.append(
+                ShelfActionChip(
+                    id: "pdf-organize",
+                    title: "Organize",
+                    systemImage: "rectangle.grid.2x2",
+                    tint: .red
+                ) {
+                    state.clear()
+                    shell.toolUsage.recordLaunch(toolID: DocumentTool().id, page: PDFAction.organize.id)
+                    shell.openPDF(PDFServiceRequest(action: .organize, urls: urls))
+                }
+            )
+            chips.append(
+                ShelfActionChip(
+                    id: "pdf-compress",
+                    title: "Compress",
+                    systemImage: "arrow.down.doc.fill",
+                    tint: .orange
+                ) {
+                    state.clear()
+                    shell.toolUsage.recordLaunch(toolID: DocumentTool().id, page: PDFAction.compress.id)
+                    shell.openPDF(PDFServiceRequest(action: .compress, urls: urls))
+                }
+            )
+            if urls.count >= 2 {
+                chips.append(
+                    ShelfActionChip(
+                        id: "pdf-merge",
+                        title: "Merge All",
+                        systemImage: "doc.on.doc.fill",
+                        tint: .orange
+                    ) {
+                        state.clear()
+                        shell.toolUsage.recordLaunch(toolID: DocumentTool().id, page: PDFAction.merge.id)
+                        shell.openPDF(PDFServiceRequest(action: .merge, urls: urls))
+                    }
+                )
+            }
+            chips.append(
+                ShelfActionChip(
+                    id: "pdf-ocr",
+                    title: "OCR",
+                    systemImage: "doc.text.viewfinder",
+                    tint: .indigo
+                ) {
+                    state.clear()
+                    shell.toolUsage.recordLaunch(toolID: DocumentTool().id, page: PDFAction.ocr.id)
+                    shell.openPDF(PDFServiceRequest(action: .ocr, urls: urls))
+                }
+            )
+        }
+
+        if !partition.audioCapable.isEmpty {
+            let urls = partition.audioCapable
+            chips.append(
+                ShelfActionChip(
+                    id: "audio-transcribe",
+                    title: "Transcribe",
+                    systemImage: "waveform",
+                    tint: .teal
+                ) {
+                    routeAudio(urls, action: .transcribe)
+                }
+            )
+            chips.append(
+                ShelfActionChip(
+                    id: "audio-convert",
+                    title: "Convert",
+                    systemImage: "arrow.triangle.2.circlepath",
+                    tint: .blue
+                ) {
+                    routeAudio(urls, action: .convert)
+                }
+            )
+        }
+
+        if !addedStripMetadata, !scrubbable.isEmpty {
+            chips.append(stripMetadataChip(urls: scrubbable))
+        }
+
+        chips.append(
+            ShelfActionChip(
+                id: "clean-zip",
+                title: "Clean ZIP",
+                systemImage: "archivebox.fill",
+                tint: .indigo
+            ) {
+                state.clear()
+                shell.toolUsage.recordLaunch(toolID: FileLabTool().id, page: FileLabAction.archive.id)
+                shell.routeToFileLab(urls: allURLs, action: .archive)
+            }
+        )
+        chips.append(
+            ShelfActionChip(
+                id: "sha-256",
+                title: "SHA-256",
+                systemImage: "checkmark.seal.fill",
+                tint: .green
+            ) {
+                state.clear()
+                shell.toolUsage.recordLaunch(toolID: FileLabTool().id, page: FileLabAction.checksum.id)
+                shell.routeToFileLab(urls: allURLs, action: .checksum)
+            }
+        )
+
+        return chips
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let partition = state.partition, !state.allURLs.isEmpty {
-                HStack {
-                    Label(headerTitle, systemImage: "tray.full.fill")
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        state.clear()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Clear dropped files")
-                    .accessibilityLabel("Clear dropped files")
+        ZStack {
+            VStack(alignment: .leading, spacing: 10) {
+                if state.stagedURLs.isEmpty {
+                    emptyDropState
+                } else {
+                    stagedBasketContent
                 }
+            }
+            .padding(12)
+            .frame(minWidth: 288, maxWidth: .infinity, minHeight: 340, maxHeight: .infinity, alignment: .topLeading)
 
-                ScrollView {
-                    VStack(spacing: 6) {
-                        if !partition.convertibleMedia.isEmpty {
-                            let count = partition.convertibleMedia.count
-                            let label = count == 1 ? "Shrink Media File" : "Shrink \(count) Media Files"
-                            shelfButton(label, systemImage: "arrow.down.circle.fill", tint: .blue) {
-                                let urls = partition.convertibleMedia
-                                state.clear()
-                                shell.runFromMenuBar(urls)
-                            }
-                        }
-                        if !partition.pdfs.isEmpty {
-                            if partition.pdfs.count > 1 {
-                                shelfButton("Merge PDFs", systemImage: "doc.on.doc.fill", tint: .orange) {
-                                    let urls = partition.pdfs
-                                    state.clear()
-                                    shell.openPDF(PDFServiceRequest(action: .merge, urls: urls))
-                                }
-                            }
-                            shelfButton("Compress PDF", systemImage: "doc.fill", tint: .orange) {
-                                let urls = partition.pdfs
-                                state.clear()
-                                shell.openPDF(PDFServiceRequest(action: .compress, urls: urls))
-                            }
-                            shelfButton("OCR PDF", systemImage: "doc.text.viewfinder", tint: .orange) {
-                                let urls = partition.pdfs
-                                state.clear()
-                                shell.openPDF(PDFServiceRequest(action: .ocr, urls: urls))
-                            }
-                        }
-                        if !partition.audioCapable.isEmpty {
-                            shelfButton("Transcribe Audio", systemImage: "waveform", tint: .teal) {
-                                let urls = partition.audioCapable
-                                state.clear()
-                                shell.audio.receive(urls: urls, action: .transcribe)
-                                shell.requestedToolRoute = MacToolRoute(
-                                    toolID: AudioTool().id, page: AudioAction.transcribe.id)
-                                shell.showMainWindow()
-                            }
-                        }
-                        let scrubbable = partition.convertibleMedia + partition.pdfs + partition.audio
-                        if !scrubbable.isEmpty {
-                            shelfButton("Strip Private Metadata", systemImage: "shield.checkered", tint: .green) {
-                                state.clear()
-                                shell.routeToMetadata(urls: scrubbable, action: .scrub)
-                            }
-                        }
-                        shelfButton("Create Clean ZIP / Vault", systemImage: "archivebox.fill", tint: .indigo) {
-                            let urls = state.allURLs
-                            state.clear()
-                            shell.routeToFileLab(urls: urls, action: .archive)
-                        }
-                        if state.allURLs.count == 1 {
-                            shelfButton("Verify Checksum", systemImage: "checkmark.seal.fill", tint: .indigo) {
-                                let urls = state.allURLs
-                                state.clear()
-                                shell.routeToFileLab(urls: urls, action: .checksum)
-                            }
-                        }
-                    }
-                }
-            } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "tray.and.arrow.down.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(isTargeted ? .blue : .secondary)
-                    Text("Drop Any File Here")
-                        .font(.headline)
-                    Text("Videos, photos, PDFs, audio, or any file to zip or hash.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Button("Choose Files…", action: chooseFiles)
-                        .controlSize(.small)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if isTargeted {
+                dropHighlightOverlay
             }
         }
-        .padding(14)
-        .frame(width: 300, height: 248)
-        .background(isTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
+        .background(.ultraThinMaterial)
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
-            ingest(urls)
+            state.append(urls: urls)
             return true
         } isTargeted: { targeted in
             isTargeted = targeted
         }
     }
 
-    private func ingest(_ urls: [URL]) {
-        Task {
-            let classified = await Task.detached(priority: .userInitiated) {
-                UniversalDropClassifier.partition(urls)
-            }.value
-            state.accept(urls: urls, partition: classified)
+    private var emptyDropState: some View {
+        VStack(spacing: 12) {
+            Spacer(minLength: 0)
+            VStack(spacing: 10) {
+                Image(systemName: isTargeted ? "plus.circle.fill" : "tray.and.arrow.down.fill")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(isTargeted ? Color.accentColor : Color.secondary)
+                Text(isTargeted ? "Release to Stage" : "Drop Files Here")
+                    .font(.headline)
+                Text("Accumulate videos, photos, PDFs, audio, or any files for 1-click actions or recipes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button(action: chooseFiles) {
+                    Label("Add Files…", systemImage: "plus.circle.fill")
+                        .font(.callout.weight(.medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity)
+            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        isTargeted ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10),
+                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                    )
+            )
+            if state.showsRecipeBanner {
+                recipeStatusBanner
+            }
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var stagedBasketContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            basketHeader
+            stagedFileList
+            recipeMenu
+            if state.showsRecipeBanner {
+                recipeStatusBanner
+            }
+            contextualActionGrid
+        }
+    }
+
+    private var basketHeader: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(fileCountText)
+                        .font(.headline)
+                    if !state.formattedTotalSize.isEmpty {
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        Text(state.formattedTotalSize)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+
+                Text(subtitleText)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button(action: chooseFiles) {
+                Label("Add Files…", systemImage: "plus")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Add more files to the shelf")
+
+            Button("Clear") {
+                state.clear()
+            }
+            .buttonStyle(.plain)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .disabled(state.isRunningRecipe)
+            .help("Clear all staged files")
+            .accessibilityLabel("Clear staged files")
+        }
+    }
+
+    private var stagedFileList: some View {
+        ScrollView {
+            LazyVStack(spacing: 3) {
+                ForEach(state.items) { item in
+                    HStack(spacing: 7) {
+                        Image(systemName: item.category.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(item.category.tint)
+                            .frame(width: 15)
+                        Text(item.displayName)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        if !item.formattedSize.isEmpty {
+                            Text(item.formattedSize)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                        Button {
+                            state.remove(id: item.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16, height: 16)
+                                .background(.quaternary.opacity(0.6), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isRunningRecipe)
+                        .help("Remove \(item.displayName)")
+                        .accessibilityLabel("Remove \(item.displayName)")
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(.primary.opacity(0.035), in: .rect(cornerRadius: 7))
+                }
+            }
+            .padding(5)
+        }
+        .frame(minHeight: 54, maxHeight: 112)
+        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
+        )
+    }
+
+    private var recipeMenu: some View {
+        let recipes = RecipeStore().allRecipes()
+        let custom = recipes.filter { !$0.isBuiltIn }
+        let builtIn = recipes.filter(\.isBuiltIn)
+
+        return Menu {
+            if !custom.isEmpty {
+                Section("Custom Recipes") {
+                    ForEach(custom) { recipe in
+                        recipeMenuButton(recipe)
+                    }
+                }
+                Section("Built-In Recipes") {
+                    ForEach(builtIn) { recipe in
+                        recipeMenuButton(recipe)
+                    }
+                }
+            } else {
+                ForEach(recipes) { recipe in
+                    recipeMenuButton(recipe)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "flowchart.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.purple)
+                Text("Run Recipe ▾")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                Text("\(recipes.count)")
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.quaternary.opacity(0.7), in: .capsule)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect(cornerRadius: 10))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
+        .disabled(state.isRunningRecipe || state.stagedURLs.isEmpty)
+        .help("Run a workflow recipe directly in the shelf")
+    }
+
+    private func recipeMenuButton(_ recipe: WorkflowRecipe) -> some View {
+        Button {
+            state.runRecipe(
+                recipe,
+                relaunchGate: shell.services.relaunchGate,
+                recentOutputs: shell.recentOutputs
+            )
+        } label: {
+            Label(recipe.name, systemImage: recipe.steps.first?.systemImage ?? "flowchart")
+        }
+    }
+
+    private var recipeStatusBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if state.isRunningRecipe {
+                HStack(spacing: 7) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(state.recipeStatusText ?? "Running recipe…")
+                        .font(.caption)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Cancel") {
+                        state.cancelRecipe()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            } else if !state.lastRecipeOutputs.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let name = state.activeRecipeName {
+                            Text(name)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        if let status = state.recipeStatusText {
+                            Text(status)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        state.dismissRecipeBanner()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss recipe status")
+                }
+
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting(state.lastRecipeOutputs)
+                } label: {
+                    Label("Reveal in Finder", systemImage: "folder.fill")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else if let error = state.recipeErrorMessage {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(error)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        state.dismissRecipeBanner()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss error")
+                }
+            } else if let status = state.recipeStatusText {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(.secondary)
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        state.dismissRecipeBanner()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss status")
+                }
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 10))
+    }
+
+    private var contextualActionGrid: some View {
+        let chips = contextualActions
+        let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+
+        return ScrollView {
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(chips) { chip in
+                    Button(action: chip.action) {
+                        HStack(spacing: 6) {
+                            Image(systemName: chip.systemImage)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(chip.tint)
+                                .frame(width: 14)
+                            Text(chip.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 9))
+                    .disabled(state.isRunningRecipe)
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+
+    private var dropHighlightOverlay: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.accentColor.opacity(0.08))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            if !state.stagedURLs.isEmpty {
+                Label("Drop to Add to Shelf", systemImage: "plus.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor, in: .capsule)
+            }
+        }
+        .padding(6)
+        .allowsHitTesting(false)
+    }
+
+    private func stripMetadataChip(urls: [URL]) -> ShelfActionChip {
+        ShelfActionChip(
+            id: "strip-metadata",
+            title: "Strip Metadata",
+            systemImage: "shield.checkered",
+            tint: .green
+        ) {
+            state.clear()
+            shell.toolUsage.recordLaunch(toolID: MetadataTool().id, page: MetadataAction.scrub.id)
+            shell.routeToMetadata(urls: urls, action: .scrub)
+        }
+    }
+
+    private func routeAudio(_ urls: [URL], action: AudioAction) {
+        state.clear()
+        shell.toolUsage.recordLaunch(toolID: AudioTool().id, page: action.id)
+        shell.audio.receive(urls: urls, action: action)
+        shell.requestedToolRoute = MacToolRoute(toolID: AudioTool().id, page: action.id)
+        shell.showMainWindow()
     }
 
     private func chooseFiles() {
@@ -227,29 +1062,7 @@ private struct FloatingDropShelfView: View {
         panel.begin { response in
             guard response == .OK, !panel.urls.isEmpty else { return }
             let urls = panel.urls
-            Task { @MainActor in ingest(urls) }
+            Task { @MainActor in state.append(urls: urls) }
         }
-    }
-
-    private func shelfButton(
-        _ title: String,
-        systemImage: String,
-        tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack {
-                Label(title, systemImage: systemImage)
-                    .foregroundStyle(tint)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
     }
 }
