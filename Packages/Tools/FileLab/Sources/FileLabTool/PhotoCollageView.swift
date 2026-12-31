@@ -469,10 +469,14 @@ public final class PhotoCollageModel {
 public struct PhotoCollageView: View {
     @Bindable private var model: PhotoCollageModel
     private let accentColor: Color
-    @State private var isPickingImages = false
-    @State private var isDropTargeted = false
+    @Environment(\.studioDensity) private var density
+    @State private var isImportingPhotos = false
+    @State private var isTargeted = false
     #if os(macOS)
+        @State private var isInspectorPresented = true
         @State private var isPickingExportFolder = false
+    #else
+        @State private var isInspectorPresented = false
     #endif
 
     public init(model: PhotoCollageModel, accentColor: Color = .pink) {
@@ -481,50 +485,44 @@ public struct PhotoCollageView: View {
     }
 
     public var body: some View {
-        Form {
-            previewSection
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "xmark.octagon.fill")
-                        .foregroundStyle(.red)
+        Group {
+            if model.items.isEmpty {
+                emptyDropStage
+            } else {
+                StudioCanvasInspectorLayout(
+                    inspectorTitle: "Layout & Style",
+                    isInspectorPresented: $isInspectorPresented
+                ) {
+                    canvasWorkspace
+                } inspector: {
+                    inspectorForm
                 }
             }
-            photosStripSection
-            layoutAndCanvasSection
-            frameAndCaptionsSection
-            exportFormatSection
         }
-        .formStyle(.grouped)
         .tint(accentColor)
         .safeAreaBar(edge: .bottom) {
             if model.isWorking {
-                HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text(model.statusText ?? "Working…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel", role: .cancel) { model.cancelWork() }
-                        .keyboardShortcut(.cancelAction)
+                workingProgressBar
+            }
+        }
+        #if os(macOS)
+            .toolbar {
+                if !model.items.isEmpty {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label(
+                                isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing"
+                            )
+                        }
+                        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                        .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                    }
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
             }
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(
-                        accentColor,
-                        style: StrokeStyle(lineWidth: 3, dash: [10, 6])
-                    )
-                    .background(accentColor.opacity(0.08), in: .rect(cornerRadius: 14))
-                    .padding(8)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        #if os(iOS)
+        #else
             .navigationTitle("Photo Collage")
         #endif
         .dropDestination(for: URL.self) { urls, _ in
@@ -532,10 +530,10 @@ public struct PhotoCollageView: View {
             model.addFiles(urls)
             return true
         } isTargeted: { targeted in
-            isDropTargeted = targeted
+            isTargeted = targeted
         }
         .studioFileImporter(
-            isPresented: $isPickingImages,
+            isPresented: $isImportingPhotos,
             allowedContentTypes: [.image],
             allowsMultipleSelection: true
         ) { result in
@@ -555,157 +553,258 @@ public struct PhotoCollageView: View {
         #endif
     }
 
-    private var previewSection: some View {
-        Section {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.secondary.opacity(0.08))
-                if let preview = model.previewImage {
-                    Image(decorative: preview, scale: 1)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(12)
-                } else {
-                    emptyCanvasPlaceholder
-                }
-                if model.isRenderingPreview {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(6)
-                                .background(.regularMaterial, in: .circle)
-                        }
-                        Spacer()
-                    }
-                    .padding(10)
-                    .allowsHitTesting(false)
+    private var emptyDropStage: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Drop Photos to Compose a Collage",
+                    subtitle:
+                        "Arrange 2 to 9 photos into Grids, Bento layouts, Strips, or Polaroid sheets offline.",
+                    systemImage: "rectangle.grid.2x2.fill",
+                    tint: accentColor,
+                    badges: ["Grid", "Bento", "Polaroid", "PNG", "HEIC"],
+                    primaryButtonTitle: "Choose Photos…",
+                    isTargeted: isTargeted,
+                    onPrimaryAction: { isImportingPhotos = true }
+                )
+                .frame(maxWidth: 620)
+
+                if let error = model.error {
+                    errorBanner(error)
+                        .frame(maxWidth: 620)
                 }
             }
-            .frame(minHeight: 260, maxHeight: 380)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.secondary.opacity(0.2))
-            )
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 
-            actionBar
+    private var canvasWorkspace: some View {
+        VStack(spacing: density.sectionSpacing) {
+            collagePreviewStage
+            filmstripBar
 
-            if let exportedURL = model.lastExportedURL {
-                HStack(spacing: 10) {
-                    Label("Exported \(exportedURL.lastPathComponent)", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .font(.caption)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let bytes = model.lastExportedBytes, bytes > 0 {
-                        Text(bytes.formatted(.byteCount(style: .file)))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+            if let error = model.error {
+                errorBanner(error)
+            }
+
+            if let exportedURL = model.lastExportedURL, !model.isWorking {
+                resultBar(exportedURL)
+            }
+        }
+        .padding(density.cardPadding)
+        #if os(iOS)
+            .padding(.bottom, 64)
+        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var collagePreviewStage: some View {
+        let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+        return ZStack {
+            shape
+                .fill(Color.secondary.opacity(0.08))
+
+            if let preview = model.previewImage {
+                Image(decorative: preview, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+                    .padding(18)
+            } else {
+                singlePhotoPlaceholder
+            }
+
+            VStack {
+                HStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.options.layout.systemImage)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(accentColor)
+                        Text("\(model.options.layout.title) • \(model.options.aspect.dimensionsLabel) px")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(.ultraThinMaterial, in: .capsule)
+                    .overlay(
+                        Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                    )
+                    Spacer()
+                }
+                Spacer()
+            }
+            .padding(14)
+            .allowsHitTesting(false)
+
+            if model.isRenderingPreview {
+                VStack {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(7)
+                            .background(.regularMaterial, in: .circle)
                     }
                     Spacer()
-                    ShareLink(item: exportedURL)
-                        .font(.caption)
-                    #if os(macOS)
-                        Button("Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
-                        }
-                        .font(.caption)
-                    #endif
                 }
+                .padding(14)
+                .allowsHitTesting(false)
             }
-        } header: {
-            HStack {
-                Text("Preview")
-                Spacer()
-                Text("\(model.options.aspect.dimensionsLabel) px")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+        .overlay {
+            if isTargeted {
+                shape
+                    .strokeBorder(accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                    .background(accentColor.opacity(0.09), in: shape)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
 
-    private var emptyCanvasPlaceholder: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "square.grid.2x2.fill")
+    private var singlePhotoPlaceholder: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "photo.badge.plus")
                 .font(.largeTitle)
                 .foregroundStyle(accentColor)
-            Text(
-                model.items.count == 1
-                    ? "Add at least 1 more photo to compose a collage."
-                    : "Drop 2 to \(PhotoCollageRenderer.maxImages) photos here or choose files to build a collage."
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 340)
+            Text("Add at least 1 more photo to compose a collage.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            Button("Add Photos…", systemImage: "photo.badge.plus") {
+                StudioHaptics.lightImpact()
+                isImportingPhotos = true
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isWorking || !model.canAddMore)
         }
         .padding(24)
     }
 
-    private var actionBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var filmstripBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Button("Add Photos…", systemImage: "photo.badge.plus") {
-                    isPickingImages = true
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.isWorking || !model.canAddMore)
+                Label(
+                    "Photos (\(model.items.count)/\(PhotoCollageRenderer.maxImages))",
+                    systemImage: "photo.on.rectangle.angled"
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
 
                 Spacer()
 
-                if !model.items.isEmpty {
-                    Button("Clear", role: .destructive) {
-                        model.clear()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isWorking)
+                Button("Add Photos…", systemImage: "photo.badge.plus") {
+                    StudioHaptics.lightImpact()
+                    isImportingPhotos = true
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking || !model.canAddMore)
+
+                Button("Clear", role: .destructive) {
+                    model.clear()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
             }
 
-            if model.items.count >= 2 {
-                HStack(spacing: 8) {
-                    Button(
-                        model.copiedRecently ? "Copied" : "Copy Image",
-                        systemImage: model.copiedRecently ? "checkmark" : "doc.on.clipboard"
-                    ) {
-                        model.copyPreviewImage()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                        photoStripCard(item: item, index: index, total: model.items.count)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isWorking || model.previewImage == nil)
-
-                    Button("Export Collage…", systemImage: "square.and.arrow.down") {
-                        #if os(macOS)
-                            isPickingExportFolder = true
-                        #else
-                            model.exportToTemporaryDirectory()
-                        #endif
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.canExport)
-
-                    Spacer()
                 }
+                .padding(.vertical, 2)
             }
         }
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
-    private var photosStripSection: some View {
-        Section("Photos (\(model.items.count)/\(PhotoCollageRenderer.maxImages))") {
-            if model.items.isEmpty {
-                Text("Photos appear here in collage order. Reorder or remove any image before exporting.")
-                    .font(.caption)
+    private var inspectorForm: some View {
+        Form {
+            layoutAndCanvasSection
+            frameAndCaptionsSection
+            exportFormatSection
+        }
+        .formStyle(.grouped)
+        .tint(accentColor)
+    }
+
+    private var workingProgressBar: some View {
+        HStack(spacing: 12) {
+            ProgressView().controlSize(.small)
+            Text(model.statusText ?? "Working…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Cancel", role: .cancel) { model.cancelWork() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "xmark.octagon.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.error = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                            photoStripCard(item: item, index: index, total: model.items.count)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss error")
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+    }
+
+    private func resultBar(_ exportedURL: URL) -> some View {
+        var subtitleParts = ["\(model.options.aspect.dimensionsLabel) px"]
+        if let bytes = model.lastExportedBytes, bytes > 0 {
+            subtitleParts.append(bytes.formatted(.byteCount(style: .file)))
+        }
+        return StudioResultBar(
+            title: exportedURL.lastPathComponent,
+            subtitle: subtitleParts.joined(separator: " • "),
+            tint: .green
+        ) {
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(item: exportedURL) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            #else
+                ShareLink(item: exportedURL) {
+                    Label("Share Collage", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            #endif
         }
     }
 
@@ -742,6 +841,7 @@ public struct PhotoCollageView: View {
 
             HStack(spacing: 6) {
                 Button {
+                    StudioHaptics.selection()
                     model.moveItemLeft(id: item.id)
                 } label: {
                     Image(systemName: "chevron.left")
@@ -753,6 +853,7 @@ public struct PhotoCollageView: View {
                 .accessibilityLabel("Move \(item.caption) left")
 
                 Button {
+                    StudioHaptics.selection()
                     model.moveItemRight(id: item.id)
                 } label: {
                     Image(systemName: "chevron.right")
@@ -764,6 +865,7 @@ public struct PhotoCollageView: View {
                 .accessibilityLabel("Move \(item.caption) right")
 
                 Button(role: .destructive) {
+                    StudioHaptics.selection()
                     model.removeItem(id: item.id)
                 } label: {
                     Image(systemName: "xmark")
@@ -860,7 +962,7 @@ public struct PhotoCollageView: View {
     }
 
     private var exportFormatSection: some View {
-        Section("Export Format") {
+        Section("Export") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Format")
                     .font(.caption.weight(.medium))
@@ -891,12 +993,47 @@ public struct PhotoCollageView: View {
             Text("Exports render a clean metadata-free image without EXIF or GPS tags.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            VStack(spacing: 8) {
+                Button {
+                    StudioHaptics.selection()
+                    model.copyPreviewImage()
+                } label: {
+                    Label(
+                        model.copiedRecently ? "Copied" : "Copy Image",
+                        systemImage: model.copiedRecently ? "checkmark" : "doc.on.clipboard"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(model.isWorking || model.previewImage == nil)
+
+                Button {
+                    StudioHaptics.lightImpact()
+                    #if os(macOS)
+                        isPickingExportFolder = true
+                    #else
+                        isInspectorPresented = false
+                        model.exportToTemporaryDirectory()
+                    #endif
+                } label: {
+                    Label("Export Collage…", systemImage: "square.and.arrow.down")
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!model.canExport)
+            }
+            .padding(.top, 2)
         }
     }
 
     private func layoutPill(_ style: CollageLayoutStyle) -> some View {
         let isSelected = model.options.layout == style
         return Button {
+            StudioHaptics.selection()
             model.options.layout = style
         } label: {
             Label(style.title, systemImage: style.systemImage)
@@ -916,6 +1053,7 @@ public struct PhotoCollageView: View {
     private func aspectPill(_ preset: CollageAspectPreset) -> some View {
         let isSelected = model.options.aspect == preset
         return Button {
+            StudioHaptics.selection()
             model.options.aspect = preset
         } label: {
             VStack(alignment: .leading, spacing: 1) {
@@ -942,6 +1080,7 @@ public struct PhotoCollageView: View {
         let isSelected = model.options.background == style
         let rgb = style.colorsRGB
         return Button {
+            StudioHaptics.selection()
             model.options.background = style
         } label: {
             VStack(spacing: 4) {
@@ -982,6 +1121,7 @@ public struct PhotoCollageView: View {
     private func formatPill(_ format: CollageExportFormat) -> some View {
         let isSelected = model.options.format == format
         return Button {
+            StudioHaptics.selection()
             model.options.format = format
         } label: {
             Text(format.title)

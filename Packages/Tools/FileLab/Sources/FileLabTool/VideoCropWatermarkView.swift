@@ -363,14 +363,18 @@ public final class VideoCropWatermarkModel {
 }
 
 public struct VideoCropWatermarkView: View {
-    private static let accentColor: Color = .indigo
+    private static let accentColor: Color = .teal
 
     @Bindable private var model: VideoCropWatermarkModel
-    @State private var isPickingVideo = false
-    @State private var isDropTargeted = false
+    @Environment(\.studioDensity) private var density
+    @State private var isImportingVideo = false
+    @State private var isTargeted = false
     @State private var dragStartCropRect: NormalizedCropRect?
     #if os(macOS)
+        @State private var isInspectorPresented = true
         @State private var isPickingOutputFolder = false
+    #else
+        @State private var isInspectorPresented = false
     #endif
 
     public init(model: VideoCropWatermarkModel) {
@@ -378,57 +382,44 @@ public struct VideoCropWatermarkView: View {
     }
 
     public var body: some View {
-        Form {
-            previewSection
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "xmark.octagon.fill")
-                        .foregroundStyle(.red)
+        Group {
+            if model.sourceURL == nil {
+                emptyDropStage
+            } else {
+                StudioCanvasInspectorLayout(
+                    inspectorTitle: "Crop & Watermark",
+                    isInspectorPresented: $isInspectorPresented
+                ) {
+                    canvasWorkspace
+                } inspector: {
+                    inspectorForm
                 }
             }
-            cropAndAspectSection
-            watermarkSection
-            exportSettingsSection
-            if let result = model.lastResult, !model.isWorking {
-                completionSection(result)
-            }
         }
-        .formStyle(.grouped)
         .tint(Self.accentColor)
         .safeAreaBar(edge: .bottom) {
             if model.isWorking {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        Text(model.statusText ?? "Exporting reframed video…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(Int((model.progress * 100).rounded()))%")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Button("Cancel", role: .cancel) { model.cancelWork() }
-                            .keyboardShortcut(.cancelAction)
+                workingProgressBar
+            }
+        }
+        #if os(macOS)
+            .toolbar {
+                if model.sourceURL != nil {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label(
+                                isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing"
+                            )
+                        }
+                        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                        .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
                     }
-                    ProgressView(value: model.progress)
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
             }
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(
-                        Self.accentColor,
-                        style: StrokeStyle(lineWidth: 3, dash: [10, 6])
-                    )
-                    .background(Self.accentColor.opacity(0.08), in: .rect(cornerRadius: 14))
-                    .padding(8)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        #if os(iOS)
+        #else
             .navigationTitle("Video Reframe")
         #endif
         .dropDestination(for: URL.self) { urls, _ in
@@ -438,10 +429,10 @@ public struct VideoCropWatermarkView: View {
             model.loadVideo(from: first)
             return true
         } isTargeted: { targeted in
-            isDropTargeted = targeted
+            isTargeted = targeted
         }
         .studioFileImporter(
-            isPresented: $isPickingVideo,
+            isPresented: $isImportingVideo,
             allowedContentTypes: [.movie]
         ) { result in
             if case .success(let url) = result {
@@ -460,73 +451,283 @@ public struct VideoCropWatermarkView: View {
         #endif
     }
 
-    private var previewSection: some View {
-        Section {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(red: 0.07, green: 0.08, blue: 0.11))
+    private var emptyDropStage: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Drop a Video to Crop & Reframe",
+                    subtitle:
+                        "Reframe to 9:16, 1:1, 4:5, or custom dimensions with optional corner watermark burn-in.",
+                    systemImage: "crop",
+                    tint: Self.accentColor,
+                    badges: ["9:16", "1:1", "4:5", "HEVC", "H.264"],
+                    primaryButtonTitle: "Choose Video…",
+                    isTargeted: isTargeted,
+                    onPrimaryAction: { isImportingVideo = true }
+                )
+                .frame(maxWidth: 620)
 
-                if let frame = model.previewFrame {
-                    interactiveCanvas(frame: frame)
-                        .padding(10)
-                } else {
-                    emptyCanvasPlaceholder
-                }
-
-                if let size = model.outputPixelSize, model.previewFrame != nil {
-                    VStack {
-                        HStack {
-                            Text("\(size.width) × \(size.height)")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(.ultraThinMaterial, in: .capsule)
-                                .foregroundStyle(.white)
-                            Spacer()
-                        }
-                        Spacer()
-                    }
-                    .padding(14)
-                    .allowsHitTesting(false)
-                }
-
-                if model.isLoadingPreview {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(6)
-                                .background(.regularMaterial, in: .circle)
-                        }
-                        Spacer()
-                    }
-                    .padding(14)
-                    .allowsHitTesting(false)
+                if let error = model.error {
+                    errorBanner(error)
+                        .frame(maxWidth: 620)
                 }
             }
-            .frame(minHeight: 260, maxHeight: 400)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.secondary.opacity(0.2))
-            )
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var canvasWorkspace: some View {
+        VStack(spacing: density.sectionSpacing) {
+            sourceToolbarStrip
+            visualCropStage
 
             if let info = model.sourceInfo {
                 previewScrubber(info: info)
-                sourceInfoStrip(info)
             }
 
-            actionStrip
-        } header: {
-            HStack {
-                Text("Preview & Crop")
-                Spacer()
-                if let size = model.outputPixelSize {
-                    Text("\(size.width) × \(size.height) px")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+            if let error = model.error {
+                errorBanner(error)
+            }
+
+            if let result = model.lastResult, !model.isWorking {
+                resultBar(result)
+            }
+        }
+        .padding(density.cardPadding)
+        #if os(iOS)
+            .padding(.bottom, 64)
+        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var sourceToolbarStrip: some View {
+        HStack(spacing: 12) {
+            if let info = model.sourceInfo {
+                sourceInfoStrip(info)
+            } else if let url = model.sourceURL {
+                HStack(spacing: 8) {
+                    Image(systemName: "film")
+                        .foregroundStyle(Self.accentColor)
+                    Text(url.lastPathComponent)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
                 }
             }
+
+            HStack(spacing: 8) {
+                Button("Replace…", systemImage: "film.stack") {
+                    isImportingVideo = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+
+                Button("Clear", role: .destructive) {
+                    model.clear()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private var visualCropStage: some View {
+        let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+        return ZStack {
+            shape
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.06, green: 0.07, blue: 0.10),
+                            Color(red: 0.09, green: 0.11, blue: 0.15),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+            if let frame = model.previewFrame {
+                interactiveCanvas(frame: frame)
+                    .padding(14)
+            } else {
+                loadingCanvasPlaceholder
+            }
+
+            if let size = model.outputPixelSize, model.previewFrame != nil {
+                VStack {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "aspectratio")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Self.accentColor)
+                            Text("\(size.width) × \(size.height) px")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                            if model.options.aspectPreset != .free {
+                                Text("• \(model.options.aspectPreset.title)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.78))
+                            }
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: .capsule)
+                        .overlay(
+                            Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                        )
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .allowsHitTesting(false)
+            }
+
+            if model.isLoadingPreview {
+                VStack {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(7)
+                            .background(.regularMaterial, in: .circle)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+        .clipShape(shape)
+        .overlay {
+            if isTargeted {
+                shape
+                    .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                    .background(Self.accentColor.opacity(0.10), in: shape)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                shape
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var loadingCanvasPlaceholder: some View {
+        VStack(spacing: 10) {
+            if model.isLoadingPreview {
+                ProgressView()
+                    .controlSize(.regular)
+                    .tint(.white)
+                Text("Loading video frame…")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.76))
+            } else {
+                Image(systemName: "film.slash")
+                    .font(.title)
+                    .foregroundStyle(.white.opacity(0.6))
+                Text("Preview unavailable for this clip.")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+        }
+        .padding(24)
+    }
+
+    private var inspectorForm: some View {
+        Form {
+            cropAndAspectSection
+            watermarkSection
+            exportSettingsSection
+        }
+        .formStyle(.grouped)
+        .tint(Self.accentColor)
+    }
+
+    private var workingProgressBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text(model.statusText ?? "Exporting reframed video…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int((model.progress * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button("Cancel", role: .cancel) { model.cancelWork() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            ProgressView(value: model.progress)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "xmark.octagon.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.error = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss error")
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+    }
+
+    private func resultBar(_ result: VideoCropResult) -> some View {
+        let sizeString = ByteCountFormatter.string(
+            fromByteCount: result.outputBytes,
+            countStyle: .file
+        )
+        return StudioResultBar(
+            title: result.outputURL.lastPathComponent,
+            subtitle: "\(result.outputWidth) × \(result.outputHeight) px • \(sizeString)",
+            tint: .green
+        ) {
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([result.outputURL])
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(item: result.outputURL) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            #else
+                ShareLink(item: result.outputURL) {
+                    Label("Share Video", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            #endif
         }
     }
 
@@ -683,24 +884,10 @@ public struct VideoCropWatermarkView: View {
         }
     }
 
-    private var emptyCanvasPlaceholder: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "crop")
-                .font(.largeTitle)
-                .foregroundStyle(Self.accentColor)
-            Text("Drop a video here or choose a clip to crop, reframe, and burn in a watermark.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
-        }
-        .padding(24)
-    }
-
     private func previewScrubber(info: VideoCropSourceInfo) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Preview Frame")
+                Label("Preview Frame", systemImage: "film.stack")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -716,6 +903,9 @@ public struct VideoCropWatermarkView: View {
             )
             .disabled(model.isWorking)
         }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     private func sourceInfoStrip(_ info: VideoCropSourceInfo) -> some View {
@@ -730,46 +920,9 @@ public struct VideoCropWatermarkView: View {
                 Text(sourceInfoCaption(info))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Spacer()
-        }
-    }
-
-    private var actionStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button("Choose Video…", systemImage: "film.stack") {
-                    isPickingVideo = true
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.isWorking)
-
-                Spacer()
-
-                if model.sourceURL != nil {
-                    Button("Clear", role: .destructive) {
-                        model.clear()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isWorking)
-                }
-            }
-
-            if model.sourceURL != nil {
-                HStack(spacing: 8) {
-                    Button("Export Reframed Video…", systemImage: "square.and.arrow.down") {
-                        #if os(macOS)
-                            isPickingOutputFolder = true
-                        #else
-                            model.exportVideoToTemporaryDirectory()
-                        #endif
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.canExport)
-
-                    Spacer()
-                }
-            }
+            Spacer(minLength: 8)
         }
     }
 
@@ -821,17 +974,16 @@ public struct VideoCropWatermarkView: View {
                 disabled: model.isWorking
             )
 
-            HStack {
-                Spacer()
-                Button("Reset Crop", systemImage: "arrow.counterclockwise") {
-                    model.resetCrop()
-                }
-                .buttonStyle(.bordered)
-                .disabled(
-                    model.isWorking
-                        || (model.options.cropRect == .full && model.options.aspectPreset == .free)
-                )
+            Button("Reset Crop", systemImage: "arrow.counterclockwise") {
+                StudioHaptics.selection()
+                model.resetCrop()
             }
+            .buttonStyle(.bordered)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .disabled(
+                model.isWorking
+                    || (model.options.cropRect == .full && model.options.aspectPreset == .free)
+            )
         }
     }
 
@@ -926,56 +1078,30 @@ public struct VideoCropWatermarkView: View {
                 }
             }
             .disabled(model.isWorking)
-        }
-    }
 
-    private func completionSection(_ result: VideoCropResult) -> some View {
-        Section("Exported") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(result.outputURL.lastPathComponent)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        let sizeString = ByteCountFormatter.string(
-                            fromByteCount: result.outputBytes,
-                            countStyle: .file
-                        )
-                        Text("\(result.outputWidth) × \(result.outputHeight) px • \(sizeString)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-
-                HStack(spacing: 10) {
-                    #if os(macOS)
-                        Button("Reveal in Finder", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([result.outputURL])
-                        }
-                        .buttonStyle(.borderedProminent)
-                        ShareLink(item: result.outputURL) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.bordered)
-                    #else
-                        ShareLink(item: result.outputURL) {
-                            Label("Share Video", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    #endif
-                }
+            Button {
+                StudioHaptics.lightImpact()
+                #if os(macOS)
+                    isPickingOutputFolder = true
+                #else
+                    isInspectorPresented = false
+                    model.exportVideoToTemporaryDirectory()
+                #endif
+            } label: {
+                Label("Export Video…", systemImage: "square.and.arrow.down")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(.vertical, 2)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(!model.canExport)
         }
     }
 
     private func aspectPresetPill(_ preset: VideoAspectPreset) -> some View {
         let isSelected = model.options.aspectPreset == preset
         return Button {
+            StudioHaptics.selection()
             model.selectAspectPreset(preset)
         } label: {
             Text(preset.title)
