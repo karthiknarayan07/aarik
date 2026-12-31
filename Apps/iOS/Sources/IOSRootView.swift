@@ -159,6 +159,12 @@ struct IOSRootView: View {
             .padding(.top, 8)
             .padding(.horizontal, 16)
         }
+        .overlay(alignment: .top) {
+            StudioToastOverlay(center: shell.toast)
+                .allowsHitTesting(shell.toast.currentToast?.actionLabel != nil)
+        }
+        .environment(\.studioToast, shell.toast)
+        .environment(\.studioChainOutput, outputChainAction)
         .task {
             restore()
             routePending()
@@ -178,6 +184,13 @@ struct IOSRootView: View {
             if newPath.count > oldPath.count, let pushed = newPath.last {
                 shell.toolUsage.recordLaunch(toolID: pushed.toolID, page: pushed.page)
             }
+        }
+    }
+
+    private var outputChainAction: StudioOutputChainAction {
+        let shell = self.shell
+        return StudioOutputChainAction { [weak shell] urls, target in
+            shell?.chainOutputs(urls, to: target)
         }
     }
 

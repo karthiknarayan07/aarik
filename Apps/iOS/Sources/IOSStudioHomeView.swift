@@ -11,6 +11,7 @@ struct IOSStudioHomeView: View {
     let onOpen: (ToolRoute) -> Void
 
     @Environment(\.studioDensity) private var density
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isImporting = false
 
     private var orderedScenes: [AnyIOSToolScene] {
@@ -23,6 +24,10 @@ struct IOSStudioHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 heroDropSection
+                if let pending = shell.pendingSmartPaste {
+                    smartPasteStrip(for: pending)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
                 quickActionsStrip
                 studioPulseCard
                 suitesGridSection
@@ -32,6 +37,7 @@ struct IOSStudioHomeView: View {
             }
             .padding(density.cardPadding)
             .padding(.bottom, 16)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: shell.pendingSmartPaste)
         }
         .studioFileImporter(
             isPresented: $isImporting,
@@ -61,12 +67,93 @@ struct IOSStudioHomeView: View {
         .accessibilityIdentifier("home.heroDrop")
     }
 
+    // MARK: - Smart Paste Action Strip
+
+    private func smartPasteStrip(for pending: PendingSmartPaste) -> some View {
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.on.clipboard.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.blue)
+                    .accessibilityHidden(true)
+
+                Text(pending.summary)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                Button {
+                    StudioHaptics.selection()
+                    shell.pendingSmartPaste = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss smart paste")
+                .accessibilityIdentifier("home.smartPaste.dismiss")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: density == .compact ? 6 : 8) {
+                    ForEach(pending.options) { option in
+                        Button {
+                            StudioHaptics.lightImpact()
+                            shell.executeSmartPaste(option)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: option.systemImage)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(option.tint)
+                                    .accessibilityHidden(true)
+
+                                Text(option.title)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(option.tint.opacity(0.14), in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(option.tint.opacity(0.28), lineWidth: 1)
+                            }
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.smartPaste.\(option.id)")
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+        }
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.smartPaste")
+    }
+
     // MARK: - Quick Studio Actions
 
     private var quickActionsStrip: some View {
         let peerCount = shell.continuityDrop.peers.count
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: density == .compact ? 8 : 10) {
+                quickActionPill(
+                    title: "Paste",
+                    systemImage: "doc.on.clipboard",
+                    tint: .blue,
+                    badge: nil
+                ) {
+                    StudioHaptics.lightImpact()
+                    shell.smartPasteFromClipboard()
+                }
+                .accessibilityIdentifier("home.quickPaste")
+
                 quickActionPill(
                     title: "Workflow Recipes",
                     systemImage: "flowchart",
@@ -372,11 +459,25 @@ struct IOSStudioHomeView: View {
         }
     }
 
+    @ViewBuilder
     private func recentOutputCard(for record: RecentOutputRecord) -> some View {
         let existing = shell.recentOutputs.existingURLs(for: record)
         let tint = IOSTint.color(for: record.toolID)
+        let card = recentOutputCardContent(record: record, existing: existing, tint: tint)
 
-        return HStack(spacing: 10) {
+        if let firstURL = existing.first {
+            card.draggable(firstURL)
+        } else {
+            card
+        }
+    }
+
+    private func recentOutputCardContent(
+        record: RecentOutputRecord,
+        existing: [URL],
+        tint: Color
+    ) -> some View {
+        HStack(spacing: 10) {
             Image(systemName: existing.isEmpty ? "doc.questionmark" : "doc.fill")
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(existing.isEmpty ? Color.secondary : tint)

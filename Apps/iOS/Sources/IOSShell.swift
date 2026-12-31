@@ -13,6 +13,13 @@ import PhotosLibrary
 import SwiftUI
 import UIKit
 
+/// Multi-option clipboard payload awaiting a user's one-tap destination choice.
+struct PendingSmartPaste: Equatable, Sendable {
+    let summary: String
+    let options: [SmartPasteChoiceAction]
+    let payload: SmartPastePayload
+}
+
 /// The iOS composition root: builds `AppServices`, `ConvertModel` and `ConvertIOSScene`, filters tools by `.iOS`,
 /// and wires the iOS platform host actions.
 @MainActor
@@ -70,6 +77,16 @@ final class IOSShell {
     var isShowingContinuityDrop = false
     /// Tracks recent output batches across tools so users can quickly share or inspect them.
     let recentOutputs: RecentOutputsStore
+    /// Transient top-center toast notification host shared across the iOS shell.
+    let toast = StudioToastCenter()
+    /// Tool workspaces retained on the shell for smart paste and output chaining.
+    let pdfWorkspace: PDFWorkspace
+    let audioWorkspace: AudioWorkspace
+    let metadataWorkspace: MetadataWorkspace
+    let cleanerWorkspace: CleanerWorkspace
+    let fileLabWorkspace: FileLabWorkspace
+    /// Multi-option clipboard payload waiting for a one-tap tool choice on Studio Home.
+    var pendingSmartPaste: PendingSmartPaste?
     /// Local encrypted peer-to-peer Continuity Drop session model.
     @ObservationIgnored lazy var continuityDrop = LocalContinuityDropModel(
         recentOutputs: recentOutputs
@@ -143,6 +160,11 @@ final class IOSShell {
             assistantClient: services.assistantClient, recentOutputs: recentOutputs)
         let cleanerWorkspace = CleanerWorkspace()
         let fileLabWorkspace = FileLabWorkspace(recentOutputs: recentOutputs)
+        self.pdfWorkspace = pdfWorkspace
+        self.audioWorkspace = audioWorkspace
+        self.metadataWorkspace = metadataWorkspace
+        self.cleanerWorkspace = cleanerWorkspace
+        self.fileLabWorkspace = fileLabWorkspace
         self.scenes = [
             AnyIOSToolScene(ConvertIOSScene(model: convert)),
             AnyIOSToolScene(PDFIOSScene(workspace: pdfWorkspace)),
@@ -240,6 +262,253 @@ final class IOSShell {
         isShowingContinuityDrop = false
         let url = received.url
         Task { await routeImportedFiles([url]) }
+    }
+
+    /// Reads the system pasteboard and either routes single-intent content directly or presents quick-pick options.
+    func smartPasteFromClipboard() {
+        let pasteboard = UIPasteboard.general
+        let rawURLs: [URL]
+        if pasteboard.hasURLs {
+            rawURLs = pasteboard.urls ?? (pasteboard.url.map { [$0] } ?? [])
+        } else {
+            rawURLs = []
+        }
+
+        var fileURLs = rawURLs.filter(\.isFileURL)
+        let hasImage = pasteboard.hasImages
+        if fileURLs.isEmpty, hasImage, let stagedImage = stageClipboardImage(from: pasteboard) {
+            fileURLs = [stagedImage]
+        }
+
+        let text: String?
+        if pasteboard.hasStrings, let string = pasteboard.string {
+            text = string
+        } else {
+            text = rawURLs.first(where: { !$0.isFileURL })?.absoluteString
+        }
+
+        let decision = SmartPasteClassifier.classify(urls: fileURLs, text: text, hasImage: hasImage)
+        switch decision {
+        case .empty:
+            pendingSmartPaste = nil
+            toast.show("Clipboard is empty", systemImage: "clipboard", tint: .secondary)
+
+        case .direct(let destination):
+            pendingSmartPaste = nil
+            switch destination {
+            case .devUtils(let pastedText):
+                populateDevUtils(with: pastedText)
+                stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.devUtils.id))
+                toast.show(
+                    "Opened in Dev Utils",
+                    systemImage: "chevron.left.forwardslash.chevron.right",
+                    tint: .orange
+                )
+
+            case .qrStudio:
+                stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.qrStudio.id))
+                toast.show("Opened in QR Studio", systemImage: "qrcode.viewfinder", tint: .teal)
+
+            case .fileLabVault(let url):
+                fileLabWorkspace.receive(urls: [url], action: .archive)
+                stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archive.id))
+                toast.show("Opened in Vault", systemImage: "archivebox.fill", tint: .indigo)
+            }
+
+        case .choose(let summary, let options, let payload):
+            pendingSmartPaste = PendingSmartPaste(summary: summary, options: options, payload: payload)
+        }
+    }
+
+    /// Executes a chosen smart paste action, clearing the picker strip and routing payload to the target workspace.
+    func executeSmartPaste(_ action: SmartPasteChoiceAction) {
+        guard let pending = pendingSmartPaste else { return }
+        pendingSmartPaste = nil
+
+        let files: [URL]
+        let text: String?
+        switch pending.payload {
+        case .files(let urls):
+            files = urls
+            text = nil
+        case .text(let value):
+            files = []
+            text = value
+        }
+
+        switch action {
+        case .imageStudio:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .imageStudio)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.imageStudio.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .batchResize:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .batchResize)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.batchResize.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .colorPalette:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .colorPalette)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.colorPalette.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .videoCrop:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .videoCrop)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.videoCrop.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .videoStoryboard:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .videoStoryboard)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.videoStoryboard.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .mediaStudio:
+            if !files.isEmpty {
+                Task { await routeImportedFiles(files) }
+            } else {
+                stageRoute(ToolRoute(toolID: convert.tool.id))
+            }
+            toast.show("Sent to \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .pdfCompress:
+            if !files.isEmpty {
+                pdfWorkspace.receive(PDFServiceRequest(action: .compress, urls: files))
+            }
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.compress.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .pdfMerge:
+            if !files.isEmpty {
+                pdfWorkspace.receive(PDFServiceRequest(action: .merge, urls: files))
+            }
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.merge.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .pdfOrganize:
+            if !files.isEmpty {
+                pdfWorkspace.receive(PDFServiceRequest(action: .organize, urls: files))
+            }
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.organize.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .pdfBatchOCR:
+            if !files.isEmpty {
+                pdfWorkspace.receive(PDFServiceRequest(action: .batchOCR, urls: files))
+            }
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.batchOCR.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .stripMetadata:
+            if !files.isEmpty {
+                metadataWorkspace.receive(urls: files, action: .scrub)
+            }
+            stageRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.scrub.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .cleanArchive:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .archive)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archive.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .continuityDrop:
+            if !files.isEmpty {
+                continuityDrop.addFiles(files)
+            }
+            openContinuityDrop()
+            toast.show("Sent to \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .devUtils:
+            if let text {
+                populateDevUtils(with: text)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.devUtils.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .qrStudio:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .qrStudio)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.qrStudio.id))
+            toast.show("Opened in QR Studio", systemImage: "qrcode.viewfinder", tint: .teal)
+        }
+    }
+
+    /// Forwards finished output files into a downstream studio tool or Continuity Drop.
+    func chainOutputs(_ urls: [URL], to target: StudioOutputChainTarget) {
+        let validURLs = urls.filter(\.isFileURL)
+        guard !validURLs.isEmpty else { return }
+
+        switch target {
+        case .stripMetadata:
+            metadataWorkspace.receive(urls: validURLs, action: .scrub)
+            stageRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.scrub.id))
+
+        case .mediaStudio:
+            Task { await routeImportedFiles(validURLs) }
+
+        case .cleanArchive:
+            fileLabWorkspace.receive(urls: validURLs, action: .archive)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archive.id))
+
+        case .continuityDrop:
+            continuityDrop.addFiles(validURLs)
+            openContinuityDrop()
+
+        case .dropShelf:
+            return
+        }
+
+        toast.show("Sent to \(target.title)", systemImage: target.systemImage, tint: target.tint)
+    }
+
+    private func stageRoute(_ route: ToolRoute) {
+        guard scenes.contains(where: { $0.id == route.toolID }) else { return }
+        handoff.stage(route)
+        toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
+    }
+
+    private func stageClipboardImage(from pasteboard: UIPasteboard) -> URL? {
+        guard let image = pasteboard.image, let pngData = image.pngData() else {
+            return nil
+        }
+        let destination = URL.temporaryDirectory.appending(
+            path: "smart-paste-\(UUID().uuidString).png"
+        )
+        do {
+            try pngData.write(to: destination, options: .atomic)
+            return destination
+        } catch {
+            return nil
+        }
+    }
+
+    private func populateDevUtils(with text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+            || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]"))
+        {
+            fileLabWorkspace.devUtils.selectMode(.json)
+            fileLabWorkspace.devUtils.paste(trimmed)
+        } else if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+            trimmed.split(separator: ".", omittingEmptySubsequences: false).count == 3
+        {
+            fileLabWorkspace.devUtils.selectMode(.jwt)
+            fileLabWorkspace.devUtils.paste(trimmed)
+        } else {
+            fileLabWorkspace.devUtils.inputText = text
+        }
     }
 
     /// Builds a privacy-redacted offline diagnostics report for sharing or copying in Settings.
