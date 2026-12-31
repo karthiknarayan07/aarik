@@ -13,7 +13,6 @@ import SwiftUI
 /// The window's content: the shell, with the sidebar's visibility kept for the View menu.
 private struct MainWindowContent: View {
     @Bindable var shell: MacShell
-    @State private var isShowingCommandPalette = false
 
     private var extraTools: [MacExtraTool] {
         var entries: [MacExtraTool] = []
@@ -66,13 +65,8 @@ private struct MainWindowContent: View {
             extraTools: extraTools,
             requestedToolRoute: $shell.requestedToolRoute
         )
-        .background {
-            Button("Command Palette") { isShowingCommandPalette = true }
-                .keyboardShortcut("k", modifiers: .command)
-                .hidden()
-        }
-        .sheet(isPresented: $isShowingCommandPalette) {
-            CommandPaletteView(shell: shell, isPresented: $isShowingCommandPalette)
+        .sheet(isPresented: $shell.isShowingCommandPalette) {
+            CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)
         }
     }
 }

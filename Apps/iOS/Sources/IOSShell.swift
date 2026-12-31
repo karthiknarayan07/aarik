@@ -105,6 +105,7 @@ final class IOSShell {
         await convert.start()
         backgroundRun.start()
         liveActivity.start()
+        consumeQuickLaunchRoute()
         pickUpStaged()
     }
 
@@ -158,8 +159,17 @@ final class IOSShell {
             // Re-check Apple Intelligence availability and Photos access when returning to the foreground.
             convert.assistant.availability.refresh()
             Task { await convert.photos.start() }
+            consumeQuickLaunchRoute()
             pickUpStaged()
         }
+    }
+
+    /// Consumes a one-shot tool route written by a Control Center button.
+    func consumeQuickLaunchRoute() {
+        guard let route = SharedQuickLaunchStore()?.consume(),
+            scenes.contains(where: { $0.id == route.toolID })
+        else { return }
+        handoff.stage(ToolRoute(toolID: route.toolID, page: route.page))
     }
 
     /// Picks up files the share extension or App Intent staged in the App Group, and routes them to the matching tool.

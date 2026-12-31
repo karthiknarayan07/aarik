@@ -64,7 +64,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         self.item = item
         button.target = self
-        button.action = #selector(togglePopover(_:))
+        button.action = #selector(handleStatusClick(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.toolTip = AppInfo.displayName
         button.addSubview(StatusItemDropView(button: button) { [shell] urls in shell.handleMenuBarDrop(urls) })
         applyIcon()
@@ -121,7 +122,59 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         button.setAccessibilityValue(shown.accessibilityStatus)
     }
 
-    @objc private func togglePopover(_ sender: Any?) {
+    @objc private func handleStatusClick(_ sender: Any?) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp
+            || (event?.type == .leftMouseUp && event?.modifierFlags.contains(.control) == true)
+        {
+            popover.performClose(sender)
+            showContextMenu()
+            return
+        }
+        togglePopover(sender)
+    }
+
+    private func showContextMenu() {
+        guard let button = item?.button else { return }
+        let menu = NSMenu()
+        menu.addItem(menuItem("Open Main Window", action: #selector(menuOpenWindow)))
+        menu.addItem(menuItem("Command Palette…", action: #selector(menuCommandPalette), key: "k"))
+        let shelfItem = menuItem("Floating Drop Shelf", action: #selector(menuToggleShelf))
+        shelfItem.state = shell.isDropShelfVisible ? .on : .off
+        menu.addItem(shelfItem)
+        menu.addItem(.separator())
+
+        let autoClip = menuItem("Auto-Optimize Clipboard", action: #selector(menuToggleAutoClipboard))
+        autoClip.state = shell.clipboardGuard.isAutoOptimizeEnabled ? .on : .off
+        menu.addItem(autoClip)
+
+        let pauseTitle = shell.services.queuePause.isPaused ? "Resume Queue" : "Pause Queue"
+        let pauseItem = menuItem(pauseTitle, action: #selector(menuTogglePause))
+        pauseItem.isEnabled = !shell.services.activity.isIdle || shell.services.queuePause.isPaused
+        menu.addItem(pauseItem)
+
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Settings…", action: #selector(menuOpenSettings), key: ","))
+        menu.addItem(menuItem("Quit \(AppInfo.displayName)", action: #selector(menuQuit), key: "q"))
+
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    }
+
+    private func menuItem(_ title: String, action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    @objc private func menuOpenWindow() { shell.showMainWindow() }
+    @objc private func menuCommandPalette() { shell.openCommandPalette() }
+    @objc private func menuToggleShelf() { shell.toggleDropShelf() }
+    @objc private func menuToggleAutoClipboard() { shell.clipboardGuard.isAutoOptimizeEnabled.toggle() }
+    @objc private func menuTogglePause() { shell.services.toggleQueuePaused() }
+    @objc private func menuOpenSettings() { shell.openSettings() }
+    @objc private func menuQuit() { NSApp.terminate(nil) }
+
+    private func togglePopover(_ sender: Any?) {
         guard let button = item?.button else { return }
         if popover.isShown {
             popover.performClose(sender)

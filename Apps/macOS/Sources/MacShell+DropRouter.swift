@@ -1,6 +1,7 @@
 import AppCore
 import AppServices
 import AudioTool
+import FileLabTool
 import Foundation
 import MetadataTool
 import PDFTool
@@ -27,8 +28,15 @@ extension MacShell {
         showMainWindow()
     }
 
+    func routeToFileLab(urls: [URL], action: FileLabAction) {
+        fileLab.receive(urls: urls, action: action)
+        requestedToolRoute = MacToolRoute(toolID: FileLabTool().id, page: action.id)
+        showMainWindow()
+    }
+
     func toggleDropShelf() {
         dropShelf.toggle()
+        isDropShelfVisible = dropShelf.isVisible
     }
 
     /// Routes files dropped onto the menu bar icon or its popover: pure media starts immediately in the
@@ -45,7 +53,7 @@ extension MacShell {
                 return
             }
 
-            if partition.hasAnySupported {
+            if partition.hasAnySupported || !partition.unsupported.isEmpty {
                 pendingDrop = partition
                 if !isStatusPopoverVisible {
                     openMenuBarPopover?()
@@ -53,7 +61,6 @@ extension MacShell {
                 return
             }
 
-            // Unsupported drop keeps existing short status-board notice behavior.
             runFromMenuBar(urls)
         }
     }
@@ -70,6 +77,22 @@ extension MacShell {
         audio.receive(urls: pending.audioCapable, action: action)
         requestedToolRoute = MacToolRoute(toolID: AudioTool().id, page: action.id)
         showMainWindow()
+    }
+
+    func routePendingToMetadata(action: MetadataAction = .scrub) {
+        guard let pending = pendingDrop else { return }
+        let urls = pending.convertibleMedia + pending.pdfs + pending.audio
+        guard !urls.isEmpty else { return }
+        pendingDrop = nil
+        routeToMetadata(urls: urls, action: action)
+    }
+
+    func routePendingToFileLab(action: FileLabAction = .archive) {
+        guard let pending = pendingDrop else { return }
+        let urls = pending.convertibleMedia + pending.pdfs + pending.audio + pending.unsupported
+        guard !urls.isEmpty else { return }
+        pendingDrop = nil
+        routeToFileLab(urls: urls, action: action)
     }
 
     func runPendingMedia() {

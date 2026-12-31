@@ -51,6 +51,19 @@ private struct ViewCommands: Commands {
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
             .disabled(!shell.scene.hasInspector(on: shell.scene.selection))
+            Divider()
+            Button("Command Palette…") {
+                if shell.isShowingCommandPalette {
+                    shell.isShowingCommandPalette = false
+                } else {
+                    shell.openCommandPalette()
+                }
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            Button(shell.isDropShelfVisible ? "Hide Drop Shelf" : "Show Drop Shelf") {
+                shell.toggleDropShelf()
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
         }
     }
 }

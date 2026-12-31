@@ -39,6 +39,10 @@ final class MacShell {
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
+    /// Whether the ⌘K Command Palette sheet is presented in the main window.
+    var isShowingCommandPalette = false
+    /// Whether the floating always-on-top drop shelf is currently visible.
+    var isDropShelfVisible = false
     /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
     var requestedToolRoute: MacToolRoute?
     /// Supported non-media or mixed files dropped onto the menu bar waiting for an action choice.
@@ -129,6 +133,33 @@ final class MacShell {
 
     func showQueue() {
         convert.showQueue()
+    }
+
+    func openTool(id: String, page: String? = nil) {
+        if id == convert.tool.id {
+            scene.selection = .page(.localFiles)
+            requestedToolRoute = nil
+        } else {
+            requestedToolRoute = MacToolRoute(toolID: id, page: page)
+        }
+        showMainWindow()
+    }
+
+    func openPrimaryPage(_ page: MacShellPage<VideoPage>) {
+        requestedToolRoute = nil
+        scene.selection = page
+        showMainWindow()
+    }
+
+    func openCommandPalette() {
+        showMainWindow()
+        isShowingCommandPalette = true
+    }
+
+    func openSettings() {
+        NSApp.unhide(nil)
+        NSApp.activate()
+        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
     }
 
     /// Application Support/<bundle id>.

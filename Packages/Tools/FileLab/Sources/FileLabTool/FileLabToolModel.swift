@@ -23,6 +23,10 @@ public final class FileLabWorkspace {
         models.values.contains(where: \.isWorking)
     }
 
+    public func receive(urls: [URL], action: FileLabAction = .archive) {
+        model(for: action).addFiles(urls)
+    }
+
     func model(for action: FileLabAction) -> FileLabToolModel {
         guard let model = models[action] else { preconditionFailure("Missing model for \(action)") }
         return model

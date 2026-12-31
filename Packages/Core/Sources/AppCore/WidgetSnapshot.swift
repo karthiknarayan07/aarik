@@ -33,6 +33,48 @@ public enum AppGroup {
 public enum WidgetKinds {
     public static let summary = "QueueSummaryWidget"
     public static let pauseControl = "QueuePauseControl"
+    public static let quickLaunchControl = "QuickLaunchControl"
+    public static let scanDocumentControl = "ScanDocumentControl"
+}
+
+/// Destination stored by a Control Center button so the app lands directly in the requested tool.
+public struct SharedQuickLaunchRoute: Codable, Sendable, Equatable {
+    public let toolID: String
+    public let page: String?
+
+    public init(toolID: String, page: String? = nil) {
+        self.toolID = toolID
+        self.page = page
+    }
+}
+
+/// Persists a one-shot launch route written by a Control Center control inside the App Group container.
+public struct SharedQuickLaunchStore: Sendable {
+    public static let defaultFileName = "quick-launch-route.json"
+
+    public let fileURL: URL
+
+    public init(directory: URL, fileName: String = defaultFileName) {
+        self.fileURL = directory.appendingPathComponent(fileName)
+    }
+
+    public init?(bundle: Bundle = .main, fileManager: FileManager = .default, fileName: String = defaultFileName) {
+        guard let container = AppGroup.containerURL(in: bundle, fileManager: fileManager) else { return nil }
+        self.init(directory: container, fileName: fileName)
+    }
+
+    public func write(_ route: SharedQuickLaunchRoute) throws {
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(route)
+        try data.write(to: fileURL, options: .atomic)
+    }
+
+    public func consume() -> SharedQuickLaunchRoute? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        try? FileManager.default.removeItem(at: fileURL)
+        return try? JSONDecoder().decode(SharedQuickLaunchRoute.self, from: data)
+    }
 }
 
 /// Queue summary written by the app to the App Group container and read by the Home Screen widget.

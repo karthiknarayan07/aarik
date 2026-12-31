@@ -1,13 +1,18 @@
 import AppCore
-import AppUI
 import AppKit
+import AppUI
+import AudioTool
+import CleanerTool
 import ConvertUI
+import FileLabTool
+import MetadataTool
+import PDFTool
 import QuickRunService
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The status item's popover: the current job, the queue, and a place to drop videos. Standard controls and
-/// semantic colors only, so it follows the system's look.
+/// The menu bar Control Center hub: 1-click access to every tool, live queue status when active,
+/// instant drop routing, and quick toggles for Drop Shelf and Clipboard Guard.
 struct MenuBarPanel: View {
     let shell: MacShell
     let close: () -> Void
@@ -25,77 +30,223 @@ struct MenuBarPanel: View {
         MenuBarModules(activity: shell.services.activity, isPaused: shell.services.queuePause.isPaused)
     }
 
+    private var showsLiveQueue: Bool {
+        modules.isRunning || modules.queueCount > 0 || modules.isPaused
+    }
+
     var body: some View {
-        let modules = modules
         VStack(alignment: .leading, spacing: 10) {
             header
-            MenuBarStatusModules(
-                modules: modules, currentName: runningJobs.first?.job.displayName,
-                currentPhase: runningJobs.first?.job.phase, pauseText: shell.services.queuePause.statusText,
-                spokenStatus: spokenStatus, togglePause: { shell.services.toggleQueuePaused() })
+            if showsLiveQueue {
+                MenuBarStatusModules(
+                    modules: modules,
+                    currentName: runningJobs.first?.job.displayName,
+                    currentPhase: runningJobs.first?.job.phase,
+                    pauseText: shell.services.queuePause.statusText,
+                    spokenStatus: spokenStatus,
+                    togglePause: { shell.services.toggleQueuePaused() })
+            }
             runStatus
             if let pending = shell.pendingDrop {
                 MenuBarDropRouterCard(pending: pending, shell: shell, close: close)
             }
-            MenuBarDropModule(
-                isTargeted: isDropTargeted,
-                title: "Drop Files Here",
-                subtitle: "Videos and images start right away; PDFs and audio open quick actions.",
-                buttonTitle: "Choose Files…",
-                choose: chooseFiles)
-            MenuBarClipboardSection(guardModel: shell.clipboardGuard)
-            HStack(spacing: 8) {
-                Button {
-                    close()
-                    shell.showMainWindow()
-                } label: {
-                    Label("Open Main Window", systemImage: "macwindow")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .controlModule()
-                .accessibilityHint("Shows the main window")
-
-                Button {
-                    close()
-                    shell.toggleDropShelf()
-                } label: {
-                    Label("Drop Shelf", systemImage: "tray.and.arrow.down")
-                }
-                .buttonStyle(.plain)
-                .controlModule()
-                .accessibilityHint("Shows or hides the floating drop shelf")
-            }
+            toolLauncherGrid
+            compactDropStrip
+            MenuBarClipboardSection(shell: shell, guardModel: shell.clipboardGuard, close: close)
         }
-        .padding(14)
-        .frame(width: 320, alignment: .leading)
+        .padding(12)
+        .frame(width: 344, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(AppInfo.displayName) menu bar")
+        .accessibilityLabel("\(AppInfo.displayName) control hub")
         .onDrop(of: [.fileURL], delegate: PopoverDropDelegate(shell: shell, isTargeted: $isDropTargeted))
     }
 
     private var header: some View {
         let icon = StatusIconState(shell.services.activity, isPaused: shell.services.queuePause.isPaused)
-        return Label {
-            Text(AppInfo.displayName)
-        } icon: {
-            Group {
-                if let value = icon.variableValue {
-                    Image(systemName: icon.symbolName, variableValue: value)
-                } else {
-                    Image(systemName: icon.symbolName)
+        return HStack(spacing: 8) {
+            Label {
+                Text(AppInfo.displayName)
+            } icon: {
+                Group {
+                    if let value = icon.variableValue {
+                        Image(systemName: icon.symbolName, variableValue: value)
+                    } else {
+                        Image(systemName: icon.symbolName)
+                    }
                 }
+                .symbolEffect(
+                    .bounce, options: .nonRepeating,
+                    value: Motion.bounceTrigger(shell.services.activity.completed, reduceMotion: reduceMotion))
             }
-            // The symbol bounces once each time a video finishes.
-            .symbolEffect(
-                .bounce, options: .nonRepeating,
-                value: Motion.bounceTrigger(shell.services.activity.completed, reduceMotion: reduceMotion))
+            .font(.headline)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(AppInfo.displayName)
+            .accessibilityValue(icon.accessibilityStatus)
+            .accessibilityAddTraits(.isHeader)
+
+            Spacer()
+
+            headerAction(systemImage: "magnifyingglass", label: "Command Palette (⌘K)") {
+                close()
+                shell.openCommandPalette()
+            }
+            headerAction(systemImage: "gearshape", label: "Settings (⌘,)") {
+                close()
+                shell.openSettings()
+            }
+            headerAction(systemImage: "macwindow", label: "Open Main Window") {
+                close()
+                shell.showMainWindow()
+            }
         }
-        .font(.headline)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(AppInfo.displayName)
-        .accessibilityValue(icon.accessibilityStatus)
-        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func headerAction(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 26)
+                .background(.quaternary.opacity(0.65), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private var toolLauncherGrid: some View {
+        let items = quickToolTiles
+        let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        return LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(items) { item in
+                Button {
+                    close()
+                    shell.openTool(id: item.toolID)
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: item.systemImage)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(item.tint.gradient, in: .circle)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(item.subtitle)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 12))
+                    .contentShape(.rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(item.title), \(item.subtitle)")
+            }
+        }
+    }
+
+    private var quickToolTiles: [MenuBarToolTile] {
+        var tiles: [MenuBarToolTile] = [
+            MenuBarToolTile(
+                toolID: shell.convert.tool.id,
+                title: shell.convert.tool.title,
+                subtitle: "Shrink & Trim",
+                systemImage: shell.convert.tool.systemImage,
+                tint: .blue
+            )
+        ]
+        if shell.tools.contains(where: { $0.id == DocumentTool().id }) {
+            tiles.append(
+                MenuBarToolTile(
+                    toolID: DocumentTool().id,
+                    title: "PDF",
+                    subtitle: "Compress & OCR",
+                    systemImage: DocumentTool().systemImage,
+                    tint: .orange
+                ))
+        }
+        if shell.tools.contains(where: { $0.id == AudioTool().id }) {
+            tiles.append(
+                MenuBarToolTile(
+                    toolID: AudioTool().id,
+                    title: "Audio",
+                    subtitle: "Transcribe & Trim",
+                    systemImage: AudioTool().systemImage,
+                    tint: .teal
+                ))
+        }
+        if shell.tools.contains(where: { $0.id == MetadataTool().id }) {
+            tiles.append(
+                MenuBarToolTile(
+                    toolID: MetadataTool().id,
+                    title: "Privacy",
+                    subtitle: "Scrub & Rename",
+                    systemImage: MetadataTool().systemImage,
+                    tint: .green
+                ))
+        }
+        if shell.tools.contains(where: { $0.id == CleanerTool().id }) {
+            tiles.append(
+                MenuBarToolTile(
+                    toolID: CleanerTool().id,
+                    title: "Cleaner",
+                    subtitle: "Dedupe & Audit",
+                    systemImage: CleanerTool().systemImage,
+                    tint: .pink
+                ))
+        }
+        if shell.tools.contains(where: { $0.id == FileLabTool().id }) {
+            tiles.append(
+                MenuBarToolTile(
+                    toolID: FileLabTool().id,
+                    title: "File Lab",
+                    subtitle: "ZIP, QR & Hash",
+                    systemImage: FileLabTool().systemImage,
+                    tint: .indigo
+                ))
+        }
+        return tiles
+    }
+
+    private var compactDropStrip: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.doc")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(isDropTargeted ? "Release to Route Files" : "Drop Any File Here")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(isDropTargeted ? Color.accentColor : Color.primary)
+                Text("Videos, images, PDFs, audio, or archives")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("Choose…", action: chooseFiles)
+                .controlSize(.small)
+                .accessibilityHint("Opens a file picker to route files to a tool")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(isDropTargeted ? 0.95 : 0.7), in: .rect(cornerRadius: 14))
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 2)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Drop files here")
     }
 
     private var spokenStatus: String {
@@ -105,8 +256,7 @@ struct MenuBarPanel: View {
             .joined(separator: "; ")
     }
 
-    /// The runs started from the menu bar: what they are doing, then how they ended in one tally, with the skipped
-    /// files one click away. A drop with nothing to shrink says so for a few seconds.
+    /// Runs started from the menu bar: live lines, tally, and one-click access to skipped items.
     @ViewBuilder private var runStatus: some View {
         let board = shell.menuBarRuns
         if !board.isEmpty {
@@ -128,9 +278,12 @@ struct MenuBarPanel: View {
                         let runs = board.reviewRunIDs
                         Task { await shell.reviewQuickRuns(runs) }
                     }
-                    .accessibilityHint("Opens the main window with the skipped videos selected")
+                    .controlSize(.small)
+                    .accessibilityHint("Opens the main window with the skipped items selected")
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .controlModule()
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Quick run status")
         }
@@ -145,18 +298,16 @@ struct MenuBarPanel: View {
         let waiting = shell.services.activity.queue
         if waiting == 0 { return "Nothing in the queue." }
         guard let paused = shell.services.queuePause.statusText else { return "\(waiting) waiting." }
-        // The user's pause keeps its wording; an automatic one says why.
         return shell.services.isQueuePaused ? "Queue paused, \(waiting) waiting." : "\(paused), \(waiting) waiting."
     }
 
-    /// The keyboard and VoiceOver way to do what the drop does.
     private func chooseFiles() {
         close()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .image, .pdf, .audio]
+        panel.allowedContentTypes = [.item]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.message = "Choose videos, images, PDFs or audio files."
+        panel.message = "Choose videos, images, PDFs, audio, or any file."
         panel.prompt = "Open"
         NSApp.activate()
         panel.begin { response in
@@ -167,14 +318,23 @@ struct MenuBarPanel: View {
     }
 }
 
-/// The popover's drop target. Accepts movies, images, PDFs and audio, judged from advertised types first.
+private struct MenuBarToolTile: Identifiable {
+    let toolID: String
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let tint: Color
+
+    var id: String { toolID }
+}
+
+/// The popover's drop target. Accepts dropped files and hands them off to the universal drop router.
 private struct PopoverDropDelegate: DropDelegate {
     let shell: MacShell
     @Binding var isTargeted: Bool
 
     func validateDrop(info: DropInfo) -> Bool {
-        UniversalDropClassifier.providersMightHoldSupportedFiles(
-            info.itemProviders(for: [.fileURL]).map(\.registeredTypeIdentifiers))
+        !info.itemProviders(for: [.fileURL]).isEmpty
     }
 
     func dropEntered(info: DropInfo) { isTargeted = true }
