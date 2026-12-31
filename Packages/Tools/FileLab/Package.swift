@@ -10,7 +10,8 @@ let package = Package(
         .target(
             name: "FileLabTool",
             dependencies: [
-                .product(name: "AppCore", package: "Core")
+                .product(name: "AppCore", package: "Core"),
+                .product(name: "MediaEngine", package: "Core"),
             ]),
         .testTarget(
             name: "FileLabToolTests",

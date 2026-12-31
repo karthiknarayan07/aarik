@@ -43,6 +43,13 @@ public struct FileLabOverviewView: View {
                 Text("Clean archives, QR tools, and streaming SHA-256/512 verification run offline on your device.")
             }
             Section {
+                row(.imageStudio)
+            } header: {
+                Text("Image Studio")
+            } footer: {
+                Text("Remove backgrounds offline with Vision, frame screenshots, and redact sensitive regions.")
+            }
+            Section {
                 row(.devUtils)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {

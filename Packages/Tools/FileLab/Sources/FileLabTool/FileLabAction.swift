@@ -21,6 +21,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case qrStudio
     case checksum
     case devUtils = "dev-utils"
+    case imageStudio = "image-studio"
 
     public var id: String { rawValue }
 
@@ -30,6 +31,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .qrStudio: "QR & Barcode Studio"
         case .checksum: "Checksum & Verify"
         case .devUtils: "Text & Dev Utils"
+        case .imageStudio: "Screenshot & Image Studio"
         }
     }
 
@@ -39,6 +41,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .qrStudio: "qrcode.viewfinder"
         case .checksum: "checkmark.shield.fill"
         case .devUtils: "chevron.left.forwardslash.chevron.right"
+        case .imageStudio: "wand.and.stars.inverse"
         }
     }
 
@@ -48,6 +51,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .qrStudio: .teal
         case .checksum: .green
         case .devUtils: .orange
+        case .imageStudio: .purple
         }
     }
 
@@ -72,6 +76,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .qrStudio: "Generate crisp QR codes offline or decode QR and barcodes from images"
         case .checksum: "Compute streaming SHA-256 and SHA-512 checksums and verify against expected hashes"
         case .devUtils: "Offline JSON, Base64, URL, JWT & Timestamp tools"
+        case .imageStudio: "Remove background, frame screenshots & blur redaction"
         }
     }
 

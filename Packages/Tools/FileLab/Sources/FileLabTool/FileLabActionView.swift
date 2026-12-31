@@ -18,9 +18,12 @@ public struct FileLabActionView: View {
     }
 
     public var body: some View {
-        if action == .devUtils {
+        switch action {
+        case .devUtils:
             DevUtilsActionView(model: workspace.devUtils)
-        } else {
+        case .imageStudio:
+            ImageStudioActionView(model: workspace.imageStudio)
+        case .archive, .qrStudio, .checksum:
             FileLabActionContent(model: workspace.model(for: action))
         }
     }
@@ -46,7 +49,7 @@ private struct FileLabActionContent: View {
                 qrSection
             case .checksum:
                 checksumSection
-            case .devUtils:
+            case .devUtils, .imageStudio:
                 EmptyView()
             }
             if let error = model.error {
