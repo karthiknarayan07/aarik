@@ -1,0 +1,31 @@
+name: Static Checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: static-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-checks:
+    name: Hygiene, text, and static guardrails
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run repository hygiene and text checks
+        run: bash scripts/verify.sh --only hygiene,text
+
+      - name: Run static guardrails
+        run: python3 scripts/check-static-guardrails.py
+
+      - name: Validate shell script syntax
+        run: bash -n scripts/*.sh
