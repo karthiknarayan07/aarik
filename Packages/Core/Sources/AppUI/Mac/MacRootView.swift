@@ -15,17 +15,20 @@
         @State private var extraToolPage: String?
         let extraTools: [MacExtraTool]
         @Binding var requestedToolRoute: MacToolRoute?
+        let onOpenCommandPalette: (() -> Void)?
 
         public init(
             module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
             extraTools: [MacExtraTool] = [],
-            requestedToolRoute: Binding<MacToolRoute?> = .constant(nil)
+            requestedToolRoute: Binding<MacToolRoute?> = .constant(nil),
+            onOpenCommandPalette: (() -> Void)? = nil
         ) {
             self.module = module
             self.services = services
             self._sidebarVisibility = sidebarVisibility
             self.extraTools = extraTools
             self._requestedToolRoute = requestedToolRoute
+            self.onOpenCommandPalette = onOpenCommandPalette
         }
 
         public init(
@@ -52,9 +55,14 @@
         }
 
         private var showsAsk: Bool { services.assistantAvailability.isAvailable }
-        private var showsExtraTool: Bool {
-            guard let activeExtraToolID else { return false }
-            return extraTools.contains { $0.tool.id == activeExtraToolID }
+        private var activeExtraTool: MacExtraTool? {
+            guard let activeExtraToolID else { return nil }
+            return extraTools.first { $0.tool.id == activeExtraToolID }
+        }
+        private var showsExtraTool: Bool { activeExtraTool != nil }
+
+        private var windowTitle: String {
+            activeExtraTool?.tool.title ?? AppInfo.displayName
         }
 
         /// The inspector is the person's choice for the whole window, never the page's. Showing or hiding it with the
@@ -74,7 +82,7 @@
                     extraToolPage: $extraToolPage, extraTools: extraTools)
             } detail: {
                 page
-                    .navigationTitle(AppInfo.displayName)
+                    .navigationTitle(windowTitle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .safeAreaBar(edge: .bottom) { module.bottomBar() }
                     .inspector(isPresented: inspectorShown) {
@@ -100,7 +108,7 @@
         }
 
         @ViewBuilder private var page: some View {
-            if let activeExtraToolID, let entry = extraTools.first(where: { $0.tool.id == activeExtraToolID }) {
+            if let entry = activeExtraTool {
                 entry.view(extraToolPage) { extraToolPage = $0 }
             } else {
                 toolPage
@@ -131,6 +139,12 @@
         @ToolbarContentBuilder private var toolbar: some ToolbarContent {
             if !showsExtraTool, let destination = module.selection?.destination {
                 module.toolbar(for: destination)
+            }
+            if let onOpenCommandPalette {
+                ToolbarItem(id: "shell.commandPalette", placement: .primaryAction) {
+                    Button("Quick Jump", systemImage: "command", action: onOpenCommandPalette)
+                        .help("Open Command Palette (⌘K)")
+                }
             }
             if showsAsk {
                 // ⌘N belongs to File → New Chat.

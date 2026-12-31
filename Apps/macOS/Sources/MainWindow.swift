@@ -63,7 +63,8 @@ private struct MainWindowContent: View {
         MacRootView(
             module: shell.scene, services: shell.services, sidebarVisibility: $shell.sidebarVisibility,
             extraTools: extraTools,
-            requestedToolRoute: $shell.requestedToolRoute
+            requestedToolRoute: $shell.requestedToolRoute,
+            onOpenCommandPalette: { shell.openCommandPalette() }
         )
         .sheet(isPresented: $shell.isShowingCommandPalette) {
             CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)

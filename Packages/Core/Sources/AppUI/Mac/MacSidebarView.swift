@@ -121,7 +121,7 @@
 
         init(entry: MacExtraTool) {
             self.entry = entry
-            self._isExpanded = AppStorage(wrappedValue: true, "sidebar.tool.\(entry.tool.id).expanded")
+            self._isExpanded = AppStorage(wrappedValue: false, "sidebar.tool.\(entry.tool.id).expanded")
         }
 
         var body: some View {

@@ -1,8 +1,10 @@
 import AppCore
 import AppKit
 import AppUI
+import AudioTool
 import Convert
 import Foundation
+import PDFTool
 import QuickRunService
 
 extension MacShell {
@@ -73,12 +75,29 @@ extension MacShell {
         menuBarRuns.popoverOpened(now: Date())
     }
 
-    /// Dock drop and Open With: with the window on screen the files join Local Files and nothing is queued;
-    /// otherwise they are a quick run.
+    /// Dock drop and Open With: routes PDFs and audio to their tools; media joins Local Files when the window is on
+    /// screen, or starts a quick run otherwise.
     func openFiles(_ urls: [URL]) {
-        switch OpenedFilesRoute.route(windowVisible: isMainWindowVisible) {
-        case .addToLibrary: convert.addFiles(urls)
-        case .quickRun: runQuickly(urls)
+        Task {
+            let partition = await Task.detached(priority: .userInitiated) {
+                UniversalDropClassifier.partition(urls)
+            }.value
+            if !partition.pdfs.isEmpty {
+                let action: PDFAction = partition.pdfs.count >= 2 ? .merge : .compress
+                openPDF(PDFServiceRequest(action: action, urls: partition.pdfs))
+            }
+            if !partition.audio.isEmpty {
+                audio.receive(urls: partition.audio, action: .transcribe)
+                requestedToolRoute = MacToolRoute(toolID: AudioTool().id, page: AudioAction.transcribe.id)
+                showMainWindow()
+            }
+            let media = partition.convertibleMedia
+            guard !media.isEmpty || (partition.pdfs.isEmpty && partition.audio.isEmpty) else { return }
+            let targetURLs = media.isEmpty ? urls : media
+            switch OpenedFilesRoute.route(windowVisible: isMainWindowVisible) {
+            case .addToLibrary: convert.addFiles(targetURLs)
+            case .quickRun: runQuickly(targetURLs)
+            }
         }
     }
 

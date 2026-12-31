@@ -20,7 +20,7 @@ struct SettingsView: View {
                 WatchedFoldersSettingsTab(watcher: shell.folderWatcher)
             }
         }
-        .frame(width: 480, height: 420)
+        .frame(width: 520, height: 520)
     }
 }
 

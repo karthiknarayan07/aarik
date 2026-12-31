@@ -5,6 +5,21 @@ import Foundation
 import MediaEngine
 import MetadataTool
 import PDFTool
+import UniformTypeIdentifiers
+
+enum RecipeExecutionError: LocalizedError, Sendable {
+    case emptyInputs
+    case noMatchingOutputs(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyInputs:
+            "Choose at least one file before running a recipe."
+        case .noMatchingOutputs(let recipe):
+            "None of the chosen files matched the steps in “\(recipe)”."
+        }
+    }
+}
 
 /// Executes a chained `WorkflowRecipe` on local files and writes verified outputs into `outputDirectory`.
 enum RecipeExecutor {
@@ -20,7 +35,7 @@ enum RecipeExecutor {
         progress: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> RunResult {
         guard !inputs.isEmpty, !recipe.steps.isEmpty else {
-            throw CocoaError(.fileNoSuchFile)
+            throw RecipeExecutionError.emptyInputs
         }
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
@@ -30,6 +45,7 @@ enum RecipeExecutor {
         defer { try? FileManager.default.removeItem(at: stageDir) }
 
         var currentFiles = inputs
+        var didTransformAny = false
         var log: [String] = []
 
         for (stepIndex, step) in recipe.steps.enumerated() {
@@ -38,54 +54,76 @@ enum RecipeExecutor {
 
             switch step {
             case .ocrPDF:
+                let pdfs = currentFiles.filter { $0.pathExtension.lowercased() == "pdf" }
                 var next: [URL] = []
-                for url in currentFiles where url.pathExtension.lowercased() == "pdf" {
+                for url in pdfs {
+                    try Task.checkCancellation()
                     let out = uniqueURL(
                         stem: url.deletingPathExtension().lastPathComponent + " (OCR)", ext: "pdf", in: stageDir)
-                    try PDFProcessor.run(
-                        inputs: [url], output: out, operation: .ocr(.accurate), flattenUnsupported: true)
+                    try await Task.detached(priority: .userInitiated) {
+                        try PDFProcessor.run(
+                            inputs: [url], output: out, operation: .ocr(.accurate), flattenUnsupported: true)
+                    }.value
                     next.append(out)
                 }
-                if !next.isEmpty { currentFiles = next }
-                log.append("OCR completed on \(next.count) PDF(s)")
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("OCR completed on \(plural(next.count, "PDF"))")
 
             case .compressPDF(let presetName):
                 let preset = PDFCompressionPreset(rawValue: presetName) ?? .balanced
+                let pdfs = currentFiles.filter { $0.pathExtension.lowercased() == "pdf" }
                 var next: [URL] = []
-                for url in currentFiles where url.pathExtension.lowercased() == "pdf" {
+                for url in pdfs {
+                    try Task.checkCancellation()
                     let out = uniqueURL(
                         stem: url.deletingPathExtension().lastPathComponent + " (Compressed)", ext: "pdf", in: stageDir)
                     do {
-                        try PDFProcessor.run(
-                            inputs: [url], output: out,
-                            operation: .compress(PDFCompressOptions(preset: preset, keepSearchableText: true)),
-                            flattenUnsupported: true)
+                        try await Task.detached(priority: .userInitiated) {
+                            try PDFProcessor.run(
+                                inputs: [url], output: out,
+                                operation: .compress(PDFCompressOptions(preset: preset, keepSearchableText: true)),
+                                flattenUnsupported: true)
+                        }.value
                         next.append(out)
                     } catch PDFError.alreadySmall {
                         next.append(url)
                     }
                 }
-                if !next.isEmpty { currentFiles = next }
-                log.append("Compressed \(next.count) PDF(s)")
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Compressed \(plural(next.count, "PDF"))")
 
             case .stripMetadata:
+                let supported = currentFiles.filter {
+                    MetadataTool.supportedExtensions.contains($0.pathExtension.lowercased())
+                }
                 var next: [URL] = []
-                for url in currentFiles where MetadataTool.supportedExtensions.contains(url.pathExtension.lowercased())
-                {
+                for url in supported {
+                    try Task.checkCancellation()
                     let res = try await MetadataScrubber.scrub(
                         sourceURL: url, destinationDirectory: stageDir, options: .shareSafe)
                     next.append(res.outputURL)
                 }
-                if !next.isEmpty { currentFiles = next }
-                log.append("Scrubbed metadata on \(next.count) file(s)")
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Scrubbed metadata on \(plural(next.count, "file"))")
 
             case .shrinkVideo(let shortSide, let bitrateMbps):
+                let videos = currentFiles.filter(isVideoURL)
                 var next: [URL] = []
                 let spec = DownscaleSpec(
                     targetShortSide: shortSide,
                     averageBitRate: max(1, bitrateMbps) * 1_000_000,
                     codec: .hevcKeepHDR)
-                for url in currentFiles {
+                for url in videos {
+                    try Task.checkCancellation()
                     let out = uniqueURL(
                         stem: url.deletingPathExtension().lastPathComponent + " (\(shortSide)p)",
                         ext: "mov",
@@ -98,12 +136,17 @@ enum RecipeExecutor {
                         next.append(url)
                     }
                 }
-                if !next.isEmpty { currentFiles = next }
-                log.append("Shrank \(next.count) video(s)")
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Shrank \(plural(next.count, "video"))")
 
             case .transcribeAudio:
+                let audioItems = currentFiles.filter(isAudioOrVideoURL)
                 var next: [URL] = []
-                for url in currentFiles {
+                for url in audioItems {
+                    try Task.checkCancellation()
                     let doc = try await SystemAudioTranscriber().transcribe(url: url, locale: .current) { _ in }
                     let rendered = TranscriptExporter.render(doc, as: .markdown)
                     let out = uniqueURL(
@@ -113,16 +156,24 @@ enum RecipeExecutor {
                     try Data(rendered.utf8).write(to: out)
                     next.append(out)
                 }
-                if !next.isEmpty { currentFiles = next }
-                log.append("Transcribed \(next.count) item(s)")
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Transcribed \(plural(next.count, "item"))")
 
             case .createCleanZip:
                 let stem = currentFiles.first?.deletingPathExtension().lastPathComponent ?? recipe.name
                 let out = uniqueURL(stem: stem, ext: "zip", in: stageDir)
                 try await ArchiveService.createCleanZip(inputs: currentFiles, output: out)
                 currentFiles = [out]
+                didTransformAny = true
                 log.append("Packed clean ZIP")
             }
+        }
+
+        guard didTransformAny else {
+            throw RecipeExecutionError.noMatchingOutputs(recipe.name)
         }
 
         var published: [URL] = []
@@ -135,6 +186,22 @@ enum RecipeExecutor {
             published.append(final)
         }
         return RunResult(outputURLs: published, log: log)
+    }
+
+    private static func isVideoURL(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
+        return type.conforms(to: .movie)
+    }
+
+    private static func isAudioOrVideoURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if ["m4a", "mp3", "wav", "aiff", "aif", "caf", "flac", "aac", "opus", "ogg"].contains(ext) { return true }
+        guard let type = UTType(filenameExtension: ext) else { return false }
+        return type.conforms(to: .audio) || type.conforms(to: .movie)
+    }
+
+    private static func plural(_ count: Int, _ singular: String) -> String {
+        count == 1 ? "1 \(singular)" : "\(count) \(singular)s"
     }
 
     private static func uniqueURL(stem: String, ext: String, in dir: URL) -> URL {

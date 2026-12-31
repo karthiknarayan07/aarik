@@ -14,6 +14,7 @@ struct MainApp: App {
         .commands {
             UpdateCommands(updater: delegate.updater)
             ViewCommands(shell: delegate.shell)
+            ToolsCommands(shell: delegate.shell)
             delegate.shell.scene.commands
             HelpCommands()
         }
@@ -32,9 +33,7 @@ private struct UpdateCommands: Commands {
     }
 }
 
-/// View → Show/Hide Sidebar (⌃⌘S) and Show/Hide Inspector (⌥⌘I),
-/// The sidebar and inspector commands change the shell's and scene's state directly, so they work in the
-/// AppKit-hosted window without relying on SwiftUI's scene focus.
+/// View → Show/Hide Sidebar (⌃⌘S), Inspector (⌥⌘I), Command Palette (⌘K), and Drop Shelf (⇧⌘D).
 private struct ViewCommands: Commands {
     let shell: MacShell
 
@@ -50,7 +49,7 @@ private struct ViewCommands: Commands {
                 shell.scene.isInspectorPresented.toggle()
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
-            .disabled(!shell.scene.hasInspector(on: shell.scene.selection))
+            .disabled(shell.scene.selection == nil || !shell.scene.hasInspector(on: shell.scene.selection))
             Divider()
             Button("Command Palette…") {
                 if shell.isShowingCommandPalette {
@@ -64,6 +63,21 @@ private struct ViewCommands: Commands {
                 shell.toggleDropShelf()
             }
             .keyboardShortcut("d", modifiers: [.command, .shift])
+        }
+    }
+}
+
+/// Tools menu for jumping directly to any studio tool.
+private struct ToolsCommands: Commands {
+    let shell: MacShell
+
+    var body: some Commands {
+        CommandMenu("Tools") {
+            ForEach(shell.tools, id: \.id) { tool in
+                Button(tool.title) {
+                    shell.openTool(id: tool.id)
+                }
+            }
         }
     }
 }

@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        QuitConfirmation.watchForPowerOff()
         windowController = MainWindowController(shell: shell)
         menuFixups.sweep()
         let statusItem = StatusItemController(shell: shell)
