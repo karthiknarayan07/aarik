@@ -17,6 +17,7 @@ struct IOSToolsCatalogView: View {
     let onOpen: (ToolRoute) -> Void
 
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var suiteStripNamespace
@@ -34,8 +35,41 @@ struct IOSToolsCatalogView: View {
         let subtitle: String
         let systemImage: String
         let tint: Color
+        let sidebarTint: SidebarTint
         let badge: String?
         let isPinned: Bool
+        let keywords: [String]
+        let searchIndex: String
+
+        init(
+            id: String,
+            suiteID: String,
+            suiteTitle: String,
+            route: ToolRoute,
+            title: String,
+            subtitle: String,
+            systemImage: String,
+            tint: Color,
+            sidebarTint: SidebarTint,
+            badge: String?,
+            isPinned: Bool,
+            keywords: [String] = []
+        ) {
+            self.id = id
+            self.suiteID = suiteID
+            self.suiteTitle = suiteTitle
+            self.route = route
+            self.title = title
+            self.subtitle = subtitle
+            self.systemImage = systemImage
+            self.tint = tint
+            self.sidebarTint = sidebarTint
+            self.badge = badge
+            self.isPinned = isPinned
+            self.keywords = keywords
+            let parts = [title, subtitle, suiteTitle, route.page ?? ""] + keywords
+            self.searchIndex = parts.joined(separator: " ").lowercased()
+        }
     }
 
     private struct CatalogSuiteGroup: Identifiable {
@@ -48,6 +82,13 @@ struct IOSToolsCatalogView: View {
         let active = shell.visibleScenes
         let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
         return shell.toolUsage.orderedToolIDs(from: active.map(\.id)).compactMap { byID[$0] }
+    }
+
+    private var visiblePinnedFavorites: [StudioSavedPreset] {
+        let enabledIDs = Set(shell.visibleScenes.map(\.id))
+        return shell.presetFavorites.pinnedPresets.filter { preset in
+            enabledIDs.contains(shell.route(for: preset).toolID)
+        }
     }
 
     private var trimmedQuery: String {
@@ -68,10 +109,13 @@ struct IOSToolsCatalogView: View {
             scoped = suiteGroups.flatMap(\.actions)
         }
         guard !trimmedQuery.isEmpty else { return scoped }
+        let tokens = trimmedQuery
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard !tokens.isEmpty else { return scoped }
         return scoped.filter { action in
-            action.title.localizedCaseInsensitiveContains(trimmedQuery)
-                || action.subtitle.localizedCaseInsensitiveContains(trimmedQuery)
-                || action.suiteTitle.localizedCaseInsensitiveContains(trimmedQuery)
+            tokens.allSatisfy { action.searchIndex.contains($0) }
         }
     }
 
@@ -87,6 +131,9 @@ struct IOSToolsCatalogView: View {
                         filterBar
 
                         if selectedSuiteID == nil && trimmedQuery.isEmpty {
+                            if !visiblePinnedFavorites.isEmpty {
+                                pinnedFavoritesSection
+                            }
                             pinnedSuitesStrip
                             groupedCatalogSections
                         } else if filteredActions.isEmpty {
@@ -103,6 +150,7 @@ struct IOSToolsCatalogView: View {
             }
             .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: selectedSuiteID)
             .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: trimmedQuery)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: visiblePinnedFavorites.map(\.id))
         }
         .navigationTitle("Tools")
         .toolbar {
@@ -296,6 +344,101 @@ struct IOSToolsCatalogView: View {
         .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
+    // MARK: - Pinned Favorites Section
+
+    private var pinnedFavoritesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "star.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.yellow)
+                    .accessibilityHidden(true)
+
+                Text("Pinned Favorites")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+
+                Spacer()
+
+                Text("\(visiblePinnedFavorites.count)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(.quaternary.opacity(0.65), in: Capsule())
+            }
+            .padding(.horizontal, 2)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: density.gridSpacing) {
+                    ForEach(visiblePinnedFavorites) { preset in
+                        pinnedFavoriteCard(for: preset)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func pinnedFavoriteCard(for preset: StudioSavedPreset) -> some View {
+        let tint = color(for: preset.tint)
+        return Button {
+            StudioHaptics.selection()
+            shell.openPreset(preset)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: preset.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        tint.opacity(reduceTransparency ? 0.24 : 0.15),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(preset.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    if !preset.subtitle.isEmpty {
+                        Text(preset.subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, density == .compact ? 10 : 12)
+            .padding(.vertical, density == .compact ? 8 : 10)
+            .frame(maxWidth: 224, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint, interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                StudioHaptics.selection()
+                shell.openPreset(preset)
+            } label: {
+                Label("Open", systemImage: "arrow.up.right.square")
+            }
+
+            Button {
+                StudioHaptics.selection()
+                shell.presetFavorites.togglePin(id: preset.id)
+                studioToast?.show("Unpinned from Studio Home", systemImage: "star.slash", tint: .secondary)
+            } label: {
+                Label("Unpin from Studio Home", systemImage: "star.slash")
+            }
+        }
+        .accessibilityIdentifier("catalog.favorite.\(preset.id)")
+        .accessibilityLabel(preset.title)
+    }
+
     // MARK: - Quick-Access Pinned Suite Pills
 
     private var pinnedSuitesStrip: some View {
@@ -479,22 +622,172 @@ struct IOSToolsCatalogView: View {
     }
 
     private func actionCard(for action: CatalogAction) -> some View {
-        Button {
+        let isFavorited = isActionFavorited(action)
+        let iconSize: CGFloat = density == .compact ? 32 : 38
+        let iconCornerRadius: CGFloat = density == .compact ? 9 : 11
+
+        return Button {
             StudioHaptics.selection()
             onOpen(action.route)
         } label: {
-            StudioBentoCard(
-                title: action.title,
-                subtitle: action.subtitle,
-                systemImage: action.systemImage,
-                tint: action.tint,
-                badge: action.badge,
-                isPinned: action.isPinned
-            )
+            VStack(alignment: .leading, spacing: density == .compact ? 8 : 11) {
+                HStack(alignment: .top, spacing: 8) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [action.tint, action.tint.opacity(0.74)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        Image(systemName: action.systemImage)
+                            .font(.system(size: density == .compact ? 14 : 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: iconSize, height: iconSize)
+                    .accessibilityHidden(true)
+
+                    Spacer(minLength: 4)
+
+                    if let badge = action.badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.caption2.monospaced().weight(.medium))
+                            .foregroundStyle(action.tint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                action.tint.opacity(reduceTransparency ? 0.24 : 0.14),
+                                in: Capsule()
+                            )
+                    }
+
+                    Color.clear
+                        .frame(width: 26, height: 26)
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(action.title)
+                        .font(density == .compact ? .subheadline.weight(.semibold) : .headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(action.subtitle)
+                        .font(density == .compact ? .caption : .subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: action.tint, interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                toggleFavorite(for: action)
+            } label: {
+                Image(systemName: isFavorited ? "star.fill" : "star")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isFavorited ? action.tint : .secondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        isFavorited
+                            ? action.tint.opacity(reduceTransparency ? 0.24 : 0.15)
+                            : Color.primary.opacity(reduceTransparency ? 0.10 : 0.05),
+                        in: Circle()
+                    )
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(density.cardPadding - 2)
+            .accessibilityLabel(
+                isFavorited
+                    ? "Unpin \(action.title) from Studio Home"
+                    : "Pin \(action.title) to Studio Home"
+            )
+            .accessibilityIdentifier("catalog.pin.\(action.route.toolID).\(action.route.page ?? "home")")
+        }
+        .contextMenu {
+            Button {
+                StudioHaptics.selection()
+                onOpen(action.route)
+            } label: {
+                Label("Open", systemImage: "arrow.up.right.square")
+            }
+
+            Button {
+                toggleFavorite(for: action)
+            } label: {
+                Label(
+                    isFavorited ? "Unpin from Studio Home" : "Pin to Studio Home",
+                    systemImage: isFavorited ? "star.slash" : "star"
+                )
+            }
+        }
         .accessibilityIdentifier("catalog.action.\(action.route.toolID).\(action.route.page ?? "home")")
         .accessibilityLabel("\(action.title), \(action.suiteTitle)")
+    }
+
+    private func matchingPreset(for action: CatalogAction) -> StudioSavedPreset? {
+        let matches = shell.presetFavorites.presets.filter { preset in
+            shell.route(for: preset) == action.route
+        }
+        return matches.first(where: \.isPinned) ?? matches.first
+    }
+
+    private func isActionFavorited(_ action: CatalogAction) -> Bool {
+        matchingPreset(for: action)?.isPinned == true
+    }
+
+    private func toggleFavorite(for action: CatalogAction) {
+        StudioHaptics.selection()
+
+        if let existing = matchingPreset(for: action) {
+            if existing.isPinned {
+                shell.presetFavorites.togglePin(id: existing.id)
+                studioToast?.show("Unpinned from Studio Home", systemImage: "star.slash", tint: .secondary)
+                return
+            }
+            guard shell.presetFavorites.pinnedPresets.count < StudioPresetFavoritesStore.maxPinned else {
+                studioToast?.show(
+                    "Up to \(StudioPresetFavoritesStore.maxPinned) presets can be pinned",
+                    systemImage: "exclamationmark.circle",
+                    tint: .orange
+                )
+                return
+            }
+            shell.presetFavorites.togglePin(id: existing.id)
+            studioToast?.show("Pinned \(action.title) to Studio Home", systemImage: "star.fill", tint: action.tint)
+            return
+        }
+
+        guard shell.presetFavorites.pinnedPresets.count < StudioPresetFavoritesStore.maxPinned else {
+            studioToast?.show(
+                "Up to \(StudioPresetFavoritesStore.maxPinned) presets can be pinned",
+                systemImage: "exclamationmark.circle",
+                tint: .orange
+            )
+            return
+        }
+
+        let preset = StudioSavedPreset(
+            id: "catalog.\(action.id)",
+            title: action.title,
+            subtitle: action.subtitle,
+            toolID: action.route.toolID,
+            page: action.route.page,
+            systemImage: action.systemImage,
+            tint: action.sidebarTint,
+            isPinned: true,
+            lastUsedAt: .now,
+            useCount: 0
+        )
+        shell.presetFavorites.save(preset)
+        studioToast?.show("Pinned \(action.title) to Studio Home", systemImage: "star.fill", tint: action.tint)
     }
 
     private var emptyFilterState: some View {
@@ -519,6 +812,42 @@ struct IOSToolsCatalogView: View {
 
     // MARK: - Action Catalog Builders
 
+    private static let keywordsByActionID: [String: [String]] = [
+        "pdf.scan": ["scan", "camera", "paper", "receipt", "document", "pdf"],
+        "pdf.extractTables": [
+            "table", "tables", "invoice", "invoices", "csv", "tsv", "excel",
+            "spreadsheet", "json", "markdown", "extract", "rows", "columns", "pdf",
+        ],
+        "pdf.outlineEditor": [
+            "outline", "bookmark", "bookmarks", "chapter", "chapters", "toc",
+            "table of contents", "headings", "split", "pdf",
+        ],
+        "pdf.batchOCR": ["ocr", "vision", "text", "searchable", "extract", "batch", "scan"],
+        "pdf.watermark": ["watermark", "stamp", "diagonal", "confidential", "draft"],
+        "filelab.watermark-frame": [
+            "exif", "polaroid", "frame", "gallery", "watermark", "border",
+            "camera", "lens", "tile", "photo", "batch",
+        ],
+        "filelab.archive-peek": [
+            "zip", "archive", "peek", "inspect", "extract", "unpack",
+            "preview", "selective", "contents",
+        ],
+        "filelab.archive": ["zip", "archive", "vault", "aar", "encrypt", "clean", "pack"],
+        "filelab.photo-collage": ["collage", "polaroid", "grid", "bento", "sheet", "photos"],
+        "filelab.video-crop": ["crop", "watermark", "9:16", "1:1", "reels", "shorts", "video"],
+        "filelab.video-storyboard": ["storyboard", "contact sheet", "frames", "grid", "video"],
+        "filelab.checksum": ["hash", "sha256", "sha512", "checksum", "verify"],
+        "filelab.dev-utils": ["json", "jwt", "base64", "url", "timestamp", "dev"],
+        "filelab.qrStudio": ["qr", "barcode", "scan", "code"],
+        "filelab.color-palette": ["color", "palette", "hex", "wcag", "contrast", "icon"],
+        "filelab.image-studio": ["screenshot", "background", "remove", "blur", "redact"],
+        "filelab.batch-resize": ["resize", "crop", "thumbnail", "social", "batch"],
+        "metadata.scrub": ["exif", "gps", "location", "privacy", "strip", "scrub", "metadata"],
+        "metadata.specMatrix": ["exif", "codec", "bitrate", "csv", "markdown", "specs", "matrix"],
+        "cleaner.duplicates": ["duplicate", "duplicates", "sha256", "trash", "clean"],
+        "cleaner.photosDeepHygiene": ["photos", "screenshots", "blurry", "bursts", "hygiene"],
+    ]
+
     private func actions(for scene: AnyIOSToolScene) -> [CatalogAction] {
         let suiteID = scene.id
         let suiteTitle = scene.tool.title
@@ -536,8 +865,10 @@ struct IOSToolsCatalogView: View {
                     subtitle: "Browse 4K videos and photos from your Photos library",
                     systemImage: IOSPage.photos.systemImage,
                     tint: .blue,
+                    sidebarTint: .blue,
                     badge: nil,
-                    isPinned: isPinned
+                    isPinned: isPinned,
+                    keywords: ["photos", "4k", "video", "hevc", "shrink", "media"]
                 ),
                 CatalogAction(
                     id: "\(suiteID).\(IOSPage.files.rawValue)",
@@ -548,8 +879,10 @@ struct IOSToolsCatalogView: View {
                     subtitle: "Pick local videos and images straight from Files",
                     systemImage: IOSPage.files.systemImage,
                     tint: .cyan,
+                    sidebarTint: .teal,
                     badge: nil,
-                    isPinned: isPinned
+                    isPinned: isPinned,
+                    keywords: ["files", "video", "photo", "local", "import", "shrink"]
                 ),
                 CatalogAction(
                     id: "\(suiteID).\(IOSPage.queue.rawValue)",
@@ -560,15 +893,18 @@ struct IOSToolsCatalogView: View {
                     subtitle: "Inspect, pause, and run queued media jobs offline",
                     systemImage: IOSPage.queue.systemImage,
                     tint: .indigo,
+                    sidebarTint: .indigo,
                     badge: queueCount > 0 ? "\(queueCount)" : nil,
-                    isPinned: isPinned
+                    isPinned: isPinned,
+                    keywords: ["queue", "jobs", "batch", "progress", "offline"]
                 ),
             ]
         }
 
         if suiteID == DocumentTool().id {
+            let scanID = "\(suiteID).scan"
             let scanAction = CatalogAction(
-                id: "\(suiteID).scan",
+                id: scanID,
                 suiteID: suiteID,
                 suiteTitle: suiteTitle,
                 route: ToolRoute(toolID: suiteID, page: "scan"),
@@ -576,12 +912,15 @@ struct IOSToolsCatalogView: View {
                 subtitle: "Capture paper pages into a crisp PDF with your camera",
                 systemImage: "doc.viewfinder",
                 tint: .orange,
+                sidebarTint: .orange,
                 badge: "CAMERA",
-                isPinned: isPinned
+                isPinned: isPinned,
+                keywords: Self.keywordsByActionID[scanID] ?? []
             )
             let pdfActions = PDFAction.allCases.map { action in
-                CatalogAction(
-                    id: "\(suiteID).\(action.id)",
+                let actionID = "\(suiteID).\(action.id)"
+                return CatalogAction(
+                    id: actionID,
                     suiteID: suiteID,
                     suiteTitle: suiteTitle,
                     route: ToolRoute(toolID: suiteID, page: action.id),
@@ -589,8 +928,10 @@ struct IOSToolsCatalogView: View {
                     subtitle: action.summary,
                     systemImage: action.systemImage,
                     tint: color(for: action.tint),
+                    sidebarTint: action.tint,
                     badge: nil,
-                    isPinned: false
+                    isPinned: false,
+                    keywords: Self.keywordsByActionID[actionID] ?? []
                 )
             }
             return [scanAction] + pdfActions
@@ -598,8 +939,9 @@ struct IOSToolsCatalogView: View {
 
         if suiteID == FileLabTool().id {
             return FileLabAction.allCases.map { action in
-                CatalogAction(
-                    id: "\(suiteID).\(action.id)",
+                let actionID = "\(suiteID).\(action.id)"
+                return CatalogAction(
+                    id: actionID,
                     suiteID: suiteID,
                     suiteTitle: suiteTitle,
                     route: ToolRoute(toolID: suiteID, page: action.id),
@@ -607,16 +949,19 @@ struct IOSToolsCatalogView: View {
                     subtitle: action.summary,
                     systemImage: action.systemImage,
                     tint: action.color,
+                    sidebarTint: action.tint,
                     badge: nil,
-                    isPinned: false
+                    isPinned: false,
+                    keywords: Self.keywordsByActionID[actionID] ?? []
                 )
             }
         }
 
         if suiteID == CleanerTool().id {
             return CleanerAction.allCases.map { action in
-                CatalogAction(
-                    id: "\(suiteID).\(action.id)",
+                let actionID = "\(suiteID).\(action.id)"
+                return CatalogAction(
+                    id: actionID,
                     suiteID: suiteID,
                     suiteTitle: suiteTitle,
                     route: ToolRoute(toolID: suiteID, page: action.id),
@@ -624,16 +969,19 @@ struct IOSToolsCatalogView: View {
                     subtitle: action.summary,
                     systemImage: action.systemImage,
                     tint: action.color,
+                    sidebarTint: action.tint,
                     badge: nil,
-                    isPinned: false
+                    isPinned: false,
+                    keywords: Self.keywordsByActionID[actionID] ?? []
                 )
             }
         }
 
         if suiteID == MetadataTool().id {
             return MetadataAction.allCases.map { action in
-                CatalogAction(
-                    id: "\(suiteID).\(action.id)",
+                let actionID = "\(suiteID).\(action.id)"
+                return CatalogAction(
+                    id: actionID,
                     suiteID: suiteID,
                     suiteTitle: suiteTitle,
                     route: ToolRoute(toolID: suiteID, page: action.id),
@@ -641,16 +989,19 @@ struct IOSToolsCatalogView: View {
                     subtitle: action.summary,
                     systemImage: action.systemImage,
                     tint: action.color,
+                    sidebarTint: action.tint,
                     badge: nil,
-                    isPinned: false
+                    isPinned: false,
+                    keywords: Self.keywordsByActionID[actionID] ?? []
                 )
             }
         }
 
         if suiteID == AudioTool().id {
             return AudioAction.allCases.map { action in
-                CatalogAction(
-                    id: "\(suiteID).\(action.id)",
+                let actionID = "\(suiteID).\(action.id)"
+                return CatalogAction(
+                    id: actionID,
                     suiteID: suiteID,
                     suiteTitle: suiteTitle,
                     route: ToolRoute(toolID: suiteID, page: action.id),
@@ -658,8 +1009,10 @@ struct IOSToolsCatalogView: View {
                     subtitle: action.summary,
                     systemImage: action.systemImage,
                     tint: color(for: action.tint),
+                    sidebarTint: action.tint,
                     badge: nil,
-                    isPinned: false
+                    isPinned: false,
+                    keywords: Self.keywordsByActionID[actionID] ?? []
                 )
             }
         }
@@ -674,10 +1027,22 @@ struct IOSToolsCatalogView: View {
                 subtitle: IOSTint.subtitle(for: suiteID),
                 systemImage: scene.tool.systemImage,
                 tint: IOSTint.color(for: suiteID),
+                sidebarTint: sidebarTint(for: suiteID),
                 badge: nil,
                 isPinned: isPinned
             )
         ]
+    }
+
+    private func sidebarTint(for suiteID: String) -> SidebarTint {
+        switch suiteID {
+        case "pdf": .orange
+        case "audio": .teal
+        case "metadata": .green
+        case "cleaner": .pink
+        case "filelab": .indigo
+        default: .blue
+        }
     }
 
     private func color(for tint: SidebarTint) -> Color {

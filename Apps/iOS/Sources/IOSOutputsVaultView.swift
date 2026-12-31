@@ -12,8 +12,10 @@ struct IOSOutputsVaultView: View {
     let onOpen: (ToolRoute) -> Void
 
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var filterPillNamespace
 
     @State private var selectedFilter: VaultFilter = .all
     @State private var searchText = ""
@@ -32,7 +34,15 @@ struct IOSOutputsVaultView: View {
             switch self {
             case .all: "All"
             case .exports: "Exports"
-            case .nearby: "Nearby"
+            case .nearby: "Nearby Inbox"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .all: "tray.full"
+            case .exports: "arrow.up.doc"
+            case .nearby: "antenna.radiowaves.left.and.right"
             }
         }
     }
@@ -197,6 +207,7 @@ struct IOSOutputsVaultView: View {
                     Button {
                         StudioHaptics.selection()
                         shell.recentOutputs.clear()
+                        studioToast?.show("Cleared vault history", systemImage: "trash", tint: .secondary)
                     } label: {
                         Label("Clear History", systemImage: "trash")
                     }
@@ -221,21 +232,20 @@ struct IOSOutputsVaultView: View {
             Task { await shell.routeImportedFiles(urls) }
         }
         .quickLookPreview($quickLookURL, in: quickLookItems)
-        .onChange(of: selectedFilter) { _, _ in
-            StudioHaptics.selection()
-        }
     }
 
     // MARK: - Segmented Filter & Inline Search
 
     private var filterControls: some View {
         VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
-            Picker("Filter outputs", selection: $selectedFilter) {
+            HStack(spacing: 6) {
                 ForEach(VaultFilter.allCases) { filter in
-                    Text(filter.title).tag(filter)
+                    filterPill(for: filter)
                 }
             }
-            .pickerStyle(.segmented)
+            .padding(4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("outputs.filterSegment")
 
             HStack(spacing: 8) {
@@ -268,6 +278,81 @@ struct IOSOutputsVaultView: View {
             .padding(.horizontal, density.cardPadding - 2)
             .padding(.vertical, density.rowVerticalPadding + 4)
             .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+        }
+    }
+
+    @ViewBuilder
+    private func filterPill(for filter: VaultFilter) -> some View {
+        let isSelected = selectedFilter == filter
+        let count = itemCount(for: filter)
+        let tint: Color = filter == .nearby ? .teal : .accentColor
+
+        Button {
+            selectFilter(filter)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: filter.systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isSelected ? tint : .secondary)
+                    .accessibilityHidden(true)
+
+                Text(filter.title)
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(isSelected ? tint : .secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            (isSelected ? tint : Color.secondary).opacity(reduceTransparency ? 0.22 : 0.14),
+                            in: Capsule()
+                        )
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .padding(.vertical, density.rowVerticalPadding + 2)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(tint.opacity(reduceTransparency ? 0.24 : 0.16))
+                        .overlay {
+                            Capsule().strokeBorder(tint.opacity(0.42), lineWidth: 1)
+                        }
+                        .matchedGeometryEffect(id: "outputs.filter.active", in: filterPillNamespace)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("outputs.filter.\(filter.id)")
+    }
+
+    private func selectFilter(_ filter: VaultFilter) {
+        StudioHaptics.selection()
+        if reduceMotion {
+            selectedFilter = filter
+        } else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                selectedFilter = filter
+            }
+        }
+    }
+
+    private func itemCount(for filter: VaultFilter) -> Int {
+        switch filter {
+        case .all:
+            allItems.count
+        case .exports:
+            allItems.count(where: { $0.sourceKind == .export })
+        case .nearby:
+            allItems.count(where: { $0.sourceKind == .nearby })
         }
     }
 
@@ -403,7 +488,10 @@ struct IOSOutputsVaultView: View {
     @ViewBuilder
     private func vaultCard(for item: VaultItem) -> some View {
         let tint = tintColor(for: item.toolID)
-        let card = vaultCardSurface(for: item, tint: tint)
+        let chainTargets = item.existingURLs.isEmpty
+            ? []
+            : StudioOutputChainTarget.targets(for: item.existingURLs)
+        let card = vaultCardSurface(for: item, tint: tint, chainTargets: chainTargets)
             .contextMenu {
                 if let firstURL = item.firstURL {
                     Button {
@@ -422,10 +510,21 @@ struct IOSOutputsVaultView: View {
                     }
                 }
 
+                if !item.existingURLs.isEmpty, !chainTargets.isEmpty {
+                    Menu {
+                        chainMenuItems(for: item.existingURLs, targets: chainTargets)
+                    } label: {
+                        Label("Continue in…", systemImage: "arrow.triangle.branch")
+                    }
+                }
+
                 if let recordID = item.recordID {
+                    Divider()
+
                     Button(role: .destructive) {
                         StudioHaptics.selection()
                         shell.recentOutputs.remove(id: recordID)
+                        studioToast?.show("Removed from Vault", systemImage: "trash", tint: .secondary)
                     } label: {
                         Label("Remove from Vault", systemImage: "trash")
                     }
@@ -441,8 +540,13 @@ struct IOSOutputsVaultView: View {
         }
     }
 
-    private func vaultCardSurface(for item: VaultItem, tint: Color) -> some View {
+    private func vaultCardSurface(
+        for item: VaultItem,
+        tint: Color,
+        chainTargets: [StudioOutputChainTarget]
+    ) -> some View {
         let isAvailable = !item.existingURLs.isEmpty
+        let featuredTarget = featuredContextualTarget(in: chainTargets)
 
         return VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
             HStack(alignment: .top, spacing: 11) {
@@ -510,28 +614,46 @@ struct IOSOutputsVaultView: View {
             }
 
             if let firstURL = item.firstURL {
-                HStack(spacing: 8) {
-                    Button {
-                        openQuickLook(for: item, startingAt: firstURL)
-                    } label: {
-                        Label("Quick Look", systemImage: "eye")
-                            .font(.caption.weight(.semibold))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Button {
+                            openQuickLook(for: item, startingAt: firstURL)
+                        } label: {
+                            Label("Quick Look", systemImage: "eye")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .accessibilityLabel("Quick Look \(item.fileName)")
+
+                        ShareLink(items: item.existingURLs) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .accessibilityLabel("Share \(item.fileName)")
+
+                        if let featuredTarget {
+                            Button {
+                                StudioHaptics.selection()
+                                shell.chainOutputs(item.existingURLs, to: featuredTarget)
+                            } label: {
+                                Label(featuredTarget.title, systemImage: featuredTarget.systemImage)
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .tint(featuredTarget.tint)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("outputs.chain.\(featuredTarget.id)")
+                        }
+
+                        continueInMenu(for: item.existingURLs, targets: chainTargets)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel("Quick Look \(item.fileName)")
-
-                    ShareLink(items: item.existingURLs) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel("Share \(item.fileName)")
-
-                    Spacer(minLength: 4)
-
-                    continueInMenu(for: item.existingURLs)
+                    .padding(.vertical, 1)
                 }
             } else {
                 HStack {
@@ -552,43 +674,52 @@ struct IOSOutputsVaultView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func continueInMenu(for urls: [URL]) -> some View {
+    private func continueInMenu(for urls: [URL], targets: [StudioOutputChainTarget]) -> some View {
         Menu {
-            Button {
-                StudioHaptics.selection()
-                shell.chainOutputs(urls, to: .stripMetadata)
-            } label: {
-                Label("Strip Metadata", systemImage: "shield.checkered")
-            }
-
-            Button {
-                StudioHaptics.selection()
-                shell.chainOutputs(urls, to: .mediaStudio)
-            } label: {
-                Label("Media Studio", systemImage: "film")
-            }
-
-            Button {
-                StudioHaptics.selection()
-                shell.chainOutputs(urls, to: .cleanArchive)
-            } label: {
-                Label("Clean Archive", systemImage: "archivebox")
-            }
-
-            Divider()
-
-            Button {
-                StudioHaptics.selection()
-                shell.chainOutputs(urls, to: .continuityDrop)
-            } label: {
-                Label("Send to Nearby Mac", systemImage: "antenna.radiowaves.left.and.right")
-            }
+            chainMenuItems(for: urls, targets: targets)
         } label: {
             Label("Continue in…", systemImage: "arrow.triangle.branch")
                 .font(.caption.weight(.semibold))
         }
         .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
         .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private func chainMenuItems(for urls: [URL], targets: [StudioOutputChainTarget]) -> some View {
+        let toolTargets = targets.filter { $0 != .continuityDrop }
+        let includesContinuity = targets.contains(.continuityDrop)
+
+        ForEach(toolTargets) { target in
+            Button {
+                StudioHaptics.selection()
+                shell.chainOutputs(urls, to: target)
+            } label: {
+                Label(target.title, systemImage: target.systemImage)
+            }
+        }
+
+        if includesContinuity {
+            if !toolTargets.isEmpty {
+                Divider()
+            }
+            Button {
+                StudioHaptics.selection()
+                shell.chainOutputs(urls, to: .continuityDrop)
+            } label: {
+                Label("Send to Nearby Mac", systemImage: StudioOutputChainTarget.continuityDrop.systemImage)
+            }
+        }
+    }
+
+    private func featuredContextualTarget(in targets: [StudioOutputChainTarget]) -> StudioOutputChainTarget? {
+        for candidate: StudioOutputChainTarget in [.archivePeek, .extractTables, .watermarkFrame] {
+            if targets.contains(candidate) {
+                return candidate
+            }
+        }
+        return nil
     }
 
     private func dragPreview(fileName: String, tint: Color) -> some View {

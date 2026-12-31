@@ -42,6 +42,8 @@ final class IOSShell {
     let fileImporter = FileImporterCoordinator()
     /// Tracks pinned favorite tools and recently opened tool pages across the Browse launchpad.
     let toolUsage: ToolUsageStore
+    /// Persists pinned and recently used quick presets across Studio Home and Tools Catalog.
+    let presetFavorites: StudioPresetFavoritesStore
     /// Controls which optional tools are enabled across Browse and Search without deleting their settings.
     let toolAvailability: ToolAvailabilityStore
     /// In-memory query frequency memory for ranking frequent Search picks first.
@@ -146,6 +148,7 @@ final class IOSShell {
         self.convert = convert
         self.storageDirectory = directory
         self.toolUsage = ToolUsageStore(defaults: defaults)
+        self.presetFavorites = StudioPresetFavoritesStore(defaults: defaults)
         let toolAvailability = ToolAvailabilityStore(
             defaults: defaults, protectedToolIDs: [convert.tool.id])
         self.toolAvailability = toolAvailability
@@ -669,6 +672,23 @@ final class IOSShell {
         }
     }
 
+    /// Resolves a saved preset into a navigable `(toolID, page)` route, remapping FileLab pages if needed.
+    func route(for preset: StudioSavedPreset) -> ToolRoute {
+        if let page = preset.page,
+            preset.toolID == convert.tool.id,
+            FileLabAction(rawValue: page) != nil
+        {
+            return ToolRoute(toolID: FileLabTool().id, page: page)
+        }
+        return ToolRoute(toolID: preset.toolID, page: preset.page)
+    }
+
+    /// Records usage of a saved preset and navigates straight to its `(toolID, page)` destination.
+    func openPreset(_ preset: StudioSavedPreset) {
+        presetFavorites.recordUse(id: preset.id)
+        stageRoute(route(for: preset))
+    }
+
     private func stageRoute(_ route: ToolRoute) {
         guard scenes.contains(where: { $0.id == route.toolID }) else { return }
         handoff.stage(route)
@@ -990,19 +1010,69 @@ final class IOSShell {
         return true
     }
 
-    /// Handles a `studio-launch://` deep link from a Home Screen or Lock Screen widget.
+    /// Handles a `studio-launch://` deep link from a Home Screen widget, Lock Screen widget, or external shortcut.
     func handleQuickLaunchURL(_ url: URL) {
-        guard let target = StudioQuickLaunchLink.target(from: url) else { return }
-        switch target {
-        case .continuityDrop:
-            openContinuityDrop()
-        case .recipes:
-            openRecipes()
-        case .scanDocument, .photosHygiene, .videoCrop, .pdfOCR:
-            guard scenes.contains(where: { $0.id == target.toolID }) else { return }
-            let route = ToolRoute(toolID: target.toolID, page: target.page)
-            handoff.stage(route)
-            toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
+        if let target = StudioQuickLaunchLink.target(from: url) {
+            switch target {
+            case .continuityDrop:
+                openContinuityDrop()
+            case .recipes:
+                openRecipes()
+            case .scanDocument, .photosHygiene, .videoCrop, .pdfOCR:
+                stageRoute(ToolRoute(toolID: target.toolID, page: target.page))
+            }
+            return
+        }
+
+        if let route = Self.resolveDirectLaunchRoute(from: url) {
+            stageRoute(route)
+        }
+    }
+
+    /// Resolves direct `studio-launch://` routes such as `studio-launch://pdf/extractTables` or
+    /// `studio-launch://filelab/archive-peek`.
+    nonisolated static func resolveDirectLaunchRoute(from url: URL) -> ToolRoute? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            components.scheme == StudioQuickLaunchLink.scheme
+        else {
+            return nil
+        }
+
+        let pathSegments = components.path
+            .split(separator: "/")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+
+        if components.host == StudioQuickLaunchLink.host {
+            if let queryTarget = components.queryItems?
+                .first(where: { $0.name == StudioQuickLaunchLink.targetQueryName })?.value
+            {
+                return directLaunchRoute(forKey: queryTarget)
+            }
+            if pathSegments.count == 2 {
+                return directLaunchRoute(forKey: "\(pathSegments[0])/\(pathSegments[1])")
+            }
+            return nil
+        }
+
+        guard let host = components.host, pathSegments.count == 1 else {
+            return nil
+        }
+        return directLaunchRoute(forKey: "\(host)/\(pathSegments[0])")
+    }
+
+    private nonisolated static func directLaunchRoute(forKey key: String) -> ToolRoute? {
+        switch key {
+        case "pdf/extractTables", "extractTables":
+            return ToolRoute(toolID: DocumentTool().id, page: PDFAction.extractTables.id)
+        case "pdf/outlineEditor", "outlineEditor":
+            return ToolRoute(toolID: DocumentTool().id, page: PDFAction.outlineEditor.id)
+        case "filelab/watermark-frame", "watermark-frame", "watermarkFrame":
+            return ToolRoute(toolID: FileLabTool().id, page: FileLabAction.watermarkFrame.id)
+        case "filelab/archive-peek", "archive-peek", "archivePeek":
+            return ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id)
+        default:
+            return nil
         }
     }
 

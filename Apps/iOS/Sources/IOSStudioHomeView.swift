@@ -13,6 +13,7 @@ struct IOSStudioHomeView: View {
     var onBrowseTools: (() -> Void)? = nil
 
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isImporting = false
@@ -30,6 +31,13 @@ struct IOSStudioHomeView: View {
         let active = shell.visibleScenes
         let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
         return shell.toolUsage.orderedToolIDs(from: active.map(\.id)).compactMap { byID[$0] }
+    }
+
+    private var visiblePinnedPresets: [StudioSavedPreset] {
+        let enabledIDs = Set(shell.visibleScenes.map(\.id))
+        return shell.presetFavorites.pinnedPresets.filter { preset in
+            enabledIDs.contains(shell.route(for: preset).toolID)
+        }
     }
 
     private var quickJumpItems: [QuickJumpItem] {
@@ -74,6 +82,9 @@ struct IOSStudioHomeView: View {
             VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 heroDropSection
                 quickActionDock
+                if !visiblePinnedPresets.isEmpty {
+                    quickPresetsSection
+                }
                 if let pending = shell.pendingSmartPaste {
                     smartPasteStrip(for: pending)
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -87,6 +98,7 @@ struct IOSStudioHomeView: View {
             .padding(density.cardPadding)
             .padding(.bottom, 16)
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: shell.pendingSmartPaste)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: visiblePinnedPresets.map(\.id))
         }
         .studioFileImporter(
             isPresented: $isImporting,
@@ -235,6 +247,150 @@ struct IOSStudioHomeView: View {
             .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - 1-Tap Pinned Quick Presets Strip
+
+    private var quickPresetsSection: some View {
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "star.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.yellow)
+                    .accessibilityHidden(true)
+
+                Text("Quick Presets")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text("\(visiblePinnedPresets.count)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(.quaternary.opacity(0.65), in: Capsule())
+
+                Spacer()
+
+                if let onBrowseTools {
+                    Button {
+                        StudioHaptics.selection()
+                        onBrowseTools()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Manage")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(.blue)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("home.quickPresets.manage")
+                }
+            }
+            .padding(.horizontal, 2)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: density.gridSpacing) {
+                    ForEach(visiblePinnedPresets) { preset in
+                        quickPresetCard(for: preset)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.quickPresets")
+    }
+
+    private func quickPresetCard(for preset: StudioSavedPreset) -> some View {
+        let tint = color(for: preset.tint)
+        return Button {
+            StudioHaptics.selection()
+            shell.openPreset(preset)
+        } label: {
+            VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
+                HStack(alignment: .top) {
+                    Image(systemName: preset.systemImage)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            tint.opacity(reduceTransparency ? 0.24 : 0.15),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .accessibilityHidden(true)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "star.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(preset.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    if !preset.subtitle.isEmpty {
+                        Text(preset.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(density.cardPadding)
+            .frame(width: density == .compact ? 164 : 182, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: tint,
+                interactive: true
+            )
+            .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                StudioHaptics.selection()
+                shell.openPreset(preset)
+            } label: {
+                Label("Open", systemImage: "arrow.up.right.square")
+            }
+
+            Button {
+                StudioHaptics.selection()
+                shell.presetFavorites.togglePin(id: preset.id)
+                studioToast?.show("Removed from Quick Presets", systemImage: "star.slash", tint: .secondary)
+            } label: {
+                Label("Unpin from Home", systemImage: "star.slash")
+            }
+        }
+        .accessibilityIdentifier("home.preset.\(preset.id)")
+        .accessibilityLabel(preset.title)
+        .accessibilityHint(preset.subtitle)
+    }
+
+    private func color(for tint: SidebarTint) -> Color {
+        switch tint {
+        case .blue: .blue
+        case .green: .green
+        case .orange: .orange
+        case .red: .red
+        case .purple: .purple
+        case .pink: .pink
+        case .teal: .teal
+        case .indigo: .indigo
+        case .yellow: .yellow
+        case .gray: .gray
+        }
     }
 
     // MARK: - Smart Paste Action Strip
