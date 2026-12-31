@@ -5,7 +5,7 @@ import SwiftUI
 /// on the iPhone.
 public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     case lock, unlock, merge, extract, rotate, compress, ocr, organize
-    case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact, compare
+    case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact, compare, fillForm
 
     public var id: String { rawValue }
 
@@ -28,6 +28,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .sign: "Sign & Stamp"
         case .redact: "Redact Text"
         case .compare: "Compare PDFs"
+        case .fillForm: "Fill Form"
         }
     }
 
@@ -50,6 +51,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .sign: "signature"
         case .redact: "eye.slash.fill"
         case .compare: "doc.on.doc.fill"
+        case .fillForm: "list.bullet.clipboard.fill"
         }
     }
 
@@ -72,6 +74,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .sign: .green
         case .redact: .red
         case .compare: .indigo
+        case .fillForm: .teal
         }
     }
 
@@ -94,6 +97,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .sign: "Sign, initial or date-stamp a PDF locally and flatten it"
         case .redact: "Permanently black out matching text so nothing hidden can be copied"
         case .compare: "Spot text and page changes between two PDFs offline"
+        case .fillForm: "Fill interactive PDF form fields and optionally flatten offline"
         }
     }
 
@@ -134,6 +138,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .sign: "Pick a PDF, draw or type your signature, and place it on the pages you want."
         case .redact: "Pick a PDF and list words or patterns to permanently erase."
         case .compare: "Pick two PDFs to compare their pages and text changes side by side."
+        case .fillForm: "Pick a PDF with interactive form fields to fill out locally and save a new copy."
         }
     }
 
@@ -157,6 +162,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .sign: "Apply Signature"
         case .redact: "Redact PDF"
         case .compare: "Compare PDFs"
+        case .fillForm: "Fill Form"
         }
     }
 
@@ -180,6 +186,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .sign: "Signed copy ready. The original is unchanged."
         case .redact: "Redacted copy verified. Hidden text in redacted areas cannot be recovered."
         case .compare: "Comparison complete. Neither PDF was modified."
+        case .fillForm: "Filled copy ready. The original is unchanged."
         }
     }
 }

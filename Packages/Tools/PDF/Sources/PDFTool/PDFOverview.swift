@@ -18,7 +18,7 @@ public struct PDFOverviewView: View {
         ("Inspect & Organize", [.compare, .organize, .compress, .ocr, .extract]),
         ("Combine & Split", [.merge, .split, .rotate]),
         ("Convert", [.imagesToPDF, .pdfToImages, .docToPDF]),
-        ("Protect & Mark", [.lock, .unlock, .sign, .watermark, .pageNumbers, .redact]),
+        ("Protect & Mark", [.lock, .unlock, .fillForm, .sign, .watermark, .pageNumbers, .redact]),
     ]
 
     public var body: some View {

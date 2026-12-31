@@ -97,6 +97,7 @@ extension PDFAction {
         case .sign: "Sign PDF"
         case .redact: "Redact PDF"
         case .compare: "Compare PDFs"
+        case .fillForm: "Fill PDF Form"
         }
     }
 }

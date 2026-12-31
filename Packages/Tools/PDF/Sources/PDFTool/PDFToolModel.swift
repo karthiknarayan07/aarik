@@ -59,6 +59,7 @@ public final class PDFWorkspace {
     @ObservationIgnored let coordinator: PDFWorkCoordinator
     @ObservationIgnored let organizerModel: PDFPageOrganizerViewModel
     @ObservationIgnored let compareModel: PDFCompareViewModel
+    @ObservationIgnored let formFillerModel: PDFFormFillerViewModel
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [PDFAction: PDFToolModel] = [:]
 
@@ -73,6 +74,7 @@ public final class PDFWorkspace {
         self.recentOutputs = recentOutputs
         self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.compareModel = PDFCompareViewModel(coordinator: coordinator)
+        self.formFillerModel = PDFFormFillerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = PDFOutputSession.shared
         build()
     }
@@ -88,6 +90,7 @@ public final class PDFWorkspace {
         self.recentOutputs = recentOutputs
         self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.compareModel = PDFCompareViewModel(coordinator: coordinator)
+        self.formFillerModel = PDFFormFillerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = session
         build()
     }
@@ -120,6 +123,12 @@ public final class PDFWorkspace {
             compareModel.loadPair(request.urls)
             return
         }
+        if request.action == .fillForm {
+            if let firstPDF = request.urls.first {
+                formFillerModel.loadPDF(firstPDF)
+            }
+            return
+        }
         let model = model(for: request.action)
         guard model.canTakeFiles else {
             model.error = "Start over or wait for this PDF to finish, then choose the files again."
@@ -141,6 +150,7 @@ public final class PDFWorkspace {
         for model in models.values { model.stopReading() }
         organizerModel.cancelAndCleanUp()
         compareModel.cancelAndCleanUp()
+        formFillerModel.cancelAndCleanUp()
         await coordinator.cancelAllAndWait()
         for model in models.values { await model.removeResult() }
     }
@@ -368,6 +378,7 @@ final class PDFToolModel {
                 ? splitEveryNPages >= 1 : !splitRangesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .imagesToPDF, .docToPDF: return true
         case .compare: return documents.count >= 2
+        case .fillForm: return !documents.isEmpty
         }
     }
 
@@ -812,7 +823,7 @@ final class PDFToolModel {
             operation = .sign(signOptions)
         case .redact:
             operation = .redact(redactionOptions)
-        case .split, .imagesToPDF, .pdfToImages, .docToPDF, .compare:
+        case .split, .imagesToPDF, .pdfToImages, .docToPDF, .compare, .fillForm:
             preconditionFailure("Handled above")
         }
         let inputs = documents.map(\.url)
