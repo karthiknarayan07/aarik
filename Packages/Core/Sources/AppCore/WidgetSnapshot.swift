@@ -35,6 +35,8 @@ public enum WidgetKinds {
     public static let pauseControl = "QueuePauseControl"
     public static let quickLaunchControl = "QuickLaunchControl"
     public static let scanDocumentControl = "ScanDocumentControl"
+    public static let imageStudioControl = "ImageStudioControl"
+    public static let privacyScrubControl = "PrivacyScrubControl"
 }
 
 /// Destination stored by a Control Center button so the app lands directly in the requested tool.

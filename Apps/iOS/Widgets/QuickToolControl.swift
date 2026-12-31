@@ -55,3 +55,29 @@ struct QuickLaunchControl: ControlWidget {
         .description("Jumps straight to offline PDF tools from Control Center.")
     }
 }
+
+/// Control Center button that opens Image Studio directly inside File & Dev Lab.
+struct ImageStudioControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: WidgetKinds.imageStudioControl) {
+            ControlWidgetButton(action: OpenToolFromControlIntent(toolID: "filelab", page: "image-studio")) {
+                Label("Image Studio", systemImage: "photo.stack")
+            }
+        }
+        .displayName("Image Studio")
+        .description("Opens the offline image converter and editor right from Control Center.")
+    }
+}
+
+/// Control Center button that opens metadata scrubbing directly inside Privacy & Files.
+struct PrivacyScrubControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: WidgetKinds.privacyScrubControl) {
+            ControlWidgetButton(action: OpenToolFromControlIntent(toolID: "metadata", page: "scrub")) {
+                Label("Scrub Privacy", systemImage: "shield.checkered")
+            }
+        }
+        .displayName("Privacy Scrub")
+        .description("Jumps straight to offline metadata scrubbing from Control Center.")
+    }
+}

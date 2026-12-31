@@ -8,6 +8,8 @@ struct WidgetsBundle: WidgetBundle {
         QueuePauseControl()
         ScanDocumentControl()
         QuickLaunchControl()
+        ImageStudioControl()
+        PrivacyScrubControl()
         ConvertLiveActivity()
     }
 }

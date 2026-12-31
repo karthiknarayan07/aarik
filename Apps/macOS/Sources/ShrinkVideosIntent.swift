@@ -268,30 +268,3 @@ enum ShrinkSourceOption: String, AppEnum {
         }
     }
 }
-
-// MARK: - Siri and Spotlight
-
-/// The phrases Siri understands and the tiles Spotlight and Shortcuts offer. Each phrase has the app's name in it,
-/// as the system requires. The ones that pick videos start the action with the choice already made.
-struct ShrinkVideosShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: ShrinkVideosIntent(),
-            phrases: ["Shrink videos with \(.applicationName)"],
-            shortTitle: "Shrink Videos", systemImageName: "film.stack")
-        AppShortcut(
-            intent: ShrinkVideosIntent(dateRange: .lastMonth),
-            phrases: [
-                "Shrink my videos from last month with \(.applicationName)",
-                "Shrink last month's videos with \(.applicationName)",
-            ],
-            shortTitle: "Shrink Last Month's Videos", systemImageName: "calendar")
-        AppShortcut(
-            intent: ShrinkVideosIntent(resolution: .uhd),
-            phrases: [
-                "Shrink 4K videos with \(.applicationName)",
-                "Shrink my 4K videos with \(.applicationName)",
-            ],
-            shortTitle: "Shrink 4K Videos", systemImageName: "4k.tv")
-    }
-}

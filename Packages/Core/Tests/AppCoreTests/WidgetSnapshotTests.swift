@@ -148,4 +148,23 @@ struct WidgetSnapshotTests {
         #expect(store.consume() == route)
         #expect(store.consume() == nil)
     }
+
+    @Test func expandedControlKindsAndQuickLaunchRoutesRoundTrip() throws {
+        #expect(WidgetKinds.imageStudioControl == "ImageStudioControl")
+        #expect(WidgetKinds.privacyScrubControl == "PrivacyScrubControl")
+
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SharedQuickLaunchStore(directory: dir)
+        let routes = [
+            SharedQuickLaunchRoute(toolID: "filelab", page: "image-studio"),
+            SharedQuickLaunchRoute(toolID: "metadata", page: "scrub"),
+        ]
+        for route in routes {
+            try store.write(route)
+            #expect(store.consume() == route)
+            #expect(store.consume() == nil)
+        }
+    }
 }
