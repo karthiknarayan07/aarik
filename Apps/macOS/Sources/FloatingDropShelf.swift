@@ -77,6 +77,12 @@ final class FloatingDropShelfController: NSObject, NSWindowDelegate {
         shell.isDropShelfVisible = true
     }
 
+    func stage(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        show()
+        state.append(urls: urls)
+    }
+
     func windowWillClose(_ notification: Notification) {
         state.clear()
         shell.isDropShelfVisible = false

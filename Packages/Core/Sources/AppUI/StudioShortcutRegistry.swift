@@ -88,6 +88,15 @@ public enum StudioShortcutRegistry: Sendable {
             platform: .macOS
         ),
         StudioShortcutDescriptor(
+            id: "global.smartPaste",
+            category: .global,
+            title: "Smart Paste",
+            detail: "Classify and route clipboard files, images, or text",
+            keyDisplay: "⇧⌘V",
+            keyCharacter: "v",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
             id: "global.quickImport",
             category: .global,
             title: "Quick Import",
@@ -112,6 +121,33 @@ public enum StudioShortcutRegistry: Sendable {
             detail: "Toggle tool options and item details",
             keyDisplay: "⌥⌘I",
             keyCharacter: "i",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
+            id: "navigation.back",
+            category: .navigation,
+            title: "Back",
+            detail: "Return to the previous studio tool or page",
+            keyDisplay: "⌘[",
+            keyCharacter: "[",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
+            id: "navigation.forward",
+            category: .navigation,
+            title: "Forward",
+            detail: "Step forward to the next tool in navigation history",
+            keyDisplay: "⌘]",
+            keyCharacter: "]",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
+            id: "navigation.switchSuite",
+            category: .navigation,
+            title: "Switch Studio Suite",
+            detail: "Jump directly to Studio Home or any enabled studio suite",
+            keyDisplay: "⌘1–6",
+            keyCharacter: "1",
             platform: .macOS
         ),
         StudioShortcutDescriptor(

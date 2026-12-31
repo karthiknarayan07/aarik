@@ -15,6 +15,13 @@ import PhotosLibrary
 import QuickRunService
 import SwiftUI
 
+/// Clipboard content awaiting a 1-click destination pick on Studio Home.
+struct PendingSmartPaste: Equatable {
+    let summary: String
+    let options: [SmartPasteChoiceAction]
+    let payload: SmartPastePayload
+}
+
 /// The Mac composition root: builds `AppServices`, `ConvertModel` and `ConvertMacScene`, and connects the
 /// AppKit/Mac-only entry points (main window, menu bar, Dock, Services, Shortcuts) to them.
 @MainActor
@@ -47,6 +54,8 @@ final class MacShell {
     let highlightsTracker: ReleaseHighlightsTracker
     let globalActivity: StudioGlobalActivityModel
     let declarativeConfigURL: URL
+    let toast = StudioToastCenter()
+    let navHistory = StudioNavigationHistory()
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
     @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
     @ObservationIgnored lazy var instantHUD = InstantActionHUDController(shell: self)
@@ -102,6 +111,8 @@ final class MacShell {
     var pendingDrop: UniversalDropPartition?
     /// Files dropped onto the main window Home launchpad waiting for a 1-click action choice.
     var pendingWindowDrop: UniversalDropPartition?
+    /// Clipboard content pasted into the studio waiting for a 1-click destination choice.
+    var pendingSmartPaste: PendingSmartPaste?
     /// The main window, owned by `AppDelegate` (see `MainWindowController`).
     @ObservationIgnored weak var mainWindow: NSWindow?
     @ObservationIgnored var openMenuBarPopover: (@MainActor () -> Void)?
@@ -131,6 +142,7 @@ final class MacShell {
     @ObservationIgnored private var finishedJobTimestamps: [UUID: Date] = [:]
     @ObservationIgnored private var hasSeededGlobalActivity = false
     @ObservationIgnored private var isSyncingWelcomePreset = false
+    @ObservationIgnored private var isReplayingHistory = false
 
     init(
         directory: URL = MacShell.supportDirectory(), defaults: UserDefaults = .standard,
@@ -222,6 +234,7 @@ final class MacShell {
         host.beep = { NSSound.beep() }
         host.requestNotificationAuthorization = { [weak self] in self?.notifier.requestAuthorizationOnce() }
         convert.host = host
+        navHistory.record(StudioNavEntry(toolID: "home"))
     }
 
     func start() async {
@@ -264,6 +277,9 @@ final class MacShell {
     }
 
     func openTool(id: String, page: String? = nil) {
+        if !isReplayingHistory {
+            navHistory.record(StudioNavEntry(toolID: id, page: page))
+        }
         toolUsage.recordLaunch(toolID: id, page: page)
         if id == convert.tool.id {
             scene.selection = .page(.localFiles)
@@ -275,9 +291,226 @@ final class MacShell {
     }
 
     func openPrimaryPage(_ page: MacShellPage<VideoPage>) {
+        if !isReplayingHistory {
+            switch page {
+            case .home:
+                navHistory.record(StudioNavEntry(toolID: "home"))
+            case .ask:
+                navHistory.record(StudioNavEntry(toolID: "ask"))
+            case .page:
+                navHistory.record(StudioNavEntry(toolID: convert.tool.id))
+            }
+        }
         requestedToolRoute = nil
         scene.selection = page
         showMainWindow()
+    }
+
+    func navigateBack() {
+        guard let entry = navHistory.goBack() else { return }
+        replayHistoryEntry(entry)
+    }
+
+    func navigateForward() {
+        guard let entry = navHistory.goForward() else { return }
+        replayHistoryEntry(entry)
+    }
+
+    func openSuite(at index: Int) {
+        if index == 0 {
+            openPrimaryPage(.home)
+            return
+        }
+        let visible = visibleTools
+        let toolIndex = index - 1
+        guard toolIndex >= 0, toolIndex < visible.count else { return }
+        openTool(id: visible[toolIndex].id)
+    }
+
+    func smartPasteFromClipboard() {
+        let pasteboard = NSPasteboard.general
+        var urls =
+            (pasteboard.readObjects(
+                forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]
+            ) as? [URL]) ?? []
+
+        if urls.isEmpty, let tempImageURL = writeClipboardImageToTempFile(from: pasteboard) {
+            urls = [tempImageURL]
+        }
+
+        let text = pasteboard.string(forType: .string)
+        let decision = SmartPasteClassifier.classify(urls: urls, text: text, hasImage: false)
+
+        switch decision {
+        case .empty:
+            toast.show("Clipboard is empty", systemImage: "clipboard", tint: .secondary)
+        case .direct(let destination):
+            pendingSmartPaste = nil
+            switch destination {
+            case .devUtils(let pastedText):
+                loadDevUtilsText(pastedText)
+                openTool(id: FileLabTool().id, page: FileLabAction.devUtils.id)
+                toast.show(
+                    "Opened in Dev Utils",
+                    systemImage: "chevron.left.forwardslash.chevron.right",
+                    tint: .orange
+                )
+            case .qrStudio:
+                openTool(id: FileLabTool().id, page: FileLabAction.qrStudio.id)
+                toast.show("Opened in QR Studio", systemImage: "qrcode.viewfinder", tint: .teal)
+            case .fileLabVault(let url):
+                fileLab.receive(urls: [url], action: .archive)
+                openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
+                toast.show("Loaded vault", systemImage: "archivebox.fill", tint: .indigo)
+            }
+        case .choose(let summary, let options, let payload):
+            pendingSmartPaste = PendingSmartPaste(summary: summary, options: options, payload: payload)
+            openPrimaryPage(.home)
+        }
+    }
+
+    func executeSmartPaste(_ action: SmartPasteChoiceAction) {
+        guard let pending = pendingSmartPaste else { return }
+        pendingSmartPaste = nil
+
+        let files: [URL]
+        let text: String?
+        switch pending.payload {
+        case .files(let urls):
+            files = urls
+            text = nil
+        case .text(let value):
+            files = []
+            text = value
+        }
+
+        switch action {
+        case .imageStudio:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .imageStudio) }
+            openTool(id: FileLabTool().id, page: FileLabAction.imageStudio.id)
+        case .batchResize:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .batchResize) }
+            openTool(id: FileLabTool().id, page: FileLabAction.batchResize.id)
+        case .colorPalette:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .colorPalette) }
+            openTool(id: FileLabTool().id, page: FileLabAction.colorPalette.id)
+        case .videoCrop:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .videoCrop) }
+            openTool(id: FileLabTool().id, page: FileLabAction.videoCrop.id)
+        case .videoStoryboard:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .videoStoryboard) }
+            openTool(id: FileLabTool().id, page: FileLabAction.videoStoryboard.id)
+        case .mediaStudio:
+            openTool(id: convert.tool.id)
+            if !files.isEmpty { convert.addFiles(files) }
+        case .pdfCompress:
+            if !files.isEmpty { pdf.receive(PDFServiceRequest(action: .compress, urls: files)) }
+            openTool(id: DocumentTool().id, page: PDFAction.compress.id)
+        case .pdfMerge:
+            if !files.isEmpty { pdf.receive(PDFServiceRequest(action: .merge, urls: files)) }
+            openTool(id: DocumentTool().id, page: PDFAction.merge.id)
+        case .pdfOrganize:
+            if !files.isEmpty { pdf.receive(PDFServiceRequest(action: .organize, urls: files)) }
+            openTool(id: DocumentTool().id, page: PDFAction.organize.id)
+        case .pdfBatchOCR:
+            if !files.isEmpty { pdf.receive(PDFServiceRequest(action: .batchOCR, urls: files)) }
+            openTool(id: DocumentTool().id, page: PDFAction.batchOCR.id)
+        case .stripMetadata:
+            if !files.isEmpty { metadata.receive(urls: files, action: .scrub) }
+            openTool(id: MetadataTool().id, page: MetadataAction.scrub.id)
+        case .cleanArchive:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .archive) }
+            openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
+        case .continuityDrop:
+            if !files.isEmpty { continuityDrop.addFiles(files) }
+            openContinuityDrop()
+        case .devUtils:
+            if let text { loadDevUtilsText(text) }
+            openTool(id: FileLabTool().id, page: FileLabAction.devUtils.id)
+        case .qrStudio:
+            openTool(id: FileLabTool().id, page: FileLabAction.qrStudio.id)
+        }
+
+        toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+    }
+
+    func clearPendingSmartPaste() {
+        pendingSmartPaste = nil
+    }
+
+    func chainOutputs(_ urls: [URL], to target: StudioOutputChainTarget) {
+        guard !urls.isEmpty else { return }
+        switch target {
+        case .stripMetadata:
+            metadata.receive(urls: urls, action: .scrub)
+            openTool(id: MetadataTool().id, page: MetadataAction.scrub.id)
+        case .mediaStudio:
+            openTool(id: convert.tool.id)
+            convert.addFiles(urls)
+        case .cleanArchive:
+            fileLab.receive(urls: urls, action: .archive)
+            openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
+        case .continuityDrop:
+            continuityDrop.addFiles(urls)
+            openContinuityDrop()
+        case .dropShelf:
+            dropShelf.stage(urls: urls)
+        }
+        toast.show("Sent to \(target.title)", systemImage: target.systemImage, tint: target.tint)
+    }
+
+    private func replayHistoryEntry(_ entry: StudioNavEntry) {
+        isReplayingHistory = true
+        defer { isReplayingHistory = false }
+        if entry.toolID == "home" {
+            openPrimaryPage(.home)
+        } else if entry.toolID == "ask" {
+            openPrimaryPage(.ask)
+        } else {
+            openTool(id: entry.toolID, page: entry.page)
+        }
+    }
+
+    private func writeClipboardImageToTempFile(from pasteboard: NSPasteboard) -> URL? {
+        let pngData: Data?
+        if let rawPNG = pasteboard.data(forType: .png), !rawPNG.isEmpty {
+            pngData = rawPNG
+        } else if let image = NSImage(pasteboard: pasteboard),
+            let tiff = image.tiffRepresentation,
+            let bitmap = NSBitmapImageRep(data: tiff),
+            let encoded = bitmap.representation(using: .png, properties: [:])
+        {
+            pngData = encoded
+        } else {
+            pngData = nil
+        }
+        guard let pngData, !pngData.isEmpty else { return nil }
+        let tempURL = URL.temporaryDirectory
+            .appendingPathComponent("studio-paste-\(UUID().uuidString).png")
+        do {
+            try pngData.write(to: tempURL, options: .atomic)
+            return tempURL
+        } catch {
+            return nil
+        }
+    }
+
+    private func loadDevUtilsText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+            || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]"))
+        {
+            fileLab.devUtils.selectMode(.json)
+            fileLab.devUtils.paste(trimmed)
+        } else if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+            trimmed.split(separator: ".", omittingEmptySubsequences: false).count == 3
+        {
+            fileLab.devUtils.selectMode(.jwt)
+            fileLab.devUtils.paste(trimmed)
+        } else {
+            fileLab.devUtils.inputText = text
+        }
     }
 
     func toggleQuickLauncher() {

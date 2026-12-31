@@ -40,6 +40,10 @@ struct MacStudioHomeView: View {
                     windowDropActionBar(pending)
                 }
 
+                if let pending = shell.pendingSmartPaste {
+                    smartPasteActionBar(pending)
+                }
+
                 storageAndActivityPulseCard
                 suitesBentoSection
 
@@ -55,20 +59,19 @@ struct MacStudioHomeView: View {
             .frame(maxWidth: 1080, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .onPasteCommand(of: [.fileURL, .image, .plainText]) { _ in
+            shell.smartPasteFromClipboard()
+        }
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
             shell.handleWindowDrop(urls)
             return true
         } isTargeted: { targeted in
-            if reduceMotion {
+            withAnimation(Motion.animation(.snappy(duration: 0.2), reduceMotion: reduceMotion)) {
                 isDropTargeted = targeted
-            } else {
-                withAnimation(.snappy(duration: 0.2)) {
-                    isDropTargeted = targeted
-                }
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isPickingFiles,
             allowedContentTypes: [.item],
             allowsMultipleSelection: true
@@ -110,6 +113,17 @@ struct MacStudioHomeView: View {
             }
             .buttonStyle(.plain)
             .help("Open Quick Launcher (⌘K)")
+
+            commandPill(
+                title: "Paste",
+                systemImage: "doc.on.clipboard",
+                tint: .blue,
+                isActive: shell.pendingSmartPaste != nil,
+                badgeCount: nil
+            ) {
+                shell.smartPasteFromClipboard()
+            }
+            .help("Smart Paste from Clipboard (⇧⌘V)")
 
             commandPill(
                 title: "Recipes",
@@ -251,6 +265,38 @@ struct MacStudioHomeView: View {
         }
         .padding(density.cardPadding)
         .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .accentColor)
+    }
+
+    // MARK: - Pending Smart Paste Action Strip
+
+    private func smartPasteActionBar(_ pending: PendingSmartPaste) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label(pending.summary, systemImage: "doc.on.clipboard.fill")
+                    .font(.callout.weight(.semibold))
+                Spacer()
+                Button {
+                    shell.clearPendingSmartPaste()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss pasted clipboard item")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(pending.options) { option in
+                        dropChip(option.title, systemImage: option.systemImage, tint: option.tint) {
+                            shell.executeSmartPaste(option)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
     }
 
     private func dropChip(
@@ -506,36 +552,47 @@ struct MacStudioHomeView: View {
                 HStack(spacing: 8) {
                     ForEach(items) { record in
                         let existing = shell.recentOutputs.existingURLs(for: record)
-                        Button {
-                            if !existing.isEmpty {
-                                NSWorkspace.shared.activateFileViewerSelecting(existing)
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: existing.isEmpty ? "doc.questionmark" : "folder.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(existing.isEmpty ? Color.secondary : Color.accentColor)
-                                Text(record.actionTitle)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                if record.bytesSaved > 0 {
-                                    Text("−\(ByteFormat.string(record.bytesSaved))")
-                                        .font(.caption2.monospacedDigit().weight(.semibold))
-                                        .foregroundStyle(.green)
-                                }
-                            }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, density.rowVerticalPadding)
-                            .studioGlassSurface(cornerRadius: 16, interactive: !existing.isEmpty)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(existing.isEmpty)
-                        .help(existing.isEmpty ? "Output moved or deleted" : "Reveal in Finder")
+                        recentOutputRow(record: record, existing: existing)
                     }
                 }
                 .padding(.vertical, 1)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func recentOutputRow(record: RecentOutputRecord, existing: [URL]) -> some View {
+        let chip = Button {
+            if !existing.isEmpty {
+                NSWorkspace.shared.activateFileViewerSelecting(existing)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: existing.isEmpty ? "doc.questionmark" : "folder.fill")
+                    .font(.caption)
+                    .foregroundStyle(existing.isEmpty ? Color.secondary : Color.accentColor)
+                Text(record.actionTitle)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if record.bytesSaved > 0 {
+                    Text("−\(ByteFormat.string(record.bytesSaved))")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.green)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, density.rowVerticalPadding)
+            .studioGlassSurface(cornerRadius: 16, interactive: !existing.isEmpty)
+        }
+        .buttonStyle(.plain)
+        .disabled(existing.isEmpty)
+        .help(existing.isEmpty ? "Output moved or deleted" : "Reveal in Finder or drag to another app")
+
+        if let firstURL = existing.first {
+            chip.draggable(firstURL)
+        } else {
+            chip
         }
     }
 

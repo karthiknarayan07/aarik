@@ -13,6 +13,7 @@ struct MainApp: App {
         // The main window is AppKit's (`MainWindowController`); its menu commands ride on this scene.
         .commands {
             UpdateCommands(updater: delegate.updater)
+            EditCommands(shell: delegate.shell)
             ViewCommands(shell: delegate.shell)
             ToolsCommands(shell: delegate.shell)
             delegate.shell.scene.commands
@@ -33,7 +34,22 @@ private struct UpdateCommands: Commands {
     }
 }
 
-/// View → Show/Hide Sidebar (⌃⌘S), Sub-Tools, Inspector (⌥⌘I), Density, Command Palette (⌘K), and Drop Shelf (⇧⌘D).
+/// Edit menu → Smart Paste… (⇧⌘V), below standard pasteboard commands.
+private struct EditCommands: Commands {
+    let shell: MacShell
+
+    var body: some Commands {
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Smart Paste…") {
+                shell.smartPasteFromClipboard()
+            }
+            .keyboardShortcut("v", modifiers: [.command, .shift])
+        }
+    }
+}
+
+/// View → Sidebar (⌃⌘S), Inspector (⌥⌘I), Back/Forward (⌘[/⌘]), Density, Command Palette (⌘K), Drop Shelf (⇧⌘D).
 private struct ViewCommands: Commands {
     let shell: MacShell
     @AppStorage("sidebar.showSubTools") private var showSubTools = false
@@ -52,6 +68,17 @@ private struct ViewCommands: Commands {
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
             .disabled(shell.scene.selection == nil || !shell.scene.hasInspector(on: shell.scene.selection))
+            Divider()
+            Button("Back") {
+                shell.navigateBack()
+            }
+            .keyboardShortcut("[", modifiers: .command)
+            .disabled(!shell.navHistory.canGoBack)
+            Button("Forward") {
+                shell.navigateForward()
+            }
+            .keyboardShortcut("]", modifiers: .command)
+            .disabled(!shell.navHistory.canGoForward)
             Divider()
             Picker(
                 "Interface Density",
@@ -85,15 +112,43 @@ private struct ViewCommands: Commands {
     }
 }
 
-/// Tools menu for jumping directly to any enabled studio tool.
+private struct ToolMenuItem: Identifiable {
+    let id: String
+    let title: String
+    let shortcut: KeyEquivalent?
+}
+
+/// Tools menu for jumping directly to Studio Home (⌘1) or any enabled studio tool (⌘2–⌘6).
 private struct ToolsCommands: Commands {
     let shell: MacShell
 
+    private var toolItems: [ToolMenuItem] {
+        shell.visibleTools.enumerated().map { index, tool in
+            ToolMenuItem(
+                id: tool.id,
+                title: tool.title,
+                shortcut: index < 5 ? KeyEquivalent(Character("\(index + 2)")) : nil
+            )
+        }
+    }
+
     var body: some Commands {
         CommandMenu("Tools") {
-            ForEach(shell.visibleTools, id: \.id) { tool in
-                Button(tool.title) {
-                    shell.openTool(id: tool.id)
+            Button("Studio Home") {
+                shell.openSuite(at: 0)
+            }
+            .keyboardShortcut("1", modifiers: .command)
+            Divider()
+            ForEach(toolItems) { item in
+                if let shortcut = item.shortcut {
+                    Button(item.title) {
+                        shell.openTool(id: item.id)
+                    }
+                    .keyboardShortcut(shortcut, modifiers: .command)
+                } else {
+                    Button(item.title) {
+                        shell.openTool(id: item.id)
+                    }
                 }
             }
             Divider()

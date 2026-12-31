@@ -69,6 +69,13 @@ private struct MainWindowContent: View {
         )
         .preferredColorScheme(shell.appearance.preferredColorScheme)
         .environment(\.studioDensity, shell.density)
+        .environment(\.studioToast, shell.toast)
+        .environment(
+            \.studioChainOutput,
+            StudioOutputChainAction { [weak shell = self.shell] urls, target in
+                shell?.chainOutputs(urls, to: target)
+            }
+        )
         .sheet(isPresented: $shell.isShowingCommandPalette) {
             CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)
         }
@@ -133,6 +140,10 @@ private struct MainWindowContent: View {
                 }
             )
             .padding(16)
+        }
+        .overlay(alignment: .top) {
+            StudioToastOverlay(center: shell.toast)
+                .padding(.top, 12)
         }
     }
 }
