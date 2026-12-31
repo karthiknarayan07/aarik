@@ -4,6 +4,11 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Achieve 100% **Apple Pro Studio** smoothness, session continuity, and accessibility parity across all remaining flows:
+  - Upgrade core daily tools (`PDFActionView`, `MetadataActionView`, `FileLabActionView`, `BatchImageResizerView`, `DevUtilsView`, `CleanerActionView`) and diff/audit views (`PDFCompareView`, `FolderDiffView`, `PhotosDeepHygieneView`) with `StudioHeroDropCanvas`, draggable `StudioResultBar` (`Continue in…` output chaining + Quick Look), `StudioDensity`, and `StudioToastCenter` feedback.
+  - Add **Mac Session State Restoration & Toolbar Navigation** (`MacSessionStateStore`, native Back/Forward toolbar arrows wired to `StudioNavigationHistory`, and `⌘F` search focus + clear buttons in PDF and File Lab Bento galleries).
+  - Refresh **Workflow Recipes Studio** on Mac (`RecipesStudioView`) and iOS (`IOSRecipesView`) with Liquid Glass cards, `StudioDensity`, draggable `StudioResultBar` output chaining, and toasts, and move all remaining synchronous `Data(contentsOf:)` file imports off `@MainActor` (`RecipesStudioView`, `SettingsSidebarPages`, `IOSSettingsSheet`).
+  - Complete a **VoiceOver & macOS Tooltip Accessibility Sweep** across `MacStudioHomeView`, `IOSStudioHomeView`, and diff/audit toolbars.
 - Improve cross-tool fluidity, keyboard navigation, and zero-jank reliability across Mac and iOS:
   - Add **Output Chaining (`Continue in…`), Universal Drag-Out (`.draggable`), and Quick Look** directly on `StudioResultBar` across visual editors (`ImageStudioView`, `VideoStoryboardView`, `VideoCropWatermarkView`, `PhotoCollageView`, `ColorPaletteAndSlicerView`, `PDFPageOrganizerView`) and Recent Outputs cards so finished files can be dragged straight to Finder/Slack/Mail or chained into Strip Metadata, Media Studio, Clean Archive, Continuity Drop, or Floating Drop Shelf in one click.
   - Add **Global Smart Paste (`⇧⌘V` / `⌘V` on Mac, Paste pill on iOS Home)** backed by `SmartPasteClassifier` — instantaneously routing unambiguous JSON/JWT snippets, URLs, and `.aar` vaults while presenting 1-click smart choice chips for pasted images, PDFs, videos, or mixed files.
