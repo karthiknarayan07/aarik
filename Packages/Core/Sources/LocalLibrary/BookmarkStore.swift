@@ -43,13 +43,21 @@ public struct BookmarkStore: Sendable {
         self.directory = directory
     }
 
-    /// The stored entries; none if nothing was saved yet. An unreadable file is moved to `library.corrupt.json`
-    /// (replacing an earlier one) so the next save cannot silently destroy it.
+    /// The stored entries; none if nothing was saved yet.
+    ///
+    /// A file that is not a valid JSON array is moved to `library.corrupt.json` (replacing an earlier one) so the next
+    /// save cannot silently destroy it. When only individual entries fail to decode, a non-destructive
+    /// `library.corrupt.json` copy of the raw data is preserved and all valid entries are returned.
     public func load() throws -> [Entry] {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
         let data = try Data(contentsOf: fileURL)
         do {
-            return try JSONDecoder().decode([Entry].self, from: data)
+            let decoded = try JSONDecoder().decode(LossyCodableArray<Entry>.self, from: data)
+            if decoded.droppedCount > 0 {
+                let aside = directory.appending(path: "library.corrupt.json")
+                try? data.write(to: aside, options: .atomic)
+            }
+            return decoded.elements
         } catch {
             let aside = directory.appending(path: "library.corrupt.json")
             try? FileManager.default.removeItem(at: aside)

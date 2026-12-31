@@ -1,4 +1,5 @@
 import AVFoundation
+import AppCore
 import CoreGraphics
 import Foundation
 import Synchronization
@@ -51,6 +52,13 @@ public actor ThumbnailCache {
                 state.recency.removeAll { $0 == key }
                 state.recency.append(key)
                 while state.recency.count > limit { state.images[state.recency.removeFirst()] = nil }
+            }
+        }
+
+        func removeAll() {
+            state.withLock { state in
+                state.images.removeAll(keepingCapacity: false)
+                state.recency.removeAll(keepingCapacity: false)
             }
         }
     }
@@ -114,14 +122,24 @@ public actor ThumbnailCache {
     }
 
     private let store: Store
+    private let memoryPressureToken: MemoryPressureToken
     private var inFlight: [Key: Flight] = [:]
 
     public init(limit: Int = 300) {
-        store = Store(limit: max(1, limit))
+        let store = Store(limit: max(1, limit))
+        self.store = store
+        self.memoryPressureToken = AppMemoryPressureBus.observeLowMemory {
+            store.removeAll()
+        }
     }
 
     /// Number of thumbnails held in memory.
     public var cachedCount: Int { store.count }
+
+    /// Evicts every cached thumbnail immediately (for example, on low-memory warnings).
+    public nonisolated func removeAll() {
+        store.removeAll()
+    }
 
     /// A thumbnail whose longer side is at most `maxPixel`, in display orientation; nil if none can be made.
     public func thumbnail(for url: URL, maxPixel: Int = 320) async -> CGImage? {
