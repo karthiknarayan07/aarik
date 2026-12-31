@@ -11,9 +11,11 @@
     /// Where System Settings opens for the two permissions this page can ask about.
     public enum PrivacySettings {
         public static let photos = URL(
-            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos"
+        )!
         static let fullDiskAccess = URL(
-            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+        )!
 
         @MainActor public static func open(_ url: URL) {
             NSWorkspace.shared.open(url)
@@ -61,60 +63,132 @@
 
     private struct PhotosAccessPrompt: View {
         let allow: () -> Void
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            ContentUnavailableView {
-                Label("See Your Photos Videos", systemImage: "photo.on.rectangle")
-            } description: {
+            VStack(spacing: density == .compact ? 10 : 14) {
+                Image(systemName: "photo.on.rectangle")
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(.indigo)
+                    .frame(width: 52, height: 52)
+                    .background(Color.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+
+                Text("See Your Photos Videos")
+                    .font(.title3.weight(.semibold))
+
                 Text(
-                    "\(AppInfo.displayName) reads your video list on this Mac and changes nothing in Photos until you convert a video."
+                    "\(AppInfo.displayName) reads your video list on this Mac and changes nothing in Photos "
+                        + "until you convert a video."
                 )
-            } actions: {
-                Button("Allow Access to Photos…", action: allow)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityHint("Asks macOS for permission to read your Photos library")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+                Button("Allow Access to Photos…") {
+                    StudioHaptics.lightImpact()
+                    allow()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.indigo)
+                .controlSize(density == .compact ? .regular : .large)
+                .help("Ask macOS for permission to browse your Photos videos")
+                .accessibilityHint("Asks macOS for permission to read your Photos library")
             }
+            .padding(density.cardPadding + 8)
+            .frame(maxWidth: 500)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .indigo)
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private struct PhotosAccessDenied: View {
         let isRestricted: Bool
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            ContentUnavailableView {
-                Label("Photos Access Is Off", systemImage: "lock")
-            } description: {
+            VStack(spacing: density == .compact ? 10 : 14) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .frame(width: 48, height: 48)
+                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .accessibilityHidden(true)
+
+                Text("Photos Access Is Off")
+                    .font(.title3.weight(.semibold))
+
                 Text(
                     isRestricted
                         ? "Access to Photos is restricted on this Mac, so its videos can't be shown."
-                        : "Allow access to Photos in System Settings to see your videos here.")
-            } actions: {
+                        : "Allow access to Photos in System Settings to see your videos here."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
                 if !isRestricted {
-                    Button("Open System Settings…") { PrivacySettings.open(PrivacySettings.photos) }
-                        .accessibilityHint("Opens System Settings, where you can allow access")
+                    Button("Open System Settings…") {
+                        StudioHaptics.selection()
+                        PrivacySettings.open(PrivacySettings.photos)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help("Open Privacy & Security → Photos in System Settings")
+                    .accessibilityHint("Opens System Settings, where you can allow access")
                 }
             }
+            .padding(density.cardPadding + 8)
+            .frame(maxWidth: 500)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .orange)
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     /// Access is limited to a few photos and none of them is a video, so there is nothing to list.
     private struct PhotosAccessLimited: View {
+        @Environment(\.studioDensity) private var density
+
         var body: some View {
-            ContentUnavailableView {
-                Label("No Videos Are Shared", systemImage: "photo.badge.exclamationmark")
-            } description: {
+            VStack(spacing: density == .compact ? 10 : 14) {
+                Image(systemName: "photo.badge.exclamationmark")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.blue)
+                    .frame(width: 48, height: 48)
+                    .background(Color.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .accessibilityHidden(true)
+
+                Text("No Videos Are Shared")
+                    .font(.title3.weight(.semibold))
+
                 Text(
                     "You gave \(AppInfo.displayName) access to some of your photos only, and none of them is a video. "
-                        + "Choose more in System Settings to see your videos here.")
-            } actions: {
-                Button("Open System Settings…") { PrivacySettings.open(PrivacySettings.photos) }
-                    .accessibilityHint("Opens System Settings, where you can choose more photos")
+                        + "Choose more in System Settings to see your videos here."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+                Button("Open System Settings…") {
+                    StudioHaptics.selection()
+                    PrivacySettings.open(PrivacySettings.photos)
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Open System Settings to share more photos and videos")
+                .accessibilityHint("Opens System Settings, where you can choose more photos")
             }
+            .padding(density.cardPadding + 8)
+            .frame(maxWidth: 500)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private struct PhotosGridView: View {
         @Bindable var model: ConvertModel
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             @Bindable var browser = model.photosBrowser
@@ -126,7 +200,7 @@
                         // a state of its own.
                         if photos.hasLoaded, photos.authorization != .limited {
                             PhotosNotes(authorization: photos.authorization, indexStatus: photos.indexStatus)
-                                .padding(.top, 8)
+                                .padding(.top, density.rowVerticalPadding)
                         }
                         if photos.hasLoaded, photos.loadError == nil, photos.authorization == .limited {
                             PhotosAccessLimited()
@@ -140,23 +214,33 @@
                     grid(browser)
                         // The header and the notes sit in the system's bar, so the grid scrolls under them.
                         .safeAreaBar(edge: .top) {
-                            VStack(spacing: 0) {
-                                HStack {
-                                    MediaKindPicker(selection: $browser.mediaFilter)
-                                        .frame(maxWidth: 260)
-                                    Spacer()
+                            VStack(spacing: density.rowVerticalPadding) {
+                                VStack(spacing: 0) {
+                                    HStack {
+                                        MediaKindPicker(selection: $browser.mediaFilter)
+                                            .frame(maxWidth: 260)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, density.cardPadding)
+                                    .padding(.top, density.rowVerticalPadding + 2)
+                                    PhotosHeader(
+                                        totalBytes: browser.snapshot.totalBytes,
+                                        count: browser.snapshot.items.count
+                                    )
+                                    StorageBarLoader(
+                                        items: browser.snapshot.items,
+                                        preset: model.effectivePreset(for:),
+                                        presetKey: AnyHashable([
+                                            AnyHashable(model.preset), AnyHashable(model.presetOverrides),
+                                        ])
+                                    )
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.top, 8)
-                                PhotosHeader(
-                                    totalBytes: browser.snapshot.totalBytes, count: browser.snapshot.items.count)
-                                StorageBarLoader(
-                                    items: browser.snapshot.items, preset: model.effectivePreset(for:),
-                                    presetKey: AnyHashable([
-                                        AnyHashable(model.preset), AnyHashable(model.presetOverrides),
-                                    ]))
+                                .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+                                .padding(.horizontal, density.cardPadding)
+
                                 PhotosNotes(authorization: photos.authorization, indexStatus: photos.indexStatus)
                             }
+                            .padding(.vertical, density.rowVerticalPadding)
                         }
                         .safeAreaBar(edge: .bottom) {
                             if let error = photos.loadError { LibraryProblemNote(text: error) }
@@ -187,7 +271,8 @@
                     LibraryTile(
                         item: item, state: state, thumbnails: model.thumbnailSource,
                         savingsBadge: LibraryInsight.savingsBadge(
-                            for: item, preset: model.effectivePreset(for: item), imageSpec: model.imageAdvanced.spec)
+                            for: item, preset: model.effectivePreset(for: item), imageSpec: model.imageAdvanced.spec
+                        )
                     ).equatable()
                         .contextMenu { PhotoTileMenu(model: model, item: item) }
                 }
@@ -199,7 +284,8 @@
             guard !model.photos.items.isEmpty else { return "" }
             return model.subtitle(
                 for: model.photosBrowser, total: model.photos.items.count, selected: model.selectedPhotoItems,
-                activity: model.photos.isScanning ? "Reading…" : nil)
+                activity: model.photos.isScanning ? "Reading…" : nil
+            )
         }
     }
 
@@ -208,23 +294,43 @@
         let isLoading: Bool
         let error: String?
         let retry: () -> Void
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            if let error {
-                ContentUnavailableView {
-                    Label("Couldn't Read Photos", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("Try Again", action: retry)
+            Group {
+                if let error {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.largeTitle)
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                        Text("Couldn't Read Photos")
+                            .font(.headline)
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Try Again") {
+                            StudioHaptics.selection()
+                            retry()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(density.cardPadding + 8)
+                    .frame(maxWidth: 460)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .orange)
+                } else if isLoading {
+                    ProgressView("Reading your Photos videos…")
+                        .padding(density.cardPadding + 6)
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+                } else {
+                    EmptyState(
+                        "No Videos in Photos", systemImage: "photo.on.rectangle",
+                        message: "Videos you record or import show up here."
+                    )
                 }
-            } else if isLoading {
-                ProgressView("Reading your Photos videos…")
-            } else {
-                EmptyState(
-                    "No Videos in Photos", systemImage: "photo.on.rectangle",
-                    message: "Videos you record or import show up here.")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -233,20 +339,35 @@
         let totalBytes: Int64
         let count: Int
 
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
         var body: some View {
             VStack(alignment: .leading, spacing: 4) {
-                Text(totalBytes > 0 ? ByteFormat.string(totalBytes) : "Your Photos library")
-                    .font(.title3)
-                    .accessibilityAddTraits(.isHeader)
-                Text(
-                    "\(count == 1 ? "1 item" : "\(count) items") · Nothing in Photos changes until you convert it"
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(totalBytes > 0 ? ByteFormat.string(totalBytes) : "Your Photos library")
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                        .accessibilityAddTraits(.isHeader)
+
+                    Text(count == 1 ? "1 item" : "\(count) items")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(
+                            Color.primary.opacity(reduceTransparency ? 0.12 : 0.06),
+                            in: Capsule()
+                        )
+                }
+
+                Text("Nothing in Photos changes until you convert it")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.vertical, 10)
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 2)
             .accessibilityElement(children: .combine)
         }
     }
@@ -255,38 +376,61 @@
     private struct PhotosNotes: View {
         let authorization: PhotoAuthorization
         let indexStatus: PhotosIndexStatus?
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            if authorization == .limited {
-                note(
-                    "You gave access to some of your photos only, so other videos aren't listed.",
-                    button: "Open System Settings…", url: PrivacySettings.photos)
-            }
-            switch indexStatus {
-            case .noAccess:
-                note(
-                    "Frame rate and codec filters need Full Disk Access. Everything else works without it.",
-                    button: "Open System Settings…", url: PrivacySettings.fullDiskAccess)
-            case .notFound, .unreadable:
-                note("Frame rate and codec aren't available for this Photos library.", button: nil, url: nil)
-            default:
-                EmptyView()
+            VStack(spacing: 6) {
+                if authorization == .limited {
+                    note(
+                        "You gave access to some of your photos only, so other videos aren't listed.",
+                        button: "Open System Settings…",
+                        url: PrivacySettings.photos,
+                        tint: .blue
+                    )
+                }
+                switch indexStatus {
+                case .noAccess:
+                    note(
+                        "Frame rate and codec filters need Full Disk Access. Everything else works without it.",
+                        button: "Open System Settings…",
+                        url: PrivacySettings.fullDiskAccess,
+                        tint: .indigo
+                    )
+                case .notFound, .unreadable:
+                    note(
+                        "Frame rate and codec aren't available for this Photos library.",
+                        button: nil,
+                        url: nil,
+                        tint: nil
+                    )
+                default:
+                    EmptyView()
+                }
             }
         }
 
-        private func note(_ text: String, button: String?, url: URL?) -> some View {
+        private func note(_ text: String, button: String?, url: URL?, tint: Color?) -> some View {
             HStack(spacing: 8) {
-                Image(systemName: "info.circle").foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(text).foregroundStyle(.secondary)
+                Image(systemName: "info.circle")
+                    .foregroundStyle(tint ?? .secondary)
+                    .accessibilityHidden(true)
+                Text(text)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
                 if let button, let url {
-                    Button(button) { PrivacySettings.open(url) }
-                        .buttonStyle(.link)
+                    Button(button) {
+                        StudioHaptics.selection()
+                        PrivacySettings.open(url)
+                    }
+                    .buttonStyle(.link)
+                    .help("Open System Settings to update this permission")
                 }
-                Spacer(minLength: 0)
             }
             .font(.caption)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
+            .padding(.horizontal, density.cardPadding)
             .accessibilityElement(children: .combine)
         }
     }
@@ -313,6 +457,7 @@
     /// The inspector for the Videos page: what the selected videos are, and how to convert them.
     struct PhotosInspector: View {
         @Bindable var model: ConvertModel
+        @Environment(\.studioToast) private var studioToast
         @State private var isChoosingFolder = false
 
         private var presetControl: PresetControl {
@@ -347,7 +492,8 @@
             if items.isEmpty {
                 EmptyState(
                     "No Selection", systemImage: "rectangle.dashed",
-                    message: "Select videos or images to see their details.")
+                    message: "Select videos or images to see their details."
+                )
             } else {
                 Form {
                     if items.count == 1 {
@@ -358,27 +504,32 @@
                                 "\(items.count) items · \(ByteFormat.string(items.reduce(0) { $0 + $1.byteSize }))"
                             )
                             .font(.headline)
+                            .monospacedDigit()
                         }
                     }
                     if model.videoActionOptions.mode == .convert,
                         let prediction = LibraryInsight.prediction(
-                            for: items, preset: model.effectivePreset(for:), imageSpec: model.imageAdvanced.spec)
+                            for: items, preset: model.effectivePreset(for:), imageSpec: model.imageAdvanced.spec
+                        )
                     {
                         Section {
                             PredictedSavingsGauge(
-                                prediction: prediction, presetName: model.photoSelectionPreset?.displayName)
+                                prediction: prediction, presetName: model.photoSelectionPreset?.displayName
+                            )
                         }
                     }
                     if !images.isEmpty {
                         ImageInspectorSection(
                             options: $model.imageAdvanced,
                             singleItem: items.count == 1 ? items[0] : nil,
-                            items: images)
+                            items: images
+                        )
                     }
                     if !videos.isEmpty || model.videoActionOptions.mode != .convert {
                         VideoActionSection(
                             options: $model.videoActionOptions, items: items, isPhotos: true,
-                            usesCopyDestination: model.photosSaveLocation.choice == .folder)
+                            usesCopyDestination: model.photosSaveLocation.choice == .folder
+                        )
                     }
                     if !videos.isEmpty, model.videoActionOptions.mode == .convert {
                         Section {
@@ -397,7 +548,8 @@
                             AdvancedSettingsView(
                                 options: $model.advanced, decision: nil, byteSize: 0,
                                 locksFrameRate: videos.contains { $0.badges.contains(.sloMo) },
-                                isMultiple: videos.count > 1)
+                                isMultiple: videos.count > 1
+                            )
                         }
                     }
                     Section {
@@ -426,7 +578,14 @@
                     guard case .success(let url) = result else { return }
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    try? model.photosSaveLocation.setFolder(url)
+                    if (try? model.photosSaveLocation.setFolder(url)) != nil {
+                        StudioHaptics.selection()
+                        studioToast?.show(
+                            "Output folder set to \(url.lastPathComponent)",
+                            systemImage: "folder.fill",
+                            tint: .indigo
+                        )
+                    }
                 }
             }
         }
