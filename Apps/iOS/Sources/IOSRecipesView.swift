@@ -11,12 +11,29 @@ struct IOSRecipesView: View {
     var onDismiss: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var fileImporter = FileImporterCoordinator()
     @State private var recipes: [WorkflowRecipe] = []
     @State private var runner = IOSRecipeRunController()
     @State private var pickingFilesForRecipe: WorkflowRecipe?
     @State private var isPickingInputFiles = false
     @State private var editorDraft: IOSRecipeEditorDraft?
+
+    private var activeToast: StudioToastCenter {
+        studioToast ?? shell.toast
+    }
+
+    private var outputChainAction: StudioOutputChainAction {
+        let shell = self.shell
+        return StudioOutputChainAction { [weak shell] urls, target in
+            guard let shell else { return }
+            shell.isShowingRecipes = false
+            shell.chainOutputs(urls, to: target)
+        }
+    }
 
     private var store: RecipeStore {
         RecipeStore(defaults: shell.services.defaults)
@@ -30,23 +47,41 @@ struct IOSRecipesView: View {
         recipes.filter { !$0.isBuiltIn }
     }
 
+    private var cardRowInsets: EdgeInsets {
+        EdgeInsets(
+            top: density.gridSpacing / 2,
+            leading: density.cardPadding,
+            bottom: density.gridSpacing / 2,
+            trailing: density.cardPadding
+        )
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 builtInSection
                 customSection
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if runner.showsBanner {
                     statusBanner
+                        .padding(.horizontal, density.cardPadding)
+                        .padding(.vertical, density.rowVerticalPadding)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84),
+                value: runner.showsBanner
+            )
             .navigationTitle("Workflow Recipes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("New", systemImage: "plus") {
+                        StudioHaptics.selection()
                         editorDraft = IOSRecipeEditorDraft(recipe: nil)
                     }
                     .disabled(runner.isRunning)
@@ -79,6 +114,13 @@ struct IOSRecipesView: View {
             }
         }
         .studioFileImporterHost(fileImporter)
+        .environment(\.studioDensity, shell.density)
+        .environment(\.studioToast, activeToast)
+        .environment(\.studioChainOutput, outputChainAction)
+        .overlay(alignment: .top) {
+            StudioToastOverlay(center: activeToast)
+                .allowsHitTesting(activeToast.currentToast?.actionLabel != nil)
+        }
         .onAppear {
             reloadRecipes()
         }
@@ -86,9 +128,16 @@ struct IOSRecipesView: View {
             runner.cancel()
         }
         .sheet(item: $editorDraft) { draft in
-            IOSRecipeEditorSheet(defaults: shell.services.defaults, initialRecipe: draft.recipe) { _ in
+            IOSRecipeEditorSheet(defaults: shell.services.defaults, initialRecipe: draft.recipe) { saved in
                 reloadRecipes()
+                StudioHaptics.success()
+                showToast(
+                    "Saved “\(saved.name)”",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .purple
+                )
             }
+            .environment(\.studioDensity, shell.density)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recipes.root")
@@ -100,11 +149,19 @@ struct IOSRecipesView: View {
         Section {
             ForEach(builtInRecipes) { recipe in
                 recipeRow(for: recipe)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(cardRowInsets)
             }
         } header: {
             Text("Built-in Recipes")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(nil)
         } footer: {
             Text("Pick one or more files to run an offline pipeline. Originals are never overwritten.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -112,9 +169,15 @@ struct IOSRecipesView: View {
         Section {
             if customRecipes.isEmpty {
                 emptyCustomRow
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(cardRowInsets)
             } else {
                 ForEach(customRecipes) { recipe in
                     recipeRow(for: recipe)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(cardRowInsets)
                         .swipeActions(edge: .trailing, allowsFullSwipe: !runner.isRunning) {
                             Button(role: .destructive) {
                                 deleteCustomRecipe(recipe)
@@ -127,6 +190,9 @@ struct IOSRecipesView: View {
             }
         } header: {
             Text("Custom Recipes")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(nil)
         }
     }
 
@@ -136,6 +202,7 @@ struct IOSRecipesView: View {
             isActive: runner.isRunning && runner.activeRecipeID == recipe.id,
             isAnyRunning: runner.isRunning,
             onPickAndRun: {
+                StudioHaptics.lightImpact()
                 pickingFilesForRecipe = recipe
                 isPickingInputFiles = true
             },
@@ -145,6 +212,7 @@ struct IOSRecipesView: View {
             onEdit: recipe.isBuiltIn
                 ? nil
                 : {
+                    StudioHaptics.selection()
                     editorDraft = IOSRecipeEditorDraft(recipe: recipe)
                 }
         )
@@ -167,6 +235,7 @@ struct IOSRecipesView: View {
                 }
             }
             Button("New Recipe", systemImage: "plus") {
+                StudioHaptics.selection()
                 editorDraft = IOSRecipeEditorDraft(recipe: nil)
             }
             .buttonStyle(.bordered)
@@ -174,14 +243,17 @@ struct IOSRecipesView: View {
             .disabled(runner.isRunning)
             .accessibilityIdentifier("recipes.emptyNew")
         }
-        .padding(.vertical, 4)
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .purple)
     }
 
     // MARK: - Status Banner
 
+    @ViewBuilder
     private var statusBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if runner.isRunning {
+        if runner.isRunning {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
@@ -196,6 +268,7 @@ struct IOSRecipesView: View {
                     }
                     Spacer(minLength: 8)
                     Button("Cancel", role: .cancel) {
+                        StudioHaptics.selection()
                         runner.cancel()
                     }
                     .buttonStyle(.bordered)
@@ -206,71 +279,66 @@ struct IOSRecipesView: View {
                     ProgressView(value: fraction)
                         .progressViewStyle(.linear)
                 }
-            } else if let result = runner.lastResult, !result.outputURLs.isEmpty {
-                let count = result.outputURLs.count
-                let outputLabel = count == 1 ? "1 verified output" : "\(count) verified outputs"
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Finished “\(runner.activeRecipeName ?? "Recipe")” · \(outputLabel)")
-                                .font(.subheadline.weight(.semibold))
-                            if let detail = runner.statusMessage, !detail.isEmpty {
-                                Text(detail)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                        Spacer(minLength: 6)
-                        dismissBannerButton
-                    }
-                    ShareLink(items: result.outputURLs) {
-                        Label("Share Outputs", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("recipes.shareOutputs")
-                }
-            } else if let errorText = runner.errorMessage {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                        .accessibilityHidden(true)
-                    Text(errorText)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 6)
-                    dismissBannerButton
-                }
-            } else if let infoText = runner.statusMessage {
-                HStack(spacing: 10) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text(infoText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 6)
-                    dismissBannerButton
-                }
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.bar)
-        .overlay(alignment: .bottom) {
-            Divider()
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .purple)
+        } else if let result = runner.lastResult, !result.outputURLs.isEmpty {
+            let count = result.outputURLs.count
+            let outputLabel = count == 1 ? "1 verified output" : "\(count) verified outputs"
+            StudioResultBar(
+                title: "Finished “\(runner.activeRecipeName ?? "Recipe")” · \(outputLabel)",
+                subtitle: runner.statusMessage,
+                tint: .green,
+                outputURLs: result.outputURLs
+            ) {
+                ShareLink(items: result.outputURLs) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityIdentifier("recipes.shareOutputs")
+
+                dismissBannerButton
+            }
+        } else if let errorText = runner.errorMessage {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(errorText)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                dismissBannerButton
+            }
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+        } else if let infoText = runner.statusMessage {
+            HStack(spacing: 10) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(infoText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                dismissBannerButton
+            }
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
         }
     }
 
     private var dismissBannerButton: some View {
         Button {
+            StudioHaptics.selection()
             runner.clearStatus()
         } label: {
             Image(systemName: "xmark")
@@ -297,12 +365,25 @@ struct IOSRecipesView: View {
     }
 
     private func startRecipe(_ recipe: WorkflowRecipe, inputs: [URL]) {
+        let toast = activeToast
         runner.run(
             recipe: recipe,
             inputs: inputs,
             services: shell.services,
             recentOutputs: shell.recentOutputs
-        )
+        ) { outputURLs in
+            StudioHaptics.success()
+            let count = outputURLs.count
+            let message =
+                if count == 0 {
+                    "Finished “\(recipe.name)”"
+                } else if count == 1 {
+                    "Finished “\(recipe.name)” · 1 output ready"
+                } else {
+                    "Finished “\(recipe.name)” · \(count) outputs ready"
+                }
+            toast.show(message, systemImage: "checkmark.circle.fill", tint: .green)
+        }
     }
 
     private func duplicateRecipe(_ recipe: WorkflowRecipe) {
@@ -315,11 +396,30 @@ struct IOSRecipesView: View {
         )
         store.saveCustom(copy)
         reloadRecipes()
+        StudioHaptics.selection()
+        showToast(
+            "Duplicated “\(recipe.name)”",
+            systemImage: "doc.on.doc",
+            tint: .purple
+        )
     }
 
     private func deleteCustomRecipe(_ recipe: WorkflowRecipe) {
         store.deleteCustom(id: recipe.id)
         reloadRecipes()
+        StudioHaptics.selection()
+    }
+
+    private func showToast(
+        _ title: String,
+        systemImage: String = "checkmark.circle.fill",
+        tint: Color = .green
+    ) {
+        if let studioToast {
+            studioToast.show(title, systemImage: systemImage, tint: tint)
+        } else {
+            shell.toast.show(title, systemImage: systemImage, tint: tint)
+        }
     }
 }
 
@@ -351,7 +451,8 @@ private final class IOSRecipeRunController {
         recipe: WorkflowRecipe,
         inputs: [URL],
         services: AppServices,
-        recentOutputs: RecentOutputsStore
+        recentOutputs: RecentOutputsStore,
+        onComplete: (@MainActor ([URL]) -> Void)? = nil
     ) {
         guard !isRunning, !inputs.isEmpty else { return }
         isRunning = true
@@ -402,6 +503,7 @@ private final class IOSRecipeRunController {
                         inputCount: inputs.count
                     )
                 }
+                onComplete?(outcome.outputURLs)
             } catch is CancellationError {
                 self?.statusMessage = "Cancelled “\(recipe.name)”."
                 self?.stepProgress = nil
@@ -465,8 +567,12 @@ private struct IOSRecipeRowView: View {
     let onDuplicate: () -> Void
     let onEdit: (() -> Void)?
 
+    @Environment(\.studioDensity) private var density
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -518,7 +624,18 @@ private struct IOSRecipeRowView: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(
+            cornerRadius: density.cardCornerRadius,
+            tint: isActive ? .purple : nil,
+            interactive: true
+        )
+        .overlay {
+            if isActive {
+                shape.strokeBorder(Color.purple.opacity(reduceTransparency ? 0.8 : 0.6), lineWidth: 1.5)
+            }
+        }
     }
 
     private var stepChainPills: some View {

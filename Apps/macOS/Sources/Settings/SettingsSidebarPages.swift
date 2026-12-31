@@ -492,6 +492,7 @@ struct BackupAndAdvancedPage: View {
     @State private var errorMessage: String?
     @State private var pendingImport: SettingsBackupDocument?
     @State private var isConfirmingImport = false
+    @State private var isImportingSettings = false
     @State private var isConfirmingReset = false
     @State private var declarativeConfigPresent = false
     @State private var errorLogCount = 0
@@ -569,6 +570,11 @@ struct BackupAndAdvancedPage: View {
                     }
                     Button("Import Settings…", systemImage: "square.and.arrow.down") {
                         importSettings()
+                    }
+                    .disabled(isImportingSettings)
+                    if isImportingSettings {
+                        ProgressView()
+                            .controlSize(.small)
                     }
                 }
 
@@ -763,7 +769,16 @@ struct BackupAndAdvancedPage: View {
             panel.prompt = "Export"
             guard panel.runModal() == .OK, let url = panel.url else { return }
             do {
-                try Data(report.utf8).write(to: url, options: .atomic)
+                let payload = Data(report.utf8)
+                try await Task.detached(priority: .userInitiated) {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if scoped {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    try payload.write(to: url, options: .atomic)
+                }.value
                 diagnosticsMessage = "Saved diagnostics report to \(url.lastPathComponent)."
             } catch {
                 errorMessage = error.localizedDescription
@@ -856,14 +871,30 @@ struct BackupAndAdvancedPage: View {
                 appVersion: appVersion
             )
             let data = try SettingsBackupService.encodeJSON(document)
-            try data.write(to: url, options: .atomic)
-            statusMessage = "Exported \(document.preferences.count) portable setting(s) to \(url.lastPathComponent)."
+            let count = document.preferences.count
+            Task {
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer {
+                            if scoped {
+                                url.stopAccessingSecurityScopedResource()
+                            }
+                        }
+                        try data.write(to: url, options: .atomic)
+                    }.value
+                    statusMessage = "Exported \(count) portable setting(s) to \(url.lastPathComponent)."
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     private func importSettings() {
+        guard !isImportingSettings else { return }
         errorMessage = nil
         statusMessage = nil
 
@@ -874,12 +905,30 @@ struct BackupAndAdvancedPage: View {
         panel.prompt = "Import"
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            pendingImport = try SettingsBackupService.decodeJSON(data)
-            isConfirmingImport = true
-        } catch {
-            errorMessage = error.localizedDescription
+        isImportingSettings = true
+        Task {
+            defer { isImportingSettings = false }
+            do {
+                let document = try await Task.detached(priority: .userInitiated) {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if scoped {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+                        values.isSymbolicLink == true
+                    {
+                        throw SettingsBackupError.unreadableFile
+                    }
+                    let data = try Data(contentsOf: url)
+                    return try SettingsBackupService.decodeJSON(data)
+                }.value
+                pendingImport = document
+                isConfirmingImport = true
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 

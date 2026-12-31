@@ -9,6 +9,11 @@ struct RecipesStudioView: View {
     let shell: MacShell
     var onClose: (() -> Void)?
 
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     @State private var store = RecipeStore()
     @State private var recipes: [WorkflowRecipe] = []
     @State private var runner = RecipeRunController()
@@ -23,6 +28,21 @@ struct RecipesStudioView: View {
     @State private var editorDraft: EditorDraft?
     @State private var importErrorMessage: String?
 
+    private var activeToast: StudioToastCenter {
+        studioToast ?? shell.toast
+    }
+
+    private var outputChainAction: StudioOutputChainAction {
+        let shell = self.shell
+        return StudioOutputChainAction { [weak shell] urls, target in
+            guard let shell else { return }
+            if target != .dropShelf {
+                shell.isShowingRecipesStudio = false
+            }
+            shell.chainOutputs(urls, to: target)
+        }
+    }
+
     private var builtInRecipes: [WorkflowRecipe] {
         recipes.filter(\.isBuiltIn)
     }
@@ -34,6 +54,9 @@ struct RecipesStudioView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+                .padding(.horizontal, density.cardPadding)
+                .padding(.top, density.cardPadding)
+                .padding(.bottom, density.rowVerticalPadding)
                 .studioFileImporter(
                     isPresented: $isImportingJSON,
                     allowedContentTypes: [.json],
@@ -48,10 +71,11 @@ struct RecipesStudioView: View {
                         importErrorMessage = error.localizedDescription
                     }
                 }
-            Divider()
             if runner.showsBanner || importErrorMessage != nil {
                 statusBanner
-                Divider()
+                    .padding(.horizontal, density.cardPadding)
+                    .padding(.bottom, density.rowVerticalPadding)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             recipeGridContent
                 .studioFileImporter(
@@ -71,7 +95,18 @@ struct RecipesStudioView: View {
                     }
                 }
         }
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84),
+            value: runner.showsBanner || importErrorMessage != nil
+        )
         .frame(minWidth: 680, minHeight: 500)
+        .environment(\.studioDensity, shell.density)
+        .environment(\.studioToast, activeToast)
+        .environment(\.studioChainOutput, outputChainAction)
+        .overlay(alignment: .top) {
+            StudioToastOverlay(center: activeToast)
+                .allowsHitTesting(activeToast.currentToast?.actionLabel != nil)
+        }
         .onAppear {
             reloadRecipes()
         }
@@ -84,25 +119,42 @@ struct RecipesStudioView: View {
             contentType: .json,
             defaultFilename: exportFilename
         ) { result in
-            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
-                importErrorMessage = "Could not export recipe: \(error.localizedDescription)"
+            switch result {
+            case .success(let url):
+                showToast(
+                    "Exported “\(url.lastPathComponent)”",
+                    systemImage: "square.and.arrow.up",
+                    tint: .purple
+                )
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    importErrorMessage = "Could not export recipe: \(error.localizedDescription)"
+                }
             }
         }
         .sheet(item: $editorDraft) { draft in
-            RecipeEditorSheet(initialRecipe: draft.recipe) { _ in
+            RecipeEditorSheet(initialRecipe: draft.recipe) { saved in
                 reloadRecipes()
+                showToast(
+                    "Saved “\(saved.name)”",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .purple
+                )
             }
+            .environment(\.studioDensity, shell.density)
         }
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        let iconSize: CGFloat = density == .compact ? 30 : 34
+        return HStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "flowchart.fill")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.purple.gradient, in: .rect(cornerRadius: 8))
+                    .frame(width: iconSize, height: iconSize)
+                    .background(Color.purple.gradient, in: .rect(cornerRadius: density == .compact ? 8 : 10))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Workflow Recipes")
                         .font(.title3.weight(.semibold))
@@ -135,13 +187,15 @@ struct RecipesStudioView: View {
                 .keyboardShortcut(.cancelAction)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 4)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .purple)
     }
 
+    @ViewBuilder
     private var statusBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if runner.isRunning {
+        if runner.isRunning {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
@@ -163,56 +217,57 @@ struct RecipesStudioView: View {
                     ProgressView(value: fraction)
                         .progressViewStyle(.linear)
                 }
-            } else if !runner.lastOutputURLs.isEmpty {
-                let count = runner.lastOutputURLs.count
-                let outputLabel = count == 1 ? "1 verified output" : "\(count) verified outputs"
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Finished “\(runner.activeRecipeName ?? "Recipe")” · Created \(outputLabel)")
-                            .font(.callout.weight(.medium))
-                        if let detail = runner.statusMessage, !detail.isEmpty {
-                            Text(detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer()
-                    Button("Reveal Outputs", systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting(runner.lastOutputURLs)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    dismissBannerButton
-                }
-            } else if let errorText = runner.errorMessage ?? importErrorMessage {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                    Text(errorText)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .lineLimit(2)
-                    Spacer()
-                    dismissBannerButton
-                }
-            } else if let infoText = runner.statusMessage {
-                HStack(spacing: 10) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(.secondary)
-                    Text(infoText)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    dismissBannerButton
-                }
             }
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .purple)
+        } else if !runner.lastOutputURLs.isEmpty {
+            let count = runner.lastOutputURLs.count
+            let outputLabel = count == 1 ? "1 verified output" : "\(count) verified outputs"
+            StudioResultBar(
+                title: "Finished “\(runner.activeRecipeName ?? "Recipe")” · \(outputLabel)",
+                subtitle: runner.statusMessage,
+                tint: .green,
+                outputURLs: runner.lastOutputURLs
+            ) {
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting(runner.lastOutputURLs)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                dismissBannerButton
+            }
+        } else if let errorText = runner.errorMessage ?? importErrorMessage {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(errorText)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+                Spacer()
+                dismissBannerButton
+            }
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+        } else if let infoText = runner.statusMessage {
+            HStack(spacing: 10) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(infoText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                dismissBannerButton
+            }
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(.quaternary.opacity(0.35))
     }
 
     private var dismissBannerButton: some View {
@@ -230,12 +285,12 @@ struct RecipesStudioView: View {
     }
 
     private var recipeGridContent: some View {
-        let columns = [GridItem(.adaptive(minimum: 300, maximum: 440), spacing: 14)]
+        let columns = [GridItem(.adaptive(minimum: 300, maximum: 440), spacing: density.gridSpacing)]
         return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 recipeSection(title: "Built-in Recipes", items: builtInRecipes, columns: columns)
 
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: density.rowVerticalPadding + 2) {
                     HStack {
                         Text("Custom Recipes")
                             .font(.headline)
@@ -244,13 +299,16 @@ struct RecipesStudioView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(.quaternary.opacity(0.7), in: .capsule)
+                            .background(
+                                Color.primary.opacity(reduceTransparency ? 0.12 : 0.08),
+                                in: .capsule
+                            )
                         Spacer()
                     }
                     if customRecipes.isEmpty {
                         emptyCustomRecipesCard
                     } else {
-                        LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: density.gridSpacing) {
                             ForEach(customRecipes) { recipe in
                                 recipeCard(for: recipe)
                             }
@@ -258,12 +316,12 @@ struct RecipesStudioView: View {
                     }
                 }
             }
-            .padding(18)
+            .padding(density.cardPadding)
         }
     }
 
     private func recipeSection(title: String, items: [WorkflowRecipe], columns: [GridItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: density.rowVerticalPadding + 2) {
             HStack {
                 Text(title)
                     .font(.headline)
@@ -272,10 +330,13 @@ struct RecipesStudioView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(.quaternary.opacity(0.7), in: .capsule)
+                    .background(
+                        Color.primary.opacity(reduceTransparency ? 0.12 : 0.08),
+                        in: .capsule
+                    )
                 Spacer()
             }
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: density.gridSpacing) {
                 ForEach(items) { recipe in
                     recipeCard(for: recipe)
                 }
@@ -320,6 +381,7 @@ struct RecipesStudioView: View {
             Image(systemName: "wand.and.stars")
                 .font(.title2)
                 .foregroundStyle(.purple)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Build Your Own Pipelines")
                     .font(.callout.weight(.semibold))
@@ -333,8 +395,8 @@ struct RecipesStudioView: View {
             }
             .controlSize(.small)
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .purple)
     }
 
     private func reloadRecipes() {
@@ -343,12 +405,24 @@ struct RecipesStudioView: View {
 
     private func startRecipe(_ recipe: WorkflowRecipe, inputs: [URL]) {
         importErrorMessage = nil
+        let toast = activeToast
         runner.run(
             recipe: recipe,
             inputs: inputs,
             relaunchGate: shell.services.relaunchGate,
             recentOutputs: shell.recentOutputs
-        )
+        ) { outputURLs in
+            let count = outputURLs.count
+            let message =
+                if count == 0 {
+                    "Finished “\(recipe.name)”"
+                } else if count == 1 {
+                    "Finished “\(recipe.name)” · 1 output ready"
+                } else {
+                    "Finished “\(recipe.name)” · \(count) outputs ready"
+                }
+            toast.show(message, systemImage: "checkmark.circle.fill", tint: .green)
+        }
     }
 
     private func duplicateRecipe(_ recipe: WorkflowRecipe) {
@@ -361,6 +435,11 @@ struct RecipesStudioView: View {
         )
         store.saveCustom(copy)
         reloadRecipes()
+        showToast(
+            "Duplicated “\(recipe.name)”",
+            systemImage: "doc.on.doc",
+            tint: .purple
+        )
     }
 
     private func exportRecipe(_ recipe: WorkflowRecipe) {
@@ -397,9 +476,26 @@ struct RecipesStudioView: View {
                 store.saveCustom(imported)
                 reloadRecipes()
                 runner.reportInfo("Imported recipe “\(imported.name)”.")
+                showToast(
+                    "Imported recipe “\(imported.name)”",
+                    systemImage: "square.and.arrow.down",
+                    tint: .purple
+                )
             } catch {
                 importErrorMessage = "Could not import recipe JSON: \(error.localizedDescription)"
             }
+        }
+    }
+
+    private func showToast(
+        _ title: String,
+        systemImage: String = "checkmark.circle.fill",
+        tint: Color = .green
+    ) {
+        if let studioToast {
+            studioToast.show(title, systemImage: systemImage, tint: tint)
+        } else {
+            shell.toast.show(title, systemImage: systemImage, tint: tint)
         }
     }
 
@@ -437,7 +533,8 @@ private final class RecipeRunController {
         recipe: WorkflowRecipe,
         inputs: [URL],
         relaunchGate: RelaunchGate,
-        recentOutputs: RecentOutputsStore
+        recentOutputs: RecentOutputsStore,
+        onComplete: (@MainActor ([URL]) -> Void)? = nil
     ) {
         guard !isRunning, !inputs.isEmpty else { return }
         isRunning = true
@@ -482,6 +579,7 @@ private final class RecipeRunController {
                         inputCount: inputs.count
                     )
                 }
+                onComplete?(outcome.outputURLs)
             } catch is CancellationError {
                 self?.statusMessage = "Cancelled “\(recipe.name)”."
                 self?.stepProgress = nil
@@ -556,10 +654,24 @@ private struct RecipeCardView: View {
     let onEdit: (() -> Void)?
     let onDelete: (() -> Void)?
 
+    @Environment(\.studioDensity) private var density
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isDropTargeted = false
 
+    private var cardTint: Color? {
+        if isDropTargeted {
+            return .accentColor
+        }
+        if isActive {
+            return .purple
+        }
+        return nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -608,7 +720,9 @@ private struct RecipeCardView: View {
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                isDropTargeted ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08),
+                isDropTargeted
+                    ? Color.accentColor.opacity(reduceTransparency ? 0.2 : 0.14)
+                    : Color.secondary.opacity(reduceTransparency ? 0.12 : 0.08),
                 in: .rect(cornerRadius: 7)
             )
 
@@ -616,23 +730,20 @@ private struct RecipeCardView: View {
 
             actionRow
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 196, alignment: .topLeading)
-        .background(
-            isDropTargeted ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor),
-            in: .rect(cornerRadius: 12)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(
-                    isDropTargeted
-                        ? Color.accentColor
-                        : (isActive ? Color.purple.opacity(0.6) : Color.secondary.opacity(0.18)),
-                    style: StrokeStyle(
-                        lineWidth: isDropTargeted ? 2 : 1,
-                        dash: isDropTargeted ? [6, 4] : []
-                    )
-                )
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, minHeight: density == .compact ? 176 : 196, alignment: .topLeading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: cardTint, interactive: true)
+        .overlay {
+            if isDropTargeted {
+                shape.strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            } else if isActive {
+                shape.strokeBorder(Color.purple.opacity(reduceTransparency ? 0.8 : 0.6), lineWidth: 1.5)
+            }
+        }
+        .scaleEffect(isDropTargeted && !reduceMotion ? 1.01 : 1.0)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.8),
+            value: isDropTargeted
         )
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty, !isAnyRunning else { return false }

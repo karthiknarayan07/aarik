@@ -38,6 +38,7 @@ struct IOSSettingsSheet: View {
     @State private var exportDocument: JSONSettingsDocument?
     @State private var exportedCount = 0
     @State private var isImporting = false
+    @State private var isImportingBackup = false
     @State private var isConfirmingReset = false
     @State private var backupStatus: String?
     @State private var backupError: String?
@@ -260,8 +261,15 @@ struct IOSSettingsSheet: View {
                 backupStatus = nil
                 isImporting = true
             } label: {
-                Label("Import Settings…", systemImage: "square.and.arrow.down")
+                HStack {
+                    Label("Import Settings…", systemImage: "square.and.arrow.down")
+                    Spacer()
+                    if isImportingBackup {
+                        ProgressView()
+                    }
+                }
             }
+            .disabled(isImportingBackup)
             .accessibilityIdentifier("settings.import")
 
             Button(role: .destructive) {
@@ -597,9 +605,12 @@ struct IOSSettingsSheet: View {
     private func handleImportResult(_ result: Result<URL, any Error>) {
         switch result {
         case .success(let url):
+            guard !isImportingBackup else { return }
             backupError = nil
             backupStatus = nil
+            isImportingBackup = true
             Task {
+                defer { isImportingBackup = false }
                 do {
                     let document = try await Task.detached(priority: .userInitiated) {
                         let scoped = url.startAccessingSecurityScopedResource()
@@ -624,6 +635,7 @@ struct IOSSettingsSheet: View {
                     shell.reloadPreferencesAfterBackupChange()
                     backupError = nil
                     backupStatus = "Imported \(document.preferences.count) portable setting(s)."
+                    StudioHaptics.success()
                 } catch {
                     backupStatus = nil
                     backupError = error.localizedDescription
