@@ -59,6 +59,10 @@ private struct ViewCommands: Commands {
                 shell.toggleDropShelf()
             }
             .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Instant Action HUD…") {
+                shell.toggleInstantHUD()
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
         }
     }
 }

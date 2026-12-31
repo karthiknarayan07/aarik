@@ -85,6 +85,17 @@ struct MenuBarDropRouterCard: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        Button {
+                            let allURLs =
+                                pending.convertibleMedia + pending.pdfs + pending.audio + pending.unsupported
+                            shell.clearPendingDrop()
+                            close()
+                            shell.presentInstantHUD(with: allURLs)
+                        } label: {
+                            Label("Instant HUD", systemImage: "bolt.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                     }
                 }
             }

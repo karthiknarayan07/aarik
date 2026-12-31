@@ -99,6 +99,16 @@ struct CommandPaletteView: View {
             })
         list.append(
             CommandPaletteItem(
+                id: "app.instantHUD", category: "Quick Access",
+                title: "Instant Action HUD…",
+                subtitle: "Convert images, compress PDFs, or scrub files without opening the main window (⇧⌘E)",
+                systemImage: "bolt.fill", tint: .orange
+            ) {
+                isPresented = false
+                shell.toggleInstantHUD()
+            })
+        list.append(
+            CommandPaletteItem(
                 id: "app.clipShrink", category: "Clipboard", title: "Shrink Clipboard Image",
                 subtitle: "Optimize the current clipboard screenshot or photo",
                 systemImage: "sparkles.rectangle.stack", tint: .green

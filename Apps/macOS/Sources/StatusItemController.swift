@@ -140,6 +140,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         menu.addItem(menuItem("Open Main Window", action: #selector(menuOpenWindow)))
         let launcherHint = shell.globalHotkey.preset == .off ? "" : " (\(shell.globalHotkey.preset.title))"
         menu.addItem(menuItem("Quick Launcher…\(launcherHint)", action: #selector(menuCommandPalette), key: "k"))
+        menu.addItem(menuItem("Instant Action HUD…", action: #selector(menuInstantHUD)))
         let shelfItem = menuItem("Floating Drop Shelf", action: #selector(menuToggleShelf))
         shelfItem.state = shell.isDropShelfVisible ? .on : .off
         menu.addItem(shelfItem)
@@ -169,6 +170,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     @objc private func menuOpenWindow() { shell.showMainWindow() }
     @objc private func menuCommandPalette() { shell.openCommandPalette() }
+    @objc private func menuInstantHUD() { shell.toggleInstantHUD() }
     @objc private func menuToggleShelf() { shell.toggleDropShelf() }
     @objc private func menuToggleAutoClipboard() { shell.clipboardGuard.isAutoOptimizeEnabled.toggle() }
     @objc private func menuTogglePause() { shell.services.toggleQueuePaused() }

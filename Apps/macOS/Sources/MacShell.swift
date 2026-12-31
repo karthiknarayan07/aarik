@@ -40,6 +40,7 @@ final class MacShell {
     let globalHotkey: GlobalHotkeyManager
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
     @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
+    @ObservationIgnored lazy var instantHUD = InstantActionHUDController(shell: self)
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
@@ -150,6 +151,7 @@ final class MacShell {
     func prepareForTermination() async {
         globalHotkey.stop()
         quickLauncher.hide()
+        instantHUD.hide()
         clipboardGuard.stop()
         folderWatcher.stop()
         await convert.prepareForTermination()
@@ -182,6 +184,14 @@ final class MacShell {
 
     func openCommandPalette() {
         quickLauncher.show()
+    }
+
+    func toggleInstantHUD() {
+        instantHUD.toggle()
+    }
+
+    func presentInstantHUD(with urls: [URL]) {
+        instantHUD.present(with: urls)
     }
 
     func openRecipesStudio() {

@@ -184,6 +184,11 @@ struct MacHomeHeaderView: View {
                             shell.runWindowDropMedia()
                         }
                     }
+                    if !pending.images.isEmpty {
+                        dropChip("Image Studio", systemImage: "wand.and.stars.inverse", tint: .purple) {
+                            shell.routeWindowDropToFileLab(action: .imageStudio)
+                        }
+                    }
                     if pending.pdfs.count >= 2 {
                         dropChip("Merge PDFs", systemImage: "doc.on.doc", tint: .orange) {
                             shell.routeWindowDropPDFs(to: .merge)
@@ -428,10 +433,11 @@ struct MacHomeHeaderView: View {
             LaunchpadTile(
                 toolID: FileLabTool().id,
                 title: "File Lab",
-                subtitle: "ZIP, QR, Hash & Dev Utils",
+                subtitle: "Image Studio, ZIP, QR & Dev",
                 systemImage: FileLabTool().systemImage,
                 tint: .indigo,
                 quickPages: [
+                    ("Screenshot & Image Studio", FileLabAction.imageStudio.id),
                     ("Text & Dev Utils", FileLabAction.devUtils.id),
                     ("Clean Archive", FileLabAction.archive.id),
                     ("QR & Barcodes", FileLabAction.qrStudio.id),

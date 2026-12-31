@@ -93,6 +93,10 @@ struct MenuBarPanel: View {
                 close()
                 shell.toggleQuickLauncher()
             }
+            headerAction(systemImage: "bolt.fill", label: "Instant Action HUD (⇧⌘E)") {
+                close()
+                shell.toggleInstantHUD()
+            }
             headerAction(systemImage: "flowchart", label: "Workflow Recipes (⇧⌘R)") {
                 close()
                 shell.openRecipesStudio()
