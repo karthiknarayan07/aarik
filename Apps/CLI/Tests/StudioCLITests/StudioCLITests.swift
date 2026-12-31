@@ -3,9 +3,11 @@ import CoreGraphics
 import CoreText
 import FileLabTool
 import Foundation
+import ImageIO
 import PDFKit
 import PDFTool
 import Testing
+import UniformTypeIdentifiers
 
 @testable import StudioCLIKit
 
@@ -38,6 +40,75 @@ private func makeTextPDF(at url: URL, pageTexts: [String]) throws {
     }
     ctx.closePDF()
     try (data as Data).write(to: url)
+}
+
+private func makeTablePDF(at url: URL, rows: [[(String, CGFloat)]]) throws {
+    var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+    let context = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+    let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
+    let black = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+
+    var media = box
+    let pageInfo: [CFString: Any] = [
+        kCGPDFContextMediaBox: Data(bytes: &media, count: MemoryLayout<CGRect>.size)
+    ]
+    context.beginPDFPage(pageInfo as CFDictionary)
+    context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+    context.fill(box)
+
+    var y: CGFloat = 700
+    for row in rows {
+        for (text, x) in row {
+            let attributed = NSAttributedString(
+                string: text,
+                attributes: [
+                    NSAttributedString.Key(kCTFontAttributeName as String): font,
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): black,
+                ]
+            )
+            context.textMatrix = .identity
+            context.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(attributed), context)
+        }
+        y -= 36
+    }
+
+    context.endPDFPage()
+    context.closePDF()
+}
+
+private func makeTestJPEG(
+    at url: URL,
+    width: Int,
+    height: Int,
+    metadata: [String: Any]? = nil
+) throws {
+    let bytesPerRow = width * 4
+    var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+    for idx in stride(from: 0, to: pixels.count, by: 4) {
+        pixels[idx] = 64
+        pixels[idx + 1] = 128
+        pixels[idx + 2] = 200
+        pixels[idx + 3] = 255
+    }
+    let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(
+        CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    )
+    let image = try #require(context.makeImage())
+    let destination = try #require(
+        CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+    )
+    CGImageDestinationAddImage(destination, image, metadata as CFDictionary?)
+    #expect(CGImageDestinationFinalize(destination))
 }
 
 @Suite struct StudioCLITests {
@@ -192,12 +263,17 @@ private func makeTextPDF(at url: URL, pageTexts: [String]) throws {
         #expect(CLICommand.usageText == CLIParser.helpText)
         #expect(CLICommand.usageText.contains("pdf merge"))
         #expect(CLICommand.usageText.contains("pdf split"))
+        #expect(CLICommand.usageText.contains("pdf tables"))
+        #expect(CLICommand.usageText.contains("pdf outline"))
         #expect(CLICommand.usageText.contains("clean audit"))
         #expect(CLICommand.usageText.contains("dev json"))
         #expect(CLICommand.usageText.contains("dev base64"))
         #expect(CLICommand.usageText.contains("dev url"))
         #expect(CLICommand.usageText.contains("dev jwt"))
         #expect(CLICommand.usageText.contains("dev uuid"))
+        #expect(CLICommand.usageText.contains("zip peek"))
+        #expect(CLICommand.usageText.contains("zip extract"))
+        #expect(CLICommand.usageText.contains("image frame"))
     }
 
     @Test func checksumExecutionVerifiesRealFile() async throws {
@@ -515,5 +591,386 @@ private func makeTextPDF(at url: URL, pageTexts: [String]) throws {
                 explicit: nil,
                 environment: ["STUDIO_APP_BUNDLE_ID": "com.example.env"],
                 executableURL: nil) == "com.example.env")
+    }
+
+    private struct DecodedZipPeekJSON: Decodable {
+        struct Entry: Decodable {
+            let path: String
+            let fileName: String
+            let isDirectory: Bool
+            let compressedBytes: Int64
+            let uncompressedBytes: Int64
+            let compressionRatioPercent: Int
+            let compressionMethod: String
+            let isMacOSJunk: Bool
+        }
+
+        let archive: String
+        let archiveByteSize: Int64
+        let fileCount: Int
+        let directoryCount: Int
+        let totalUncompressedBytes: Int64
+        let junkCount: Int
+        let junkBytes: Int64
+        let includeJunk: Bool
+        let entries: [Entry]
+    }
+
+    @Test func parserHandlesPDFTablesAndOutlineSubcommands() throws {
+        #expect(
+            try CLIParser.parse(["pdf", "tables", "invoice.pdf"])
+                == .pdfTables(input: "invoice.pdf", format: .csv, outputDirectory: nil, forceOCR: false))
+        #expect(
+            try CLIParser.parse(["pdf", "tables", "invoice.pdf", "--format", "md", "--output", "out", "--ocr"])
+                == .pdfTables(input: "invoice.pdf", format: .markdown, outputDirectory: "out", forceOCR: true))
+        #expect(
+            try CLIParser.parse(["pdf", "tables", "--format", "tsv", "-o", "dir", "report.pdf"])
+                == .pdfTables(input: "report.pdf", format: .tsv, outputDirectory: "dir", forceOCR: false))
+        #expect(
+            try CLIParser.parse(["pdf", "tables", "data.pdf", "--format", "json"])
+                == .pdfTables(input: "data.pdf", format: .json, outputDirectory: nil, forceOCR: false))
+
+        #expect(
+            try CLIParser.parse(["pdf", "outline", "book.pdf"])
+                == .pdfOutline(input: "book.pdf", detect: false, splitDirectory: nil, includeFrontMatter: false))
+        #expect(
+            try CLIParser.parse(["pdf", "outline", "book.pdf", "--toc", "--detect"])
+                == .pdfOutline(input: "book.pdf", detect: true, splitDirectory: nil, includeFrontMatter: false))
+        #expect(
+            try CLIParser.parse(["pdf", "outline", "book.pdf", "--split", "chapters", "--front-matter"])
+                == .pdfOutline(input: "book.pdf", detect: false, splitDirectory: "chapters", includeFrontMatter: true))
+        #expect(
+            try CLIParser.parse(["pdf", "outline", "--detect", "--split", "chapters", "book.pdf"])
+                == .pdfOutline(input: "book.pdf", detect: true, splitDirectory: "chapters", includeFrontMatter: false))
+
+        let invalidInputs: [[String]] = [
+            ["pdf", "tables"],
+            ["pdf", "tables", "a.pdf", "b.pdf"],
+            ["pdf", "tables", "a.pdf", "--format"],
+            ["pdf", "tables", "a.pdf", "--format", "xml"],
+            ["pdf", "tables", "a.pdf", "--format", "csv", "--format", "json"],
+            ["pdf", "tables", "a.pdf", "--output"],
+            ["pdf", "tables", "a.pdf", "--output", "--ocr"],
+            ["pdf", "tables", "a.pdf", "--unknown"],
+            ["pdf", "outline"],
+            ["pdf", "outline", "a.pdf", "b.pdf"],
+            ["pdf", "outline", "a.pdf", "--toc", "--split", "out"],
+            ["pdf", "outline", "a.pdf", "--front-matter"],
+            ["pdf", "outline", "a.pdf", "--split"],
+            ["pdf", "outline", "a.pdf", "--split", "--detect"],
+            ["pdf", "outline", "a.pdf", "--split", "a", "--split", "b"],
+            ["pdf", "outline", "a.pdf", "--bogus"],
+        ]
+        for args in invalidInputs {
+            #expect(throws: CLIParseError.self) { _ = try CLIParser.parse(args) }
+        }
+    }
+
+    @Test func parserHandlesZipPeekExtractAndImageFrameSubcommands() throws {
+        #expect(
+            try CLIParser.parse(["zip", "peek", "bundle.zip"])
+                == .zipPeek(archive: "bundle.zip", json: false, includeJunk: false))
+        #expect(
+            try CLIParser.parse(["zip", "peek", "--json", "--include-junk", "bundle.zip"])
+                == .zipPeek(archive: "bundle.zip", json: true, includeJunk: true))
+
+        #expect(
+            try CLIParser.parse([
+                "zip", "extract", "bundle.zip", "--entries", "docs/report.txt, notes/readme.txt",
+                "--output", "extracted", "--flatten", "--include-junk",
+            ])
+                == .zipExtract(
+                    archive: "bundle.zip",
+                    entries: ["docs/report.txt", "notes/readme.txt"],
+                    outputDirectory: "extracted",
+                    flatten: true,
+                    includeJunk: true))
+        #expect(
+            try CLIParser.parse(["zip", "extract", "-o", "out", "--entries", "a.txt", "bundle.zip"])
+                == .zipExtract(
+                    archive: "bundle.zip",
+                    entries: ["a.txt"],
+                    outputDirectory: "out",
+                    flatten: false,
+                    includeJunk: false))
+
+        #expect(
+            try CLIParser.parse(["image", "frame", "a.jpg", "b.jpg", "--output", "framed"])
+                == .imageFrame(
+                    inputs: ["a.jpg", "b.jpg"],
+                    outputDirectory: "framed",
+                    style: .galleryWhite,
+                    watermark: nil,
+                    tiled: false,
+                    stripGPS: false))
+        #expect(
+            try CLIParser.parse([
+                "image", "frame", "shot.jpg", "--output", "framed",
+                "--style", "polaroid", "--watermark", "Studio Proof", "--tiled", "--strip-gps",
+            ])
+                == .imageFrame(
+                    inputs: ["shot.jpg"],
+                    outputDirectory: "framed",
+                    style: .polaroid,
+                    watermark: "Studio Proof",
+                    tiled: true,
+                    stripGPS: true))
+        #expect(
+            try CLIParser.parse(["image", "frame", "shot.jpg", "-o", "out", "--style", "minimal"])
+                == .imageFrame(
+                    inputs: ["shot.jpg"],
+                    outputDirectory: "out",
+                    style: .none,
+                    watermark: nil,
+                    tiled: false,
+                    stripGPS: false))
+        #expect(
+            try CLIParser.parse(["image", "frame", "shot.jpg", "-o", "out", "--style", "cinema"])
+                == .imageFrame(
+                    inputs: ["shot.jpg"],
+                    outputDirectory: "out",
+                    style: .galleryDark,
+                    watermark: nil,
+                    tiled: false,
+                    stripGPS: false))
+
+        let invalidInputs: [[String]] = [
+            ["zip", "peek"],
+            ["zip", "peek", "a.zip", "b.zip"],
+            ["zip", "peek", "a.zip", "--yaml"],
+            ["zip", "extract"],
+            ["zip", "extract", "a.zip", "--output", "out"],
+            ["zip", "extract", "a.zip", "--entries", "a.txt"],
+            ["zip", "extract", "a.zip", "--entries", ",", "--output", "out"],
+            ["zip", "extract", "a.zip", "--entries", "a.txt", "--output", "o1", "--output", "o2"],
+            ["zip", "extract", "a.zip", "--entries", "a.txt", "--output", "out", "--unknown"],
+            ["image"],
+            ["image", "resize", "a.jpg"],
+            ["image", "frame"],
+            ["image", "frame", "--output", "out"],
+            ["image", "frame", "a.jpg"],
+            ["image", "frame", "a.jpg", "--output", "out", "--style", "vintage"],
+            ["image", "frame", "a.jpg", "--output", "out", "--style", "classic", "--style", "cinema"],
+            ["image", "frame", "a.jpg", "--output", "out", "--watermark"],
+            ["image", "frame", "a.jpg", "--output", "out", "--watermark", "--tiled"],
+            ["image", "frame", "a.jpg", "--output", "out", "--bogus"],
+        ]
+        for args in invalidInputs {
+            #expect(throws: CLIParseError.self) { _ = try CLIParser.parse(args) }
+        }
+    }
+
+    @Test func zipPeekAndExtractRoundTripWithTestZip() async throws {
+        let dir = try makeTempDir("cli-zip-wave16")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let zipURL = dir.appending(path: "bundle.zip")
+        let deflateText = String(repeating: "Selective archive verification line 0123456789.\n", count: 40)
+        let deflateData = Data(deflateText.utf8)
+        let storedData = Data("Stored readme payload.".utf8)
+        let junkData = Data([0x00, 0x00, 0x00, 0x01, 0x42, 0x75, 0x64, 0x31])
+
+        try ArchiveInspectorService.makeTestZip(
+            entries: [
+                (path: "docs/", data: Data(), compress: false),
+                (path: "docs/report.txt", data: deflateData, compress: true),
+                (path: "notes/readme.txt", data: storedData, compress: false),
+                (path: ".DS_Store", data: junkData, compress: false),
+                (path: "__MACOSX/._report.txt", data: Data([0x00, 0x05, 0x16, 0x07]), compress: false),
+            ],
+            at: zipURL
+        )
+
+        let textPeek = try await CLIRunner.execute(
+            .zipPeek(archive: zipURL.path, json: false, includeJunk: false))
+        #expect(textPeek.contains("Archive: bundle.zip"))
+        #expect(textPeek.contains("macOS Junk: 2"))
+        #expect(textPeek.contains("docs/report.txt"))
+        #expect(textPeek.contains("notes/readme.txt"))
+        #expect(!textPeek.contains(".DS_Store"))
+
+        let textPeekWithJunk = try await CLIRunner.execute(
+            .zipPeek(archive: zipURL.path, json: false, includeJunk: true))
+        #expect(textPeekWithJunk.contains(".DS_Store"))
+        #expect(textPeekWithJunk.contains("[junk]"))
+
+        let jsonPeek = try await CLIRunner.execute(
+            .zipPeek(archive: zipURL.path, json: true, includeJunk: false))
+        let decodedFiltered = try JSONDecoder().decode(DecodedZipPeekJSON.self, from: Data(jsonPeek.utf8))
+        #expect(decodedFiltered.fileCount == 4)
+        #expect(decodedFiltered.directoryCount == 1)
+        #expect(decodedFiltered.junkCount == 2)
+        #expect(decodedFiltered.includeJunk == false)
+        #expect(decodedFiltered.entries.count == 3)
+        #expect(decodedFiltered.entries.allSatisfy { !$0.isMacOSJunk })
+
+        let jsonPeekAll = try await CLIRunner.execute(
+            .zipPeek(archive: zipURL.path, json: true, includeJunk: true))
+        let decodedAll = try JSONDecoder().decode(DecodedZipPeekJSON.self, from: Data(jsonPeekAll.utf8))
+        #expect(decodedAll.includeJunk == true)
+        #expect(decodedAll.entries.count == 5)
+
+        let nestedOut = dir.appending(path: "nested-out", directoryHint: .isDirectory)
+        let extractMsg = try await CLIRunner.execute(
+            .zipExtract(
+                archive: zipURL.path,
+                entries: ["docs/report.txt", ".DS_Store"],
+                outputDirectory: nestedOut.path,
+                flatten: false,
+                includeJunk: false))
+        #expect(extractMsg.contains("Extracted 1 file"))
+        #expect(extractMsg.contains("skipped 1 macOS junk"))
+        let extractedReport = nestedOut.appending(path: "docs/report.txt")
+        #expect(try Data(contentsOf: extractedReport) == deflateData)
+        #expect(!FileManager.default.fileExists(atPath: nestedOut.appending(path: ".DS_Store").path))
+
+        let flatOut = dir.appending(path: "flat-out", directoryHint: .isDirectory)
+        let flatMsg = try await CLIRunner.execute(
+            .zipExtract(
+                archive: zipURL.path,
+                entries: ["docs/report.txt", "notes/readme.txt"],
+                outputDirectory: flatOut.path,
+                flatten: true,
+                includeJunk: false))
+        #expect(flatMsg.contains("Extracted 2 files"))
+        #expect(try Data(contentsOf: flatOut.appending(path: "report.txt")) == deflateData)
+        #expect(try Data(contentsOf: flatOut.appending(path: "readme.txt")) == storedData)
+
+        let missingZip = dir.appending(path: "missing.zip").path
+        await #expect(throws: CLIRunError.pathNotFound(missingZip)) {
+            _ = try await CLIRunner.execute(.zipPeek(archive: missingZip, json: false, includeJunk: false))
+        }
+
+        let blockingFile = dir.appending(path: "occupied-out")
+        try Data("keep".utf8).write(to: blockingFile)
+        await #expect(throws: CLIRunError.outputExists(blockingFile.path)) {
+            _ = try await CLIRunner.execute(
+                .zipExtract(
+                    archive: zipURL.path,
+                    entries: ["docs/report.txt"],
+                    outputDirectory: blockingFile.path,
+                    flatten: false,
+                    includeJunk: false))
+        }
+    }
+
+    @Test func pdfTablesExtractsToStdoutAndWritesFileAtomically() async throws {
+        let dir = try makeTempDir("cli-pdf-tables")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appending(path: "invoice.pdf")
+        try makeTablePDF(
+            at: pdfURL,
+            rows: [
+                [("Item", 48), ("Qty", 290), ("Amount", 440)],
+                [("Design", 48), ("2", 290), ("$400.00", 440)],
+                [("Hosting", 48), ("1", 290), ("$50.00", 440)],
+            ]
+        )
+
+        let csvStdout = try await CLIRunner.execute(
+            .pdfTables(input: pdfURL.path, format: .csv, outputDirectory: nil, forceOCR: false))
+        #expect(csvStdout.contains("Item"))
+        #expect(csvStdout.contains("Design"))
+        #expect(csvStdout.contains("$400.00"))
+
+        let outDir = dir.appending(path: "table-out", directoryHint: .isDirectory)
+        let writeMsg = try await CLIRunner.execute(
+            .pdfTables(input: pdfURL.path, format: .markdown, outputDirectory: outDir.path, forceOCR: false))
+        #expect(writeMsg.contains("Extracted 1 table"))
+
+        let entries = try FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil)
+        #expect(entries.allSatisfy { !$0.lastPathComponent.contains(".partial") })
+        let mdFile = try #require(entries.first { $0.pathExtension == "md" })
+        let mdText = try String(contentsOf: mdFile, encoding: .utf8)
+        #expect(mdText.contains("| Item"))
+        #expect(mdText.contains("$400.00"))
+
+        let missingPDF = dir.appending(path: "missing.pdf").path
+        await #expect(throws: CLIRunError.pathNotFound(missingPDF)) {
+            _ = try await CLIRunner.execute(
+                .pdfTables(input: missingPDF, format: .csv, outputDirectory: nil, forceOCR: false))
+        }
+    }
+
+    @Test func pdfOutlineRendersDetectedTOCAndSplitsChapters() async throws {
+        let dir = try makeTempDir("cli-pdf-outline")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appending(path: "manual.pdf")
+        try makeTextPDF(
+            at: pdfURL,
+            pageTexts: [
+                "Preliminary notes before the first chapter.",
+                "Chapter 1: Getting Started",
+                "Body notes continuing the opening chapter.",
+                "Chapter 2: Advanced Topics",
+            ]
+        )
+
+        let emptyOutline = try await CLIRunner.execute(
+            .pdfOutline(input: pdfURL.path, detect: false, splitDirectory: nil, includeFrontMatter: false))
+        #expect(emptyOutline.contains("No outline bookmarks found"))
+
+        let detectedTOC = try await CLIRunner.execute(
+            .pdfOutline(input: pdfURL.path, detect: true, splitDirectory: nil, includeFrontMatter: false))
+        #expect(detectedTOC.contains("- Chapter 1: Getting Started (p. 2)"))
+        #expect(detectedTOC.contains("- Chapter 2: Advanced Topics (p. 4)"))
+
+        let splitDir = dir.appending(path: "chapters", directoryHint: .isDirectory)
+        let splitMsg = try await CLIRunner.execute(
+            .pdfOutline(input: pdfURL.path, detect: true, splitDirectory: splitDir.path, includeFrontMatter: true))
+        #expect(splitMsg.contains("3 chapters"))
+        #expect(splitMsg.contains("Front Matter.pdf"))
+
+        let splitEntries = try FileManager.default.contentsOfDirectory(at: splitDir, includingPropertiesForKeys: nil)
+        let chapterFiles = splitEntries.filter { $0.pathExtension.lowercased() == "pdf" }
+        #expect(chapterFiles.count == 3)
+        let frontMatter = try #require(chapterFiles.first { $0.lastPathComponent.contains("Front Matter") })
+        let chapterOne = try #require(chapterFiles.first { $0.lastPathComponent.contains("Chapter 1") })
+        let chapterTwo = try #require(chapterFiles.first { $0.lastPathComponent.contains("Chapter 2") })
+        #expect(PDFDocument(url: frontMatter)?.pageCount == 1)
+        #expect(PDFDocument(url: chapterOne)?.pageCount == 2)
+        #expect(PDFDocument(url: chapterTwo)?.pageCount == 1)
+    }
+
+    @Test func imageFrameBatchRendersFramedPhotoAndStripsGPS() async throws {
+        let dir = try makeTempDir("cli-image-frame")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let photoURL = dir.appending(path: "sample.jpg")
+        let metadata: [String: Any] = [
+            kCGImagePropertyTIFFDictionary as String: [
+                kCGImagePropertyTIFFModel as String: "TestCam X1"
+            ],
+            kCGImagePropertyGPSDictionary as String: [
+                kCGImagePropertyGPSLatitude as String: 37.7749,
+                kCGImagePropertyGPSLongitude as String: 122.4194,
+            ],
+        ]
+        try makeTestJPEG(at: photoURL, width: 120, height: 80, metadata: metadata)
+
+        let outDir = dir.appending(path: "framed-out", directoryHint: .isDirectory)
+        let message = try await CLIRunner.execute(
+            .imageFrame(
+                inputs: [photoURL.path],
+                outputDirectory: outDir.path,
+                style: .polaroid,
+                watermark: "PROOF",
+                tiled: true,
+                stripGPS: true))
+        #expect(message.contains("Rendered 1 framed image"))
+
+        let entries = try FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil)
+        #expect(entries.allSatisfy { !$0.lastPathComponent.contains(".partial") })
+        let framedURL = try #require(entries.first { $0.pathExtension.lowercased() == "jpg" })
+
+        let source = try #require(CGImageSourceCreateWithURL(framedURL as CFURL, nil))
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
+        let width = try #require(props[kCGImagePropertyPixelWidth as String] as? Int)
+        let height = try #require(props[kCGImagePropertyPixelHeight as String] as? Int)
+        #expect(width > 120)
+        #expect(height > 80)
+        #expect(props[kCGImagePropertyGPSDictionary as String] == nil)
     }
 }

@@ -40,6 +40,8 @@ public enum CLICommand: Equatable, Sendable {
     case pdfOCR(input: String, output: String)
     case pdfMerge(inputs: [String], output: String)
     case pdfSplit(input: String, every: Int, outputDirectory: String)
+    case pdfTables(input: String, format: PDFTableExportFormat, outputDirectory: String?, forceOCR: Bool)
+    case pdfOutline(input: String, detect: Bool, splitDirectory: String?, includeFrontMatter: Bool)
     case cleanAudit(folder: String, json: Bool)
     case dev(CLIDevOperation)
     case settings(CLISettingsOperation)
@@ -48,6 +50,22 @@ public enum CLICommand: Equatable, Sendable {
     case transcribe(input: String, format: TranscriptExportFormat)
     case checksum(input: String, expected: String?)
     case zip(inputs: [String], output: String)
+    case zipPeek(archive: String, json: Bool, includeJunk: Bool)
+    case zipExtract(
+        archive: String,
+        entries: [String],
+        outputDirectory: String,
+        flatten: Bool,
+        includeJunk: Bool
+    )
+    case imageFrame(
+        inputs: [String],
+        outputDirectory: String,
+        style: ImageFrameStyle,
+        watermark: String?,
+        tiled: Bool,
+        stripGPS: Bool
+    )
 
     public static let usageText = """
         usage:
@@ -56,6 +74,8 @@ public enum CLICommand: Equatable, Sendable {
           studiocli pdf ocr <in> <out>
           studiocli pdf merge <in1.pdf> <in2.pdf> […] -o <out.pdf>
           studiocli pdf split <in.pdf> --every <N> -o <outputDir>
+          studiocli pdf tables <in.pdf> [--format csv|tsv|json|md] [--output <dir>] [--ocr]
+          studiocli pdf outline <in.pdf> [--toc] [--detect] [--split <dir>] [--front-matter]
           studiocli clean audit <folder> [--json]
           studiocli dev json <pretty|minify> <input>
           studiocli dev base64 <encode|decode> [--url-safe] <input>
@@ -68,6 +88,10 @@ public enum CLICommand: Equatable, Sendable {
           studiocli transcribe <in> [--format txt|md|srt|vtt]
           studiocli checksum <file> [--expect HEX]
           studiocli zip <in…> <out.zip>
+          studiocli zip peek <archive.zip> [--json] [--include-junk]
+          studiocli zip extract <archive.zip> --entries <p1,p2> --output <dir> [--flatten] [--include-junk]
+          studiocli image frame <in…> --output <dir> [--style classic|polaroid|minimal|cinema] \
+        [--watermark <text>] [--tiled] [--strip-gps]
         """
 }
 
@@ -149,9 +173,10 @@ public enum CLIParser {
             return .shrink(input: input, output: output, shortSide: shortSide, h264: h264, targetMB: targetMB)
 
         case "pdf":
-            guard args.count >= 4 else { throw CLIParseError.usage(helpText) }
+            guard args.count >= 3 else { throw CLIParseError.usage(helpText) }
             switch args[1] {
             case "compress":
+                guard args.count >= 4 else { throw CLIParseError.usage(helpText) }
                 let input = args[2]
                 let output = args[3]
                 var preset = PDFCompressionPreset.balanced
@@ -187,6 +212,12 @@ public enum CLIParser {
 
             case "split":
                 return try parsePDFSplit(Array(args.dropFirst(2)))
+
+            case "tables":
+                return try parsePDFTables(Array(args.dropFirst(2)))
+
+            case "outline":
+                return try parsePDFOutline(Array(args.dropFirst(2)))
 
             default:
                 throw CLIParseError.usage(helpText)
@@ -238,10 +269,19 @@ public enum CLIParser {
             return .checksum(input: input, expected: expected)
 
         case "zip":
+            if args.count >= 2, args[1] == "peek" {
+                return try parseZipPeek(Array(args.dropFirst(2)))
+            }
+            if args.count >= 2, args[1] == "extract" {
+                return try parseZipExtract(Array(args.dropFirst(2)))
+            }
             guard args.count >= 3 else { throw CLIParseError.usage(helpText) }
             let inputs = Array(args[1..<(args.count - 1)])
             let output = args[args.count - 1]
             return .zip(inputs: inputs, output: output)
+
+        case "image":
+            return try parseImage(Array(args.dropFirst()))
 
         default:
             throw CLIParseError.usage(helpText)
@@ -480,6 +520,272 @@ public enum CLIParser {
             throw CLIParseError.usage(helpText)
         }
     }
+
+    private static func parsePDFTables(_ args: [String]) throws -> CLICommand {
+        var input: String?
+        var format: PDFTableExportFormat?
+        var outputDirectory: String?
+        var forceOCR = false
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--format":
+                i += 1
+                guard i < args.count, format == nil else {
+                    throw CLIParseError.usage(helpText)
+                }
+                let raw = args[i].lowercased()
+                if raw == "md" {
+                    format = .markdown
+                } else if let parsed = PDFTableExportFormat(rawValue: raw) {
+                    format = parsed
+                } else {
+                    throw CLIParseError.usage(helpText)
+                }
+            case "-o", "--output":
+                i += 1
+                guard i < args.count, outputDirectory == nil, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                outputDirectory = args[i]
+            case "--ocr":
+                forceOCR = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard input == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                input = args[i]
+            }
+            i += 1
+        }
+        guard let input else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .pdfTables(
+            input: input,
+            format: format ?? .csv,
+            outputDirectory: outputDirectory,
+            forceOCR: forceOCR
+        )
+    }
+
+    private static func parsePDFOutline(_ args: [String]) throws -> CLICommand {
+        var input: String?
+        var showTOC = false
+        var detect = false
+        var splitDirectory: String?
+        var includeFrontMatter = false
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--toc":
+                showTOC = true
+            case "--detect":
+                detect = true
+            case "--split":
+                i += 1
+                guard i < args.count, splitDirectory == nil, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                splitDirectory = args[i]
+            case "--front-matter":
+                includeFrontMatter = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard input == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                input = args[i]
+            }
+            i += 1
+        }
+        guard let input else {
+            throw CLIParseError.usage(helpText)
+        }
+        if showTOC && splitDirectory != nil {
+            throw CLIParseError.usage("Cannot combine --toc with --split.")
+        }
+        if includeFrontMatter && splitDirectory == nil {
+            throw CLIParseError.usage("--front-matter requires --split <dir>.")
+        }
+        return .pdfOutline(
+            input: input,
+            detect: detect,
+            splitDirectory: splitDirectory,
+            includeFrontMatter: includeFrontMatter
+        )
+    }
+
+    private static func parseZipPeek(_ args: [String]) throws -> CLICommand {
+        var archive: String?
+        var json = false
+        var includeJunk = false
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--json":
+                json = true
+            case "--include-junk":
+                includeJunk = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard archive == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                archive = args[i]
+            }
+            i += 1
+        }
+        guard let archive else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .zipPeek(archive: archive, json: json, includeJunk: includeJunk)
+    }
+
+    private static func parseZipExtract(_ args: [String]) throws -> CLICommand {
+        var archive: String?
+        var entries: [String] = []
+        var outputDirectory: String?
+        var flatten = false
+        var includeJunk = false
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--entries":
+                i += 1
+                guard i < args.count, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                let parsed = args[i]
+                    .split(separator: ",")
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                guard !parsed.isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                entries.append(contentsOf: parsed)
+            case "-o", "--output":
+                i += 1
+                guard i < args.count, outputDirectory == nil, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                outputDirectory = args[i]
+            case "--flatten":
+                flatten = true
+            case "--include-junk":
+                includeJunk = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard archive == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                archive = args[i]
+            }
+            i += 1
+        }
+        guard let archive, !entries.isEmpty, let outputDirectory else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .zipExtract(
+            archive: archive,
+            entries: entries,
+            outputDirectory: outputDirectory,
+            flatten: flatten,
+            includeJunk: includeJunk
+        )
+    }
+
+    private static func parseImage(_ args: [String]) throws -> CLICommand {
+        guard let action = args.first else {
+            throw CLIParseError.usage(helpText)
+        }
+        switch action {
+        case "frame":
+            return try parseImageFrame(Array(args.dropFirst()))
+        default:
+            throw CLIParseError.usage(helpText)
+        }
+    }
+
+    private static func parseImageFrame(_ args: [String]) throws -> CLICommand {
+        var inputs: [String] = []
+        var outputDirectory: String?
+        var style: ImageFrameStyle?
+        var watermark: String?
+        var tiled = false
+        var stripGPS = false
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "-o", "--output":
+                i += 1
+                guard i < args.count, outputDirectory == nil, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                outputDirectory = args[i]
+            case "--style":
+                i += 1
+                guard i < args.count, style == nil, let parsed = parseImageFrameStyle(args[i]) else {
+                    throw CLIParseError.usage(helpText)
+                }
+                style = parsed
+            case "--watermark":
+                i += 1
+                guard i < args.count, watermark == nil, !args[i].isEmpty, !args[i].hasPrefix("--") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                watermark = args[i]
+            case "--tiled":
+                tiled = true
+            case "--strip-gps":
+                stripGPS = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                inputs.append(args[i])
+            }
+            i += 1
+        }
+        guard !inputs.isEmpty, let outputDirectory else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .imageFrame(
+            inputs: inputs,
+            outputDirectory: outputDirectory,
+            style: style ?? .galleryWhite,
+            watermark: watermark,
+            tiled: tiled,
+            stripGPS: stripGPS
+        )
+    }
+
+    private static func parseImageFrameStyle(_ raw: String) -> ImageFrameStyle? {
+        switch raw.lowercased() {
+        case "classic", "gallery-white", "white":
+            .galleryWhite
+        case "polaroid":
+            .polaroid
+        case "minimal", "none":
+            .none
+        case "cinema", "gallery-dark", "dark", "obsidian":
+            .galleryDark
+        default:
+            nil
+        }
+    }
 }
 
 public enum CLIRunner {
@@ -568,6 +874,65 @@ public enum CLIRunner {
             let fileWord = parts.count == 1 ? "file" : "files"
             return "Split \(input) into \(parts.count) \(fileWord) in \(outputDirectory)"
 
+        case .pdfTables(let input, let format, let outputDirectory, let forceOCR):
+            let inURL = URL(filePath: input)
+            guard FileManager.default.fileExists(atPath: inURL.path) else {
+                throw CLIRunError.pathNotFound(input)
+            }
+            if let outputDirectory {
+                try ensureDirectoryOrMissing(outputDirectory)
+            }
+            let options = PDFTableExtractionOptions(mode: forceOCR ? .visionOCR : .auto)
+            let report = try await PDFTableExtractor.extract(from: inURL, options: options)
+            let rendered = PDFTableExtractor.renderAll(report.tables, format: format)
+            if let outputDirectory {
+                let outDirURL = URL(filePath: outputDirectory, directoryHint: .isDirectory)
+                let baseName = "\(inURL.deletingPathExtension().lastPathComponent)-tables"
+                let writtenURL = try PDFTableExtractor.writeExport(
+                    rendered,
+                    baseName: baseName,
+                    format: format,
+                    into: outDirURL
+                )
+                let tableWord = report.tables.count == 1 ? "table" : "tables"
+                return "Extracted \(report.tables.count) \(tableWord) to \(writtenURL.path)"
+            }
+            return rendered
+
+        case .pdfOutline(let input, let detect, let splitDirectory, let includeFrontMatter):
+            let inURL = URL(filePath: input)
+            guard FileManager.default.fileExists(atPath: inURL.path) else {
+                throw CLIRunError.pathNotFound(input)
+            }
+            let items: [PDFOutlineItem]
+            if detect {
+                items = try PDFOutlineEditor.autoDetectHeadings(in: inURL)
+            } else {
+                items = try PDFOutlineEditor.inspect(url: inURL).items
+            }
+            if let splitDirectory {
+                try ensureDirectoryOrMissing(splitDirectory)
+                let outDirURL = URL(filePath: splitDirectory, directoryHint: .isDirectory)
+                let result = try await PDFOutlineEditor.splitByChapters(
+                    from: inURL,
+                    items: items,
+                    includeFrontMatter: includeFrontMatter,
+                    into: outDirURL
+                )
+                let chapterWord = result.chapterCount == 1 ? "chapter" : "chapters"
+                let pageWord = result.totalPagesWritten == 1 ? "page" : "pages"
+                let header =
+                    "Split \(input) into \(result.chapterCount) \(chapterWord) "
+                    + "(\(result.totalPagesWritten) \(pageWord)) in \(splitDirectory):"
+                var lines = [header]
+                lines.append(contentsOf: result.chapterFiles.map(\.path))
+                return lines.joined(separator: "\n")
+            }
+            guard !items.isEmpty else {
+                return "No outline bookmarks found in \(input). Try --detect to scan headings."
+            }
+            return PDFOutlineEditor.renderMarkdownTOC(items)
+
         case .cleanAudit(let folder, let json):
             let resolvedURL = URL(filePath: folder).resolvingSymlinksInPath()
             var isDir: ObjCBool = false
@@ -636,6 +1001,80 @@ public enum CLIRunner {
                 inputs: inputs.map { URL(filePath: $0) },
                 output: URL(filePath: output))
             return "Archive created at \(output)"
+
+        case .zipPeek(let archive, let json, let includeJunk):
+            let archiveURL = URL(filePath: archive)
+            guard FileManager.default.fileExists(atPath: archiveURL.path) else {
+                throw CLIRunError.pathNotFound(archive)
+            }
+            let inspection = try await ArchiveInspectorService.inspectZip(at: archiveURL)
+            if json {
+                return try formatZipPeekJSON(inspection, includeJunk: includeJunk)
+            }
+            return formatZipPeekText(inspection, includeJunk: includeJunk)
+
+        case .zipExtract(let archive, let entries, let outputDirectory, let flatten, let includeJunk):
+            let archiveURL = URL(filePath: archive)
+            guard FileManager.default.fileExists(atPath: archiveURL.path) else {
+                throw CLIRunError.pathNotFound(archive)
+            }
+            try ensureDirectoryOrMissing(outputDirectory)
+            let outDirURL = URL(filePath: outputDirectory, directoryHint: .isDirectory)
+            let result = try await ArchiveInspectorService.extractEntries(
+                Set(entries),
+                from: archiveURL,
+                into: outDirURL,
+                flattenFolders: flatten,
+                skipMacOSJunk: !includeJunk
+            )
+            let fileWord = result.extractedURLs.count == 1 ? "file" : "files"
+            let bytesText = result.totalBytesWritten.formatted(.byteCount(style: .file))
+            var header =
+                "Extracted \(result.extractedURLs.count) \(fileWord) (\(bytesText)) into \(outputDirectory)"
+            if result.skippedJunkCount > 0 {
+                header += " (skipped \(result.skippedJunkCount) macOS junk)"
+            }
+            var lines = [header]
+            lines.append(contentsOf: result.extractedURLs.map(\.path))
+            return lines.joined(separator: "\n")
+
+        case .imageFrame(let inputs, let outputDirectory, let style, let watermark, let tiled, let stripGPS):
+            guard !inputs.isEmpty else {
+                throw CLIParseError.usage(CLICommand.usageText)
+            }
+            var inputURLs: [URL] = []
+            inputURLs.reserveCapacity(inputs.count)
+            for path in inputs {
+                let url = URL(filePath: path)
+                guard FileManager.default.fileExists(atPath: url.path) else {
+                    throw CLIRunError.pathNotFound(path)
+                }
+                inputURLs.append(url)
+            }
+            try ensureDirectoryOrMissing(outputDirectory)
+            let trimmedWatermark = watermark?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let placement: ImageWatermarkPlacement =
+                trimmedWatermark.isEmpty ? .none : (tiled ? .tiledDiagonal : .bottomRight)
+            let options = BatchWatermarkFrameOptions(
+                frameStyle: style,
+                watermarkPlacement: placement,
+                watermarkText: trimmedWatermark,
+                stripGPSMetadata: stripGPS
+            )
+            let outDirURL = URL(filePath: outputDirectory, directoryHint: .isDirectory)
+            let result = try await BatchImageWatermarkEngine.processBatch(
+                urls: inputURLs,
+                options: options,
+                into: outDirURL
+            )
+            let imageWord = result.outputURLs.count == 1 ? "image" : "images"
+            let bytesText = result.totalBytes.formatted(.byteCount(style: .file))
+            let header =
+                "Rendered \(result.outputURLs.count) framed \(imageWord) "
+                + "(\(bytesText)) into \(outputDirectory):"
+            var lines = [header]
+            lines.append(contentsOf: result.outputURLs.map(\.path))
+            return lines.joined(separator: "\n")
         }
     }
 
@@ -975,5 +1414,142 @@ public enum CLIRunner {
     private static func padLeft(_ text: String, to width: Int) -> String {
         guard text.count < width else { return text }
         return String(repeating: " ", count: width - text.count) + text
+    }
+
+    private static func ensureDirectoryOrMissing(_ path: String) throws {
+        let checkURL = URL(filePath: path)
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: checkURL.path, isDirectory: &isDir), !isDir.boolValue {
+            throw CLIRunError.outputExists(path)
+        }
+    }
+
+    private struct ZipPeekJSONReport: Encodable {
+        struct Entry: Encodable {
+            let path: String
+            let fileName: String
+            let isDirectory: Bool
+            let compressedBytes: Int64
+            let uncompressedBytes: Int64
+            let compressionRatioPercent: Int
+            let compressionMethod: String
+            let isMacOSJunk: Bool
+        }
+
+        let archive: String
+        let archiveByteSize: Int64
+        let fileCount: Int
+        let directoryCount: Int
+        let totalUncompressedBytes: Int64
+        let junkCount: Int
+        let junkBytes: Int64
+        let includeJunk: Bool
+        let entries: [Entry]
+    }
+
+    private static func formatZipPeekJSON(
+        _ inspection: ZipArchiveInspection,
+        includeJunk: Bool
+    ) throws -> String {
+        let visibleEntries =
+            includeJunk
+            ? inspection.entries
+            : inspection.entries.filter { !$0.isMacOSJunk }
+        let payload = ZipPeekJSONReport(
+            archive: inspection.archiveURL.standardizedFileURL.path,
+            archiveByteSize: inspection.archiveByteSize,
+            fileCount: inspection.fileCount,
+            directoryCount: inspection.directoryCount,
+            totalUncompressedBytes: inspection.totalUncompressedBytes,
+            junkCount: inspection.junkCount,
+            junkBytes: inspection.junkBytes,
+            includeJunk: includeJunk,
+            entries: visibleEntries.map { entry in
+                ZipPeekJSONReport.Entry(
+                    path: entry.path,
+                    fileName: entry.fileName,
+                    isDirectory: entry.isDirectory,
+                    compressedBytes: entry.compressedBytes,
+                    uncompressedBytes: entry.uncompressedBytes,
+                    compressionRatioPercent: entry.compressionRatioPercent,
+                    compressionMethod: entry.compressionMethodLabel,
+                    isMacOSJunk: entry.isMacOSJunk
+                )
+            }
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(payload)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func formatZipPeekText(
+        _ inspection: ZipArchiveInspection,
+        includeJunk: Bool
+    ) -> String {
+        let archiveSize = inspection.archiveByteSize.formatted(.byteCount(style: .file))
+        let uncompressedSize = inspection.totalUncompressedBytes.formatted(.byteCount(style: .file))
+        let fileWord = inspection.fileCount == 1 ? "file" : "files"
+        let folderWord = inspection.directoryCount == 1 ? "folder" : "folders"
+        var summary =
+            "Files: \(inspection.fileCount) \(fileWord)  "
+            + "Folders: \(inspection.directoryCount) \(folderWord)  "
+            + "Uncompressed: \(uncompressedSize)  "
+            + "macOS Junk: \(inspection.junkCount)"
+        if !includeJunk && inspection.junkCount > 0 {
+            summary += " (hidden; pass --include-junk to show)"
+        }
+
+        var lines: [String] = [
+            "Archive: \(inspection.archiveName) (\(archiveSize))",
+            summary,
+        ]
+
+        let visibleEntries =
+            includeJunk
+            ? inspection.entries
+            : inspection.entries.filter { !$0.isMacOSJunk }
+
+        guard !visibleEntries.isEmpty else {
+            lines.append("")
+            lines.append("  (no entries)")
+            return lines.joined(separator: "\n")
+        }
+
+        lines.append("")
+        let rows = visibleEntries.map { entry -> (path: String, size: String, compressed: String, detail: String) in
+            let sizeText =
+                entry.isDirectory
+                ? "dir"
+                : entry.uncompressedBytes.formatted(.byteCount(style: .file))
+            let compText =
+                entry.isDirectory
+                ? "-"
+                : entry.compressedBytes.formatted(.byteCount(style: .file))
+            let ratioText = entry.isDirectory ? "-" : "\(entry.compressionRatioPercent)%"
+            let junkSuffix = entry.isMacOSJunk ? " [junk]" : ""
+            let detail = "\(padLeft(ratioText, to: 4))  \(entry.compressionMethodLabel)\(junkSuffix)"
+            return (path: entry.path, size: sizeText, compressed: compText, detail: detail)
+        }
+        let pathWidth = max("Path".count, rows.map(\.path.count).max() ?? 0)
+        let sizeWidth = max("Size".count, rows.map(\.size.count).max() ?? 0)
+        let compWidth = max("Packed".count, rows.map(\.compressed.count).max() ?? 0)
+
+        let header =
+            "  \(padRight("Path", to: pathWidth))  "
+            + "\(padLeft("Size", to: sizeWidth))  "
+            + "\(padLeft("Packed", to: compWidth))  "
+            + "Save  Method"
+        lines.append(header)
+        for row in rows {
+            let line =
+                "  \(padRight(row.path, to: pathWidth))  "
+                + "\(padLeft(row.size, to: sizeWidth))  "
+                + "\(padLeft(row.compressed, to: compWidth))  "
+                + row.detail
+            lines.append(line)
+        }
+
+        return lines.joined(separator: "\n")
     }
 }
