@@ -6,7 +6,7 @@ import SwiftUI
 public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     case lock, unlock, merge, extract, rotate, compress, ocr, organize
     case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact, compare, fillForm, batchOCR
-    case extractTables
+    case extractTables, outlineEditor
 
     public var id: String { rawValue }
 
@@ -32,6 +32,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .fillForm: "Fill Form"
         case .batchOCR: "Batch Vision OCR"
         case .extractTables: "Extract Tables"
+        case .outlineEditor: "Outline & Chapters"
         }
     }
 
@@ -57,6 +58,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .fillForm: "list.bullet.clipboard.fill"
         case .batchOCR: "text.viewfinder"
         case .extractTables: "tablecells.fill"
+        case .outlineEditor: "list.bullet.indent"
         }
     }
 
@@ -82,6 +84,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .fillForm: .teal
         case .batchOCR: .indigo
         case .extractTables: .teal
+        case .outlineEditor: .purple
         }
     }
 
@@ -107,6 +110,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .fillForm: "Fill interactive PDF form fields and optionally flatten offline"
         case .batchOCR: "Batch-OCR up to 50 images & PDFs with entity extraction and export"
         case .extractTables: "Extract structured tables & invoices from PDFs to CSV, Excel TSV, JSON or Markdown"
+        case .outlineEditor: "Edit PDF bookmarks, auto-detect headings, copy Markdown TOC, or split by chapter"
         }
     }
 
@@ -153,6 +157,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .fillForm: "Pick a PDF with interactive form fields to fill out locally and save a new copy."
         case .batchOCR: "Pick up to 50 images or PDFs to recognize text, extract entities, and export offline."
         case .extractTables: "Pick a PDF with tables or invoices to detect, edit, and export offline."
+        case .outlineEditor: "Pick a PDF to inspect bookmarks, auto-detect headings, or split into chapters offline."
         }
     }
 
@@ -179,6 +184,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .fillForm: "Fill Form"
         case .batchOCR: "Run Batch OCR"
         case .extractTables: "Extract Tables"
+        case .outlineEditor: "Save Outline"
         }
     }
 
@@ -205,6 +211,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .fillForm: "Filled copy ready. The original is unchanged."
         case .batchOCR: "Batch OCR vault ready. The originals are unchanged."
         case .extractTables: "Extracted tables ready. The original is unchanged."
+        case .outlineEditor: "Outline copy ready. The original is unchanged."
         }
     }
 }

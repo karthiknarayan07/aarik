@@ -40,7 +40,7 @@ public struct PDFOverviewView: View {
             case .all:
                 Self.groupedSections.flatMap(\.actions)
             case .inspectOrganize:
-                [.compare, .organize, .compress, .ocr, .batchOCR, .extractTables, .extract]
+                [.compare, .organize, .outlineEditor, .compress, .ocr, .batchOCR, .extractTables, .extract]
             case .combineSplit:
                 [.merge, .split, .rotate]
             case .convert:

@@ -110,6 +110,7 @@ extension PDFAction {
         case .fillForm: "Fill PDF Form"
         case .batchOCR: "Batch Vision OCR"
         case .extractTables: "Extract PDF Tables"
+        case .outlineEditor: "Edit PDF Outline"
         }
     }
 }
