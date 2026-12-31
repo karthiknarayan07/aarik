@@ -16,12 +16,14 @@
         let extraTools: [MacExtraTool]
         @Binding var requestedToolRoute: MacToolRoute?
         let onOpenCommandPalette: (() -> Void)?
+        let homeHeader: (() -> AnyView)?
 
         public init(
             module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
             extraTools: [MacExtraTool] = [],
             requestedToolRoute: Binding<MacToolRoute?> = .constant(nil),
-            onOpenCommandPalette: (() -> Void)? = nil
+            onOpenCommandPalette: (() -> Void)? = nil,
+            homeHeader: (() -> AnyView)? = nil
         ) {
             self.module = module
             self.services = services
@@ -29,6 +31,7 @@
             self.extraTools = extraTools
             self._requestedToolRoute = requestedToolRoute
             self.onOpenCommandPalette = onOpenCommandPalette
+            self.homeHeader = homeHeader
         }
 
         public init(
@@ -117,7 +120,16 @@
 
         @ViewBuilder private var toolPage: some View {
             switch module.selection {
-            case .home: module.homeSummary()
+            case .home:
+                if let homeHeader {
+                    VStack(spacing: 0) {
+                        homeHeader()
+                        Divider()
+                        module.homeSummary()
+                    }
+                } else {
+                    module.homeSummary()
+                }
             case .ask: MacAskView(chat: services.assistantChat)
             case .page(let destination): module.detail(for: destination)
             case nil: module.detail(for: nil)

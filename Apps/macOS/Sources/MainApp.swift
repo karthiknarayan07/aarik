@@ -51,12 +51,8 @@ private struct ViewCommands: Commands {
             .keyboardShortcut("i", modifiers: [.command, .option])
             .disabled(shell.scene.selection == nil || !shell.scene.hasInspector(on: shell.scene.selection))
             Divider()
-            Button("Command Palette…") {
-                if shell.isShowingCommandPalette {
-                    shell.isShowingCommandPalette = false
-                } else {
-                    shell.openCommandPalette()
-                }
+            Button("Quick Launcher…") {
+                shell.toggleQuickLauncher()
             }
             .keyboardShortcut("k", modifiers: .command)
             Button(shell.isDropShelfVisible ? "Hide Drop Shelf" : "Show Drop Shelf") {
@@ -78,6 +74,11 @@ private struct ToolsCommands: Commands {
                     shell.openTool(id: tool.id)
                 }
             }
+            Divider()
+            Button("Workflow Recipes…") {
+                shell.openRecipesStudio()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
         }
     }
 }

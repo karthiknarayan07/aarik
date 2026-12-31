@@ -35,18 +35,26 @@ final class MacShell {
     let fileLab: FileLabWorkspace
     let clipboardGuard: ClipboardGuard
     let folderWatcher: FolderWatcher
+    let toolUsage: ToolUsageStore
+    let recentOutputs: RecentOutputsStore
+    let globalHotkey: GlobalHotkeyManager
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
+    @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
 
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
     /// Whether the ⌘K Command Palette sheet is presented in the main window.
     var isShowingCommandPalette = false
+    /// Whether the visual Workflow Recipes Studio sheet is presented in the main window.
+    var isShowingRecipesStudio = false
     /// Whether the floating always-on-top drop shelf is currently visible.
     var isDropShelfVisible = false
     /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
     var requestedToolRoute: MacToolRoute?
     /// Supported non-media or mixed files dropped onto the menu bar waiting for an action choice.
     var pendingDrop: UniversalDropPartition?
+    /// Files dropped onto the main window Home launchpad waiting for a 1-click action choice.
+    var pendingWindowDrop: UniversalDropPartition?
     /// The main window, owned by `AppDelegate` (see `MainWindowController`).
     @ObservationIgnored weak var mainWindow: NSWindow?
     @ObservationIgnored var openMenuBarPopover: (@MainActor () -> Void)?
@@ -64,6 +72,9 @@ final class MacShell {
     @ObservationIgnored lazy var shrinkVideosAction = makeShrinkVideosAction()
     /// Told when an intent run arrives, so a launch it started stays windowless (set by `AppDelegate`).
     @ObservationIgnored var intentRunHandler: (@MainActor () -> Void)?
+    /// Tracks completed job IDs already recorded into `recentOutputs` during this session.
+    @ObservationIgnored private var recordedJobIDs: Set<UUID> = []
+    @ObservationIgnored private var hasSeededRecordedJobs = false
 
     init(
         directory: URL = MacShell.supportDirectory(), defaults: UserDefaults = .standard,
@@ -85,11 +96,16 @@ final class MacShell {
         self.fileLab = FileLabWorkspace(relaunchGate: services.relaunchGate)
         self.clipboardGuard = ClipboardGuard(pasteboard: SystemClipboardPasteboard(), defaults: defaults)
         self.folderWatcher = FolderWatcher(defaults: defaults)
+        self.toolUsage = ToolUsageStore(defaults: defaults)
+        self.recentOutputs = RecentOutputsStore(defaults: defaults)
+        self.globalHotkey = GlobalHotkeyManager(defaults: defaults)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
         services.observeJobs { [weak self] jobs in
-            self?.menuBarRuns.dropStale(presentJobs: Set(jobs.map(\.id)))
+            guard let self else { return }
+            self.menuBarRuns.dropStale(presentJobs: Set(jobs.map(\.id)))
+            self.recordCompletedJobs(jobs)
         }
         services.observeRunFinished { [weak self] summary in
             guard let self else { return }
@@ -123,9 +139,14 @@ final class MacShell {
         await quickRun.start()
         clipboardGuard.start()
         startAutopilot()
+        globalHotkey.start { [weak self] in
+            self?.toggleQuickLauncher()
+        }
     }
 
     func prepareForTermination() async {
+        globalHotkey.stop()
+        quickLauncher.hide()
         clipboardGuard.stop()
         folderWatcher.stop()
         await convert.prepareForTermination()
@@ -136,6 +157,7 @@ final class MacShell {
     }
 
     func openTool(id: String, page: String? = nil) {
+        toolUsage.recordLaunch(toolID: id, page: page)
         if id == convert.tool.id {
             scene.selection = .page(.localFiles)
             requestedToolRoute = nil
@@ -151,9 +173,42 @@ final class MacShell {
         showMainWindow()
     }
 
+    func toggleQuickLauncher() {
+        quickLauncher.toggle()
+    }
+
     func openCommandPalette() {
+        quickLauncher.show()
+    }
+
+    func openRecipesStudio() {
         showMainWindow()
-        isShowingCommandPalette = true
+        isShowingRecipesStudio = true
+    }
+
+    private func recordCompletedJobs(_ jobs: [Job]) {
+        if !hasSeededRecordedJobs {
+            hasSeededRecordedJobs = true
+            for job in jobs {
+                if case .completed = job.state {
+                    recordedJobIDs.insert(job.id)
+                }
+            }
+            return
+        }
+        for job in jobs {
+            guard case .completed(let outcome) = job.state,
+                outcome.output.isFileURL,
+                recordedJobIDs.insert(job.id).inserted
+            else { continue }
+            recentOutputs.record(
+                toolID: job.toolID,
+                actionTitle: job.displayName,
+                outputs: [outcome.output],
+                inputCount: 1,
+                bytesSaved: max(0, outcome.bytesBefore - outcome.bytesAfter)
+            )
+        }
     }
 
     func openSettings() {

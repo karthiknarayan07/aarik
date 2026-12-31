@@ -104,6 +104,7 @@ private struct GeneralSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            QuickLauncherSettingsSection(hotkey: shell.globalHotkey)
             FinderQuickActionSection()
             QuickRunSettingsSections()
             ClipboardGuardSettingsSection(guardModel: shell.clipboardGuard)
@@ -235,6 +236,34 @@ private struct FolderRow: View {
                 Button("Choose…", action: change)
                     .accessibilityLabel("Choose the \(accessibilityName)")
             }
+        }
+    }
+}
+
+private struct QuickLauncherSettingsSection: View {
+    @Bindable var hotkey: GlobalHotkeyManager
+
+    var body: some View {
+        Section {
+            Picker("Global Shortcut", selection: $hotkey.preset) {
+                ForEach(QuickLauncherHotkeyPreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+            if hotkey.preset != .off {
+                LabeledContent("Status") {
+                    Text(
+                        hotkey.isRegistered
+                            ? "Active — press \(hotkey.preset.title) anywhere"
+                            : "Shortcut unavailable"
+                    )
+                    .foregroundStyle(hotkey.isRegistered ? .secondary : .orange)
+                }
+            }
+        } header: {
+            Text("Quick Launcher")
+        } footer: {
+            Text("Opens the floating Command Palette from any app, even when the main window is closed.")
         }
     }
 }

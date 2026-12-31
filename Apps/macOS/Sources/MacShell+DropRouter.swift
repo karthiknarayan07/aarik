@@ -104,4 +104,60 @@ extension MacShell {
     func clearPendingDrop() {
         pendingDrop = nil
     }
+
+    /// Classifies files dropped onto the main window Home launchpad off the main actor.
+    func handleWindowDrop(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        Task {
+            let partition = await Task.detached(priority: .userInitiated) {
+                UniversalDropClassifier.partition(urls)
+            }.value
+            pendingWindowDrop = partition
+        }
+    }
+
+    func routeWindowDropPDFs(to action: PDFAction) {
+        guard let pending = pendingWindowDrop, !pending.pdfs.isEmpty else { return }
+        pendingWindowDrop = nil
+        toolUsage.recordLaunch(toolID: DocumentTool().id, page: action.id)
+        openPDF(PDFServiceRequest(action: action, urls: pending.pdfs))
+    }
+
+    func routeWindowDropAudio(to action: AudioAction) {
+        guard let pending = pendingWindowDrop, !pending.audioCapable.isEmpty else { return }
+        pendingWindowDrop = nil
+        toolUsage.recordLaunch(toolID: AudioTool().id, page: action.id)
+        audio.receive(urls: pending.audioCapable, action: action)
+        requestedToolRoute = MacToolRoute(toolID: AudioTool().id, page: action.id)
+        showMainWindow()
+    }
+
+    func routeWindowDropToMetadata(action: MetadataAction = .scrub) {
+        guard let pending = pendingWindowDrop else { return }
+        let urls = pending.convertibleMedia + pending.pdfs + pending.audio
+        guard !urls.isEmpty else { return }
+        pendingWindowDrop = nil
+        toolUsage.recordLaunch(toolID: MetadataTool().id, page: action.id)
+        routeToMetadata(urls: urls, action: action)
+    }
+
+    func routeWindowDropToFileLab(action: FileLabAction = .archive) {
+        guard let pending = pendingWindowDrop else { return }
+        let urls = pending.convertibleMedia + pending.pdfs + pending.audio + pending.unsupported
+        guard !urls.isEmpty else { return }
+        pendingWindowDrop = nil
+        toolUsage.recordLaunch(toolID: FileLabTool().id, page: action.id)
+        routeToFileLab(urls: urls, action: action)
+    }
+
+    func runWindowDropMedia() {
+        guard let pending = pendingWindowDrop, !pending.convertibleMedia.isEmpty else { return }
+        pendingWindowDrop = nil
+        toolUsage.recordLaunch(toolID: convert.tool.id)
+        runFromMenuBar(pending.convertibleMedia)
+    }
+
+    func clearPendingWindowDrop() {
+        pendingWindowDrop = nil
+    }
 }

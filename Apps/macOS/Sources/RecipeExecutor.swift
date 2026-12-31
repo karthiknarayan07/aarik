@@ -37,11 +37,25 @@ enum RecipeExecutor {
         guard !inputs.isEmpty, !recipe.steps.isEmpty else {
             throw RecipeExecutionError.emptyInputs
         }
-        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+
+        let scopedOutput = outputDirectory.startAccessingSecurityScopedResource()
+        let scopedInputs = inputs.map { ($0, $0.startAccessingSecurityScopedResource()) }
+        defer {
+            if scopedOutput { outputDirectory.stopAccessingSecurityScopedResource() }
+            for (url, started) in scopedInputs where started {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        try await runOffMain {
+            try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        }
 
         let stageDir = URL.temporaryDirectory.appending(
             path: "recipe-work-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        try await runOffMain {
+            try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        }
         defer { try? FileManager.default.removeItem(at: stageDir) }
 
         var currentFiles = inputs
@@ -60,10 +74,10 @@ enum RecipeExecutor {
                     try Task.checkCancellation()
                     let out = uniqueURL(
                         stem: url.deletingPathExtension().lastPathComponent + " (OCR)", ext: "pdf", in: stageDir)
-                    try await Task.detached(priority: .userInitiated) {
+                    try await runOffMain {
                         try PDFProcessor.run(
                             inputs: [url], output: out, operation: .ocr(.accurate), flattenUnsupported: true)
-                    }.value
+                    }
                     next.append(out)
                 }
                 if !next.isEmpty {
@@ -73,7 +87,7 @@ enum RecipeExecutor {
                 log.append("OCR completed on \(plural(next.count, "PDF"))")
 
             case .compressPDF(let presetName):
-                let preset = PDFCompressionPreset(rawValue: presetName) ?? .balanced
+                let preset = resolvePDFPreset(presetName)
                 let pdfs = currentFiles.filter { $0.pathExtension.lowercased() == "pdf" }
                 var next: [URL] = []
                 for url in pdfs {
@@ -81,12 +95,12 @@ enum RecipeExecutor {
                     let out = uniqueURL(
                         stem: url.deletingPathExtension().lastPathComponent + " (Compressed)", ext: "pdf", in: stageDir)
                     do {
-                        try await Task.detached(priority: .userInitiated) {
+                        try await runOffMain {
                             try PDFProcessor.run(
                                 inputs: [url], output: out,
                                 operation: .compress(PDFCompressOptions(preset: preset, keepSearchableText: true)),
                                 flattenUnsupported: true)
-                        }.value
+                        }
                         next.append(out)
                     } catch PDFError.alreadySmall {
                         next.append(url)
@@ -98,6 +112,40 @@ enum RecipeExecutor {
                 }
                 log.append("Compressed \(plural(next.count, "PDF"))")
 
+            case .mergePDFs:
+                let pdfs = currentFiles.filter { $0.pathExtension.lowercased() == "pdf" }
+                if pdfs.count >= 2 {
+                    let stem = (pdfs.first?.deletingPathExtension().lastPathComponent ?? recipe.name) + " (Merged)"
+                    let out = uniqueURL(stem: stem, ext: "pdf", in: stageDir)
+                    try await runOffMain {
+                        try PDFProcessor.run(
+                            inputs: pdfs, output: out, operation: .merge, flattenUnsupported: true)
+                    }
+                    currentFiles = [out]
+                    didTransformAny = true
+                    log.append("Merged \(plural(pdfs.count, "PDF"))")
+                } else if pdfs.count == 1 {
+                    log.append("Skipped merge (only 1 PDF)")
+                } else {
+                    log.append("Merged 0 PDFs")
+                }
+
+            case .imagesToPDF:
+                let images = currentFiles.filter(isImageURL)
+                if !images.isEmpty {
+                    let stem = (images.first?.deletingPathExtension().lastPathComponent ?? recipe.name) + " (Pack)"
+                    let out = uniqueURL(stem: stem, ext: "pdf", in: stageDir)
+                    try await runOffMain {
+                        try PDFImageConverter.imagesToPDF(
+                            images: images, output: out, pageSize: .fitImage)
+                    }
+                    currentFiles = [out]
+                    didTransformAny = true
+                    log.append("Combined \(plural(images.count, "image")) into PDF")
+                } else {
+                    log.append("Combined 0 images")
+                }
+
             case .stripMetadata:
                 let supported = currentFiles.filter {
                     MetadataTool.supportedExtensions.contains($0.pathExtension.lowercased())
@@ -105,8 +153,10 @@ enum RecipeExecutor {
                 var next: [URL] = []
                 for url in supported {
                     try Task.checkCancellation()
-                    let res = try await MetadataScrubber.scrub(
-                        sourceURL: url, destinationDirectory: stageDir, options: .shareSafe)
+                    let res = try await runOffMain {
+                        try await MetadataScrubber.scrub(
+                            sourceURL: url, destinationDirectory: stageDir, options: .shareSafe)
+                    }
                     next.append(res.outputURL)
                 }
                 if !next.isEmpty {
@@ -129,8 +179,10 @@ enum RecipeExecutor {
                         ext: "mov",
                         in: stageDir)
                     do {
-                        try await VideoDownscaler().downscale(
-                            source: url, output: out, spec: spec, progress: { _ in })
+                        try await runOffMain {
+                            try await VideoDownscaler().downscale(
+                                source: url, output: out, spec: spec, progress: { _ in })
+                        }
                         next.append(out)
                     } catch DownscaleError.sourceAlreadySmall {
                         next.append(url)
@@ -147,13 +199,15 @@ enum RecipeExecutor {
                 var next: [URL] = []
                 for url in audioItems {
                     try Task.checkCancellation()
-                    let doc = try await SystemAudioTranscriber().transcribe(url: url, locale: .current) { _ in }
-                    let rendered = TranscriptExporter.render(doc, as: .markdown)
                     let out = uniqueURL(
                         stem: url.deletingPathExtension().lastPathComponent + " (Transcript)",
                         ext: "md",
                         in: stageDir)
-                    try Data(rendered.utf8).write(to: out)
+                    try await runOffMain {
+                        let doc = try await SystemAudioTranscriber().transcribe(url: url, locale: .current) { _ in }
+                        let rendered = TranscriptExporter.render(doc, as: .markdown)
+                        try Data(rendered.utf8).write(to: out, options: .atomic)
+                    }
                     next.append(out)
                 }
                 if !next.isEmpty {
@@ -162,10 +216,67 @@ enum RecipeExecutor {
                 }
                 log.append("Transcribed \(plural(next.count, "item"))")
 
+            case .convertAudio(let formatName):
+                let format = resolveAudioOutputFormat(formatName)
+                let audioItems = currentFiles.filter(isAudioOrVideoURL)
+                var next: [URL] = []
+                for url in audioItems {
+                    try Task.checkCancellation()
+                    let out = uniqueURL(
+                        stem: url.deletingPathExtension().lastPathComponent + " (\(format.summarySuffix))",
+                        ext: format.pathExtension,
+                        in: stageDir)
+                    try await runOffMain {
+                        try await AudioConverter.convert(
+                            source: url,
+                            output: out,
+                            options: AudioConvertOptions(
+                                format: format,
+                                bitRate: .kbps192,
+                                normalizeLoudness: false))
+                    }
+                    next.append(out)
+                }
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Converted \(plural(next.count, "audio file")) to \(format.summarySuffix)")
+
+            case .normalizeAudio:
+                let audioItems = currentFiles.filter(isAudioOrVideoURL)
+                var next: [URL] = []
+                for url in audioItems {
+                    try Task.checkCancellation()
+                    let format = normalizationFormat(for: url)
+                    let out = uniqueURL(
+                        stem: url.deletingPathExtension().lastPathComponent + " (Normalized)",
+                        ext: format.pathExtension,
+                        in: stageDir)
+                    try await runOffMain {
+                        try await AudioConverter.convert(
+                            source: url,
+                            output: out,
+                            options: AudioConvertOptions(
+                                format: format,
+                                bitRate: .kbps192,
+                                normalizeLoudness: true))
+                    }
+                    next.append(out)
+                }
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Normalized loudness on \(plural(next.count, "audio file"))")
+
             case .createCleanZip:
-                let stem = currentFiles.first?.deletingPathExtension().lastPathComponent ?? recipe.name
+                let zipInputs = currentFiles
+                let stem = zipInputs.first?.deletingPathExtension().lastPathComponent ?? recipe.name
                 let out = uniqueURL(stem: stem, ext: "zip", in: stageDir)
-                try await ArchiveService.createCleanZip(inputs: currentFiles, output: out)
+                try await runOffMain {
+                    try await ArchiveService.createCleanZip(inputs: zipInputs, output: out)
+                }
                 currentFiles = [out]
                 didTransformAny = true
                 log.append("Packed clean ZIP")
@@ -176,16 +287,96 @@ enum RecipeExecutor {
             throw RecipeExecutionError.noMatchingOutputs(recipe.name)
         }
 
-        var published: [URL] = []
-        for file in currentFiles {
-            let final = uniqueURL(
-                stem: file.deletingPathExtension().lastPathComponent,
-                ext: file.pathExtension,
-                in: outputDirectory)
-            try FileManager.default.copyItem(at: file, to: final)
-            published.append(final)
+        let filesToPublish = currentFiles
+        let published = try await runOffMain {
+            var outputs: [URL] = []
+            for file in filesToPublish {
+                let final = try publishAtomically(file, into: outputDirectory)
+                outputs.append(final)
+            }
+            return outputs
         }
         return RunResult(outputURLs: published, log: log)
+    }
+
+    private static func runOffMain<T: Sendable>(
+        _ work: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let worker = Task.detached(priority: .userInitiated) {
+            try await work()
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private static func publishAtomically(_ source: URL, into outputDirectory: URL) throws -> URL {
+        try Task.checkCancellation()
+        let stem = source.deletingPathExtension().lastPathComponent
+        let ext = source.pathExtension
+        let partial = outputDirectory.appending(
+            path: ".\(stem).partial-\(UUID().uuidString)\(ext.isEmpty ? "" : ".\(ext)")")
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try FileManager.default.copyItem(at: source, to: partial)
+
+        var counter = 1
+        while true {
+            try Task.checkCancellation()
+            let name: String
+            if counter == 1 {
+                name = ext.isEmpty ? stem : "\(stem).\(ext)"
+            } else {
+                name = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
+            }
+            let candidate = outputDirectory.appending(path: name)
+            do {
+                try AtomicOutput.moveWithoutReplacing(partial, to: candidate)
+                return candidate
+            } catch let error as POSIXError where error.code == .EEXIST {
+                counter += 1
+            }
+        }
+    }
+
+    private static func resolvePDFPreset(_ presetName: String) -> PDFCompressionPreset {
+        switch presetName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "smallest", "smaller": .smaller
+        case "high": .high
+        default: .balanced
+        }
+    }
+
+    private static func resolveAudioOutputFormat(_ raw: String) -> AudioOutputFormat {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "wav": .wav
+        case "aiff", "aif": .aiff
+        case "alac", "m4aalac", "lossless": .m4aALAC
+        case "m4r", "m4rringtone", "ringtone": .m4rRingtone
+        default: .m4aAAC
+        }
+    }
+
+    private static func normalizationFormat(for source: URL) -> AudioOutputFormat {
+        switch source.pathExtension.lowercased() {
+        case "wav": .wav
+        case "aiff", "aif": .aiff
+        case "flac": .m4aALAC
+        default: .m4aAAC
+        }
+    }
+
+    private static let imageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "webp", "gif",
+    ]
+
+    private static func isImageURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if imageExtensions.contains(ext) { return true }
+        guard let type = UTType(filenameExtension: ext) else { return false }
+        return type.conforms(to: .image)
     }
 
     private static func isVideoURL(_ url: URL) -> Bool {

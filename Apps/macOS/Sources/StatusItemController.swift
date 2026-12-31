@@ -138,7 +138,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         guard let button = item?.button else { return }
         let menu = NSMenu()
         menu.addItem(menuItem("Open Main Window", action: #selector(menuOpenWindow)))
-        menu.addItem(menuItem("Command Palette…", action: #selector(menuCommandPalette), key: "k"))
+        let launcherHint = shell.globalHotkey.preset == .off ? "" : " (\(shell.globalHotkey.preset.title))"
+        menu.addItem(menuItem("Quick Launcher…\(launcherHint)", action: #selector(menuCommandPalette), key: "k"))
         let shelfItem = menuItem("Floating Drop Shelf", action: #selector(menuToggleShelf))
         shelfItem.state = shell.isDropShelfVisible ? .on : .off
         menu.addItem(shelfItem)

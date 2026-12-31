@@ -8,7 +8,6 @@ import FileLabTool
 import MetadataTool
 import PDFTool
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct CommandPaletteItem: Identifiable {
     let id: String
@@ -26,8 +25,6 @@ struct CommandPaletteView: View {
     @Binding var isPresented: Bool
     @State private var query = ""
     @State private var selectedIndex = 0
-    @State private var showingRecipes = false
-    @State private var initialRecipeID: UUID?
     @State private var cachedRecipes: [WorkflowRecipe] = []
     @FocusState private var searchFocused: Bool
 
@@ -83,12 +80,12 @@ struct CommandPaletteView: View {
         }
         list.append(
             CommandPaletteItem(
-                id: "app.recipes", category: "Workflows", title: "Workflow Recipes…",
-                subtitle: "Run chained multi-step pipelines across tools",
+                id: "app.recipes", category: "Workflows", title: "Workflow Recipes Studio…",
+                subtitle: "Run, build, and share multi-step pipelines across tools (⇧⌘R)",
                 systemImage: "flowchart.fill", tint: .purple
             ) {
-                initialRecipeID = nil
-                showingRecipes = true
+                isPresented = false
+                shell.openRecipesStudio()
             })
         list.append(
             CommandPaletteItem(
@@ -121,7 +118,7 @@ struct CommandPaletteView: View {
         list.append(
             CommandPaletteItem(
                 id: "app.settings", category: "App", title: "Settings…",
-                subtitle: "Configure presets, output folders, and Autopilot (⌘,)",
+                subtitle: "Configure presets, global shortcut, output folders, and Autopilot (⌘,)",
                 systemImage: "gearshape.fill", tint: .gray
             ) {
                 isPresented = false
@@ -136,8 +133,8 @@ struct CommandPaletteView: View {
                     title: recipe.name, subtitle: recipe.summary,
                     systemImage: "flowchart", tint: .purple
                 ) {
-                    initialRecipeID = recipe.id
-                    showingRecipes = true
+                    isPresented = false
+                    shell.openRecipesStudio()
                 })
         }
 
@@ -205,23 +202,12 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
-        Group {
-            if showingRecipes {
-                RecipesStudioView(
-                    relaunchGate: shell.services.relaunchGate,
-                    initialRecipeID: initialRecipeID,
-                    onDismiss: { isPresented = false },
-                    onBack: { showingRecipes = false }
-                )
-            } else {
-                paletteContent
+        paletteContent
+            .frame(width: 560, height: 440)
+            .onAppear {
+                cachedRecipes = RecipeStore().allRecipes()
+                searchFocused = true
             }
-        }
-        .frame(width: 560, height: 440)
-        .onAppear {
-            cachedRecipes = RecipeStore().allRecipes()
-            searchFocused = true
-        }
     }
 
     private var paletteContent: some View {
@@ -317,186 +303,5 @@ struct CommandPaletteView: View {
         guard !items.isEmpty else { return }
         let idx = min(max(0, selectedIndex), items.count - 1)
         items[idx].run()
-    }
-}
-
-struct RecipesStudioView: View {
-    let relaunchGate: RelaunchGate?
-    let initialRecipeID: UUID?
-    let onDismiss: @MainActor () -> Void
-    let onBack: @MainActor () -> Void
-
-    @State private var store = RecipeStore()
-    @State private var recipes: [WorkflowRecipe] = []
-    @State private var selectedRecipeID: UUID?
-    @State private var pickedInputs: [URL] = []
-    @State private var isPickingFiles = false
-    @State private var isPickingOutput = false
-    @State private var isRunning = false
-    @State private var statusText: String?
-    @State private var resultURLs: [URL] = []
-    @State private var errorMessage: String?
-    @State private var runTask: Task<Void, Never>?
-
-    private var selectedRecipe: WorkflowRecipe? {
-        recipes.first { $0.id == selectedRecipeID }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button("Back", systemImage: "chevron.left", action: onBack)
-                    .buttonStyle(.borderless)
-                    .disabled(isRunning)
-                Spacer()
-                Text("Workflow Recipes").font(.headline)
-                Spacer()
-                Button("Done") {
-                    runTask?.cancel()
-                    onDismiss()
-                }
-                .buttonStyle(.borderless)
-            }
-            .padding(12)
-
-            Divider()
-
-            List(recipes, selection: $selectedRecipeID) { recipe in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(recipe.name).font(.headline)
-                    Text(recipe.summary).font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        ForEach(recipe.steps) { step in
-                            Label(step.title, systemImage: step.systemImage)
-                                .font(.caption2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(.quaternary.opacity(0.6), in: .capsule)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                if let selectedRecipe {
-                    HStack {
-                        let count = pickedInputs.count
-                        let filesText = count == 1 ? "1 file" : "\(count) files"
-                        Text(
-                            pickedInputs.isEmpty
-                                ? "Choose files to run “\(selectedRecipe.name)”"
-                                : "\(filesText) ready for “\(selectedRecipe.name)”"
-                        )
-                        .font(.callout)
-                        .lineLimit(1)
-                        Spacer()
-                        Button("Choose Files…") { isPickingFiles = true }
-                            .disabled(isRunning)
-                        if isRunning {
-                            Button("Cancel", role: .cancel) {
-                                runTask?.cancel()
-                            }
-                        } else {
-                            Button("Run & Save To…") { isPickingOutput = true }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(pickedInputs.isEmpty)
-                        }
-                    }
-                } else {
-                    Text("Select a recipe above to run it on local files.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                if isRunning {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(statusText ?? "Running recipe…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else if let statusText {
-                    Text(statusText).font(.caption).foregroundStyle(.secondary)
-                }
-                if let errorMessage {
-                    Text(errorMessage).font(.caption).foregroundStyle(.red)
-                }
-                if !resultURLs.isEmpty {
-                    let count = resultURLs.count
-                    let outText = count == 1 ? "1 verified output" : "\(count) verified outputs"
-                    HStack {
-                        Label("Created \(outText).", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption)
-                        Spacer()
-                        Button("Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting(resultURLs)
-                        }
-                        .font(.caption)
-                    }
-                }
-            }
-            .padding(12)
-        }
-        .onAppear {
-            recipes = store.allRecipes()
-            selectedRecipeID = initialRecipeID ?? recipes.first?.id
-        }
-        .onDisappear {
-            runTask?.cancel()
-        }
-        .fileImporter(isPresented: $isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-            res in
-            if case .success(let urls) = res {
-                pickedInputs = urls
-                resultURLs = []
-                errorMessage = nil
-            }
-        }
-        .fileImporter(isPresented: $isPickingOutput, allowedContentTypes: [.folder], allowsMultipleSelection: false) {
-            res in
-            guard case .success(let folders) = res, let folder = folders.first, let recipe = selectedRecipe else {
-                return
-            }
-            runRecipe(recipe, to: folder)
-        }
-    }
-
-    private func runRecipe(_ recipe: WorkflowRecipe, to folder: URL) {
-        isRunning = true
-        errorMessage = nil
-        resultURLs = []
-        statusText = "Starting “\(recipe.name)”…"
-        let inputs = pickedInputs
-        let gate = relaunchGate
-        let token = gate?.beginIndependentWork()
-        runTask = Task {
-            let scopedFolder = folder.startAccessingSecurityScopedResource()
-            let scopedInputs = inputs.map { ($0, $0.startAccessingSecurityScopedResource()) }
-            defer {
-                if scopedFolder { folder.stopAccessingSecurityScopedResource() }
-                for (url, started) in scopedInputs where started {
-                    url.stopAccessingSecurityScopedResource()
-                }
-                if let token { gate?.endIndependentWork(token) }
-            }
-            do {
-                let outcome = try await RecipeExecutor.run(recipe: recipe, inputs: inputs, outputDirectory: folder) {
-                    msg in
-                    Task { @MainActor in statusText = msg }
-                }
-                resultURLs = outcome.outputURLs
-                statusText = outcome.log.joined(separator: " · ")
-                isRunning = false
-            } catch is CancellationError {
-                statusText = "Recipe cancelled."
-                isRunning = false
-            } catch {
-                errorMessage = error.localizedDescription
-                isRunning = false
-            }
-        }
     }
 }

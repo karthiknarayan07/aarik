@@ -52,6 +52,9 @@ struct MenuBarPanel: View {
             }
             toolLauncherGrid
             compactDropStrip
+            if !shell.recentOutputs.entries.isEmpty {
+                recentOutputsSection
+            }
             MenuBarClipboardSection(shell: shell, guardModel: shell.clipboardGuard, close: close)
         }
         .padding(12)
@@ -86,9 +89,13 @@ struct MenuBarPanel: View {
 
             Spacer()
 
-            headerAction(systemImage: "magnifyingglass", label: "Command Palette (⌘K)") {
+            headerAction(systemImage: "magnifyingglass", label: "Quick Launcher (⌘K)") {
                 close()
-                shell.openCommandPalette()
+                shell.toggleQuickLauncher()
+            }
+            headerAction(systemImage: "flowchart", label: "Workflow Recipes (⇧⌘R)") {
+                close()
+                shell.openRecipesStudio()
             }
             headerAction(systemImage: "gearshape", label: "Settings (⌘,)") {
                 close()
@@ -119,6 +126,7 @@ struct MenuBarPanel: View {
         let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
         return LazyVGrid(columns: columns, spacing: 8) {
             ForEach(items) { item in
+                let pinned = shell.toolUsage.isPinned(item.toolID)
                 Button {
                     close()
                     shell.openTool(id: item.toolID)
@@ -131,10 +139,17 @@ struct MenuBarPanel: View {
                             .background(item.tint.gradient, in: .circle)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(item.title)
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
+                            HStack(spacing: 3) {
+                                Text(item.title)
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if pinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 8))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                             Text(item.subtitle)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -149,6 +164,11 @@ struct MenuBarPanel: View {
                     .contentShape(.rect(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Button(pinned ? "Unpin from Front" : "Pin to Front") {
+                        shell.toolUsage.togglePin(toolID: item.toolID)
+                    }
+                }
                 .accessibilityLabel("\(item.title), \(item.subtitle)")
             }
         }
@@ -214,7 +234,8 @@ struct MenuBarPanel: View {
                     tint: .indigo
                 ))
         }
-        return tiles
+        let byID = Dictionary(uniqueKeysWithValues: tiles.map { ($0.toolID, $0) })
+        return shell.toolUsage.orderedToolIDs(from: tiles.map(\.toolID)).compactMap { byID[$0] }
     }
 
     private var compactDropStrip: some View {
@@ -247,6 +268,62 @@ struct MenuBarPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Drop files here")
+    }
+
+    private var recentOutputsSection: some View {
+        let items = Array(shell.recentOutputs.entries.prefix(3))
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Recent Outputs", systemImage: "clock.arrow.circlepath")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") {
+                    shell.recentOutputs.clear()
+                }
+                .font(.caption2)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            ForEach(items) { record in
+                let existing = shell.recentOutputs.existingURLs(for: record)
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(record.actionTitle)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Text(
+                            record.bytesSaved > 0
+                                ? "Saved \(ByteFormat.string(record.bytesSaved))"
+                                : "\(record.outputPaths.count) file(s)"
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if !existing.isEmpty {
+                        Button {
+                            close()
+                            NSWorkspace.shared.activateFileViewerSelecting(existing)
+                        } label: {
+                            Image(systemName: "folder")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Reveal in Finder")
+                        .accessibilityLabel("Reveal \(record.actionTitle) in Finder")
+                    } else {
+                        Text("Moved")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 12))
     }
 
     private var spokenStatus: String {

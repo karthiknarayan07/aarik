@@ -64,10 +64,16 @@ private struct MainWindowContent: View {
             module: shell.scene, services: shell.services, sidebarVisibility: $shell.sidebarVisibility,
             extraTools: extraTools,
             requestedToolRoute: $shell.requestedToolRoute,
-            onOpenCommandPalette: { shell.openCommandPalette() }
+            onOpenCommandPalette: { shell.openCommandPalette() },
+            homeHeader: { AnyView(MacHomeHeaderView(shell: shell)) }
         )
         .sheet(isPresented: $shell.isShowingCommandPalette) {
             CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)
+        }
+        .sheet(isPresented: $shell.isShowingRecipesStudio) {
+            RecipesStudioView(shell: shell) {
+                shell.isShowingRecipesStudio = false
+            }
         }
     }
 }
