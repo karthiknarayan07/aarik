@@ -311,6 +311,8 @@ final class PDFFormFillerViewModel {
 /// Cross-platform offline PDF AcroForm filler screen with grouped page sections, search, flattening, and atomic export.
 public struct PDFFormFillerView: View {
     private let model: PDFFormFillerViewModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImporting = false
     @State private var isExportingCopy = false
     @State private var isDropTargeted = false
@@ -368,44 +370,63 @@ public struct PDFFormFillerView: View {
             contentType: .pdf,
             defaultFilename: model.saveResult?.result.outputURL.deletingPathExtension().lastPathComponent
         ) { result in
-            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
-                model.errorMessage = "The copy could not be saved: \(error.localizedDescription)"
+            switch result {
+            case .success:
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Saved filled PDF",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    model.errorMessage = "The copy could not be saved: \(error.localizedDescription)"
+                }
             }
         }
         .quickLookPreview($previewURL)
+        .onChange(of: model.saveResult) { _, newValue in
+            guard newValue != nil else { return }
+            StudioHaptics.success()
+            studioToast?.show(
+                "Saved filled PDF",
+                systemImage: "checkmark.circle.fill",
+                tint: .green
+            )
+        }
     }
 
     // MARK: Empty State
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text(PDFAction.fillForm.emptyTitle)
-            } icon: {
-                Image(systemName: PDFAction.fillForm.systemImage)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(PDFAction.fillForm.color)
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: PDFAction.fillForm.emptyTitle,
+                    subtitle: PDFAction.fillForm.emptyDetail,
+                    systemImage: PDFAction.fillForm.systemImage,
+                    tint: PDFAction.fillForm.color,
+                    badges: ["AcroForm", "Text", "Checkbox", "Flatten"],
+                    primaryButtonTitle: "Choose PDF…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isImporting = true }
+                )
+                .frame(maxWidth: 620)
+
+                if let errorMessage = model.errorMessage {
+                    PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
+                        .frame(maxWidth: 620)
+                }
             }
-        } description: {
-            VStack(spacing: 8) {
-                Text(PDFAction.fillForm.emptyDetail)
-                #if os(macOS)
-                    Text("You can also drop a PDF here.").font(.footnote)
-                #endif
-            }
-        } actions: {
-            Button("Choose…") { isImporting = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut("o")
-            if let errorMessage = model.errorMessage {
-                PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
-            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private var dropHighlight: some View {
-        if isDropTargeted {
+        if isDropTargeted && model.sourceURL != nil {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(PDFAction.fillForm.color, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
                 .background(PDFAction.fillForm.color.opacity(0.08), in: .rect(cornerRadius: 14))
@@ -779,72 +800,60 @@ public struct PDFFormFillerView: View {
             ? "Flattened copy saved. The original is unchanged."
             : "Filled PDF saved. The original is unchanged."
 
-        return Group {
+        return StudioResultBar(
+            title: saved.result.outputURL.lastPathComponent,
+            subtitle: "\(summary) · \(infoText)",
+            tint: .green
+        ) {
             #if os(macOS)
-                HStack(spacing: 14) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .symbolRenderingMode(.multicolor)
-                        .font(.title2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(saved.result.outputURL.lastPathComponent)
-                            .font(.headline)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("\(summary) · \(infoText)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Reveal in Finder", systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([saved.result.outputURL])
-                    }
-                    .buttonStyle(.borderedProminent)
-                    ShareLink(item: saved.result.outputURL) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.bordered)
-                    Button("Quick Look", systemImage: "eye") {
-                        previewURL = saved.result.outputURL
-                    }
-                    .buttonStyle(.bordered)
-                    Button("Dismiss") { model.dismissResult() }
-                        .buttonStyle(.bordered)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([saved.result.outputURL])
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(item: saved.result.outputURL) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Quick Look", systemImage: "eye") {
+                    previewURL = saved.result.outputURL
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Dismiss") {
+                    model.dismissResult()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             #else
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .symbolRenderingMode(.multicolor)
-                            .font(.title3)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(saved.result.outputURL.lastPathComponent)
-                                .font(.headline)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Text("\(summary) · \(infoText)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        ShareLink(item: saved.result.outputURL) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button("Save…", systemImage: "square.and.arrow.down") {
-                            isExportingCopy = true
-                        }
-                        .buttonStyle(.bordered)
-                        Button("Quick Look", systemImage: "eye") {
-                            previewURL = saved.result.outputURL
-                        }
-                        .buttonStyle(.bordered)
-                        .labelStyle(.iconOnly)
-                        Button("Done") { model.dismissResult() }
-                            .buttonStyle(.bordered)
-                    }
+                ShareLink(item: saved.result.outputURL) {
+                    Label("Share", systemImage: "square.and.arrow.up")
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button("Save…", systemImage: "square.and.arrow.down") {
+                    isExportingCopy = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Quick Look", systemImage: "eye") {
+                    previewURL = saved.result.outputURL
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .labelStyle(.iconOnly)
+
+                Button("Done") {
+                    model.dismissResult()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             #endif
         }
         .accessibilityIdentifier("pdf.formFiller.result")

@@ -511,6 +511,8 @@ public struct BatchVisionOCRView: View {
     private static let previewCharacterLimit = 600
 
     @Bindable private var model: BatchVisionOCRViewModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImportingInputs = false
     @State private var isExportingCombined = false
     @State private var isPickingExportFolder = false
@@ -616,43 +618,55 @@ public struct BatchVisionOCRView: View {
                 }
             }
         }
+        .onChange(of: model.lastExportSummary) { _, newValue in
+            guard let summary = newValue else { return }
+            StudioHaptics.success()
+            let toastTitle =
+                summary.title.hasPrefix("Exported ")
+                ? summary.title
+                : "Exported \(summary.title)"
+            studioToast?.show(
+                toastTitle,
+                systemImage: "checkmark.circle.fill",
+                tint: .green
+            )
+        }
     }
 
     // MARK: Empty State
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("Batch Vision OCR Vault")
-            } icon: {
-                Image(systemName: "doc.text.viewfinder")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Self.accentColor)
-            }
-        } description: {
-            VStack(spacing: 8) {
-                Text(
-                    "Extract searchable text, emails, links, dates, and currency amounts from up to "
-                        + "\(BatchVisionOCRService.maxBatchFiles) images and PDFs completely offline."
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Batch Vision OCR Vault",
+                    subtitle:
+                        "Extract searchable text, emails, links, dates, and currency amounts from up to "
+                        + "\(BatchVisionOCRService.maxBatchFiles) images and PDFs completely offline.",
+                    systemImage: "doc.text.viewfinder",
+                    tint: .indigo,
+                    badges: ["Up to 50 Files", "PDF", "PNG / HEIC", "Entities", "CSV / MD"],
+                    primaryButtonTitle: "Choose Images or PDFs…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isImportingInputs = true }
                 )
-                #if os(macOS)
-                    Text("You can also drop images or PDFs here.").font(.footnote)
-                #endif
-            }
-        } actions: {
-            Button("Choose Images or PDFs…") { isImportingInputs = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut("o")
+                .frame(maxWidth: 640)
                 .accessibilityIdentifier("pdf.batchOCR.chooseEmpty")
-            if let notice = model.notice {
-                PDFNoticeBanner(notice: notice)
+
+                if let notice = model.notice {
+                    PDFNoticeBanner(notice: notice)
+                        .frame(maxWidth: 640)
+                }
             }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private var dropHighlight: some View {
-        if isDropTargeted {
+        if isDropTargeted && (!model.inputURLs.isEmpty || !model.results.isEmpty) {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
                 .background(Self.accentColor.opacity(0.08), in: .rect(cornerRadius: 14))
@@ -843,6 +857,8 @@ public struct BatchVisionOCRView: View {
         let copied = model.copyFeedback == .allMarkdown
         return Button {
             model.copyAll(format: .markdown)
+            StudioHaptics.selection()
+            studioToast?.show("Copied Markdown", systemImage: "doc.on.doc.fill", tint: .green)
         } label: {
             Label(
                 copied ? "Copied Markdown" : "Copy All (Markdown)",
@@ -858,6 +874,8 @@ public struct BatchVisionOCRView: View {
         let copied = model.copyFeedback == .allPlain
         return Button {
             model.copyAll(format: .plainText)
+            StudioHaptics.selection()
+            studioToast?.show("Copied Text", systemImage: "doc.on.doc.fill", tint: .green)
         } label: {
             Label(
                 copied ? "Copied Plain Text" : "Copy All (Plain)",
@@ -995,6 +1013,8 @@ public struct BatchVisionOCRView: View {
                 Spacer(minLength: 8)
                 Button {
                     model.copyDocumentText(result)
+                    StudioHaptics.selection()
+                    studioToast?.show("Copied Text", systemImage: "doc.on.doc.fill", tint: .green)
                 } label: {
                     Label(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
                         .font(.caption)
@@ -1067,6 +1087,8 @@ public struct BatchVisionOCRView: View {
         let copied = model.copyFeedback == .singleEntity(value)
         return Button {
             model.copyEntityValue(value)
+            StudioHaptics.selection()
+            studioToast?.show("Copied Text", systemImage: "doc.on.doc.fill", tint: .green)
         } label: {
             Label(copied ? "Copied" : value, systemImage: copied ? "checkmark" : systemImage)
                 .font(.caption2)
@@ -1110,8 +1132,8 @@ public struct BatchVisionOCRView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
-        .padding(12)
-        .background(Color.green.opacity(0.12), in: .rect(cornerRadius: 12))
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
         .accessibilityIdentifier("pdf.batchOCR.exportSummary")
     }
 

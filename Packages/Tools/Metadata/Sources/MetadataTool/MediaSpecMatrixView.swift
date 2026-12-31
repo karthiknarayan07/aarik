@@ -4,6 +4,8 @@ import SwiftUI
 /// Multi-file side-by-side media & document specification comparison matrix shared across Mac and iPhone.
 struct MediaSpecMatrixView: View {
     @Bindable var model: MetadataToolModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImporting = false
     @State private var isDropTargeted = false
 
@@ -52,15 +54,24 @@ struct MediaSpecMatrixView: View {
     // MARK: - Empty State
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label(model.action.title, systemImage: model.action.systemImage)
-        } description: {
-            Text(model.action.summary)
-        } actions: {
-            Button("Choose Files…") { isImporting = true }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("metadata.specMatrix.chooseFiles")
+        VStack {
+            Spacer(minLength: 16)
+            StudioHeroDropCanvas(
+                title: model.action.title,
+                subtitle: model.action.summary,
+                systemImage: model.action.systemImage,
+                tint: .green,
+                badges: ["Up to 10 Files", "Video", "Image", "PDF", "CSV / MD"],
+                primaryButtonTitle: "Choose Files…",
+                isTargeted: isDropTargeted,
+                onPrimaryAction: { isImporting = true }
+            )
+            .frame(maxWidth: 640)
+            .padding(density.cardPadding)
+            .accessibilityIdentifier("metadata.specMatrix.chooseFiles")
+            Spacer(minLength: 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Populated Workspace
@@ -192,8 +203,8 @@ struct MediaSpecMatrixView: View {
                 }
             }
         }
-        .padding(12)
-        .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 12))
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     private func differencesToggle(for report: MediaSpecMatrixReport) -> some View {
@@ -226,6 +237,8 @@ struct MediaSpecMatrixView: View {
 
         Button {
             model.copySpecMatrix(as: .markdown)
+            StudioHaptics.selection()
+            studioToast?.show("Copied Markdown table", systemImage: "doc.on.doc.fill", tint: .green)
         } label: {
             Label(
                 copiedMarkdown ? "Copied Markdown" : "Copy Markdown",
@@ -240,6 +253,8 @@ struct MediaSpecMatrixView: View {
 
         Button {
             model.copySpecMatrix(as: .csv)
+            StudioHaptics.selection()
+            studioToast?.show("Copied CSV", systemImage: "doc.on.doc.fill", tint: .green)
         } label: {
             Label(
                 copiedCSV ? "Copied CSV" : "Copy CSV",
@@ -382,7 +397,7 @@ struct MediaSpecMatrixView: View {
     // MARK: - Helpers
 
     @ViewBuilder private var dropHighlight: some View {
-        if isDropTargeted {
+        if isDropTargeted && !model.inputURLs.isEmpty {
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(model.action.color, lineWidth: 3)
                 .padding(8)

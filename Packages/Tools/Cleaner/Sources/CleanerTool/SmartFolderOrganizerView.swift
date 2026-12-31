@@ -23,6 +23,7 @@ public final class SmartFolderOrganizerViewModel {
     public private(set) var plan: FolderOrganizePlan?
     public var selectedIDs: Set<UUID> = []
     public private(set) var lastReceipt: FolderOrganizeReceipt?
+    private(set) var lastUndoResult: FolderOrganizeUndoResult?
     public private(set) var isWorking = false
     public private(set) var workingLabel = "Building preview…"
     public private(set) var statusMessage: String?
@@ -77,6 +78,7 @@ public final class SmartFolderOrganizerViewModel {
         folderURL = url
         plan = nil
         selectedIDs = []
+        lastUndoResult = nil
         statusMessage = nil
         error = nil
         return true
@@ -103,6 +105,7 @@ public final class SmartFolderOrganizerViewModel {
         selectedIDs = []
         lastReceipt = nil
         lastReceiptFolderURL = nil
+        lastUndoResult = nil
         statusMessage = nil
         error = nil
         isWorking = false
@@ -211,6 +214,7 @@ public final class SmartFolderOrganizerViewModel {
 
         error = nil
         statusMessage = nil
+        lastUndoResult = nil
         workingLabel = "Organizing files…"
         isWorking = true
 
@@ -264,6 +268,7 @@ public final class SmartFolderOrganizerViewModel {
 
         error = nil
         statusMessage = nil
+        lastUndoResult = nil
         workingLabel = "Undoing last organize…"
         isWorking = true
 
@@ -299,6 +304,7 @@ public final class SmartFolderOrganizerViewModel {
                 guard let self else { return }
                 self.lastReceipt = nil
                 self.lastReceiptFolderURL = nil
+                self.lastUndoResult = undoResult
                 if let refreshedPlan {
                     self.plan = refreshedPlan
                     self.selectedIDs = Set(refreshedPlan.items.filter(\.isSelected).map(\.id))
@@ -353,6 +359,8 @@ private struct OrganizePreviewGroup: Identifiable {
 public struct SmartFolderOrganizerView: View {
     @Bindable private var model: SmartFolderOrganizerViewModel
     private let tint: Color
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isPickingFolder = false
     @State private var isConfirmingOrganize = false
     @State private var isDropTargeted = false
@@ -367,38 +375,29 @@ public struct SmartFolderOrganizerView: View {
     }
 
     public var body: some View {
-        Form {
-            if let receipt = model.lastReceipt, !receipt.movedPairs.isEmpty {
-                undoBannerSection(receipt)
-            }
-
-            folderSection
-            strategySection
-
-            if let message = model.statusMessage {
-                Section {
-                    Label(message, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                }
-            }
-
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                }
-            }
-
-            if let plan = model.plan {
-                summarySection(plan)
-                previewSection(plan)
+        Group {
+            if model.folderURL == nil && model.lastReceipt == nil {
+                emptyState
+            } else {
+                organizerForm
             }
         }
-        .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(tint)
         .safeAreaBar(edge: .bottom) {
-            bottomBar.padding(.horizontal).padding(.vertical, 12)
+            if model.folderURL != nil || model.lastReceipt != nil {
+                bottomBar.padding(.horizontal).padding(.vertical, 12)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let first = urls.first else { return false }
+            let accepted = model.setFolder(first)
+            if accepted {
+                model.buildPreview()
+            }
+            return accepted
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
         }
         #if os(iOS)
             .navigationTitle("Organize Folder")
@@ -447,6 +446,97 @@ public struct SmartFolderOrganizerView: View {
         .onChange(of: model.plan) {
             showAllItems = false
         }
+        .onChange(of: model.lastReceipt) { _, newReceipt in
+            guard let newReceipt, !newReceipt.movedPairs.isEmpty else { return }
+            let count = newReceipt.movedPairs.count
+            let fileWord = count == 1 ? "file" : "files"
+            StudioHaptics.success()
+            studioToast?.show(
+                "Organized \(count) \(fileWord)",
+                systemImage: "checkmark.circle.fill",
+                tint: .green,
+                duration: .seconds(4.0),
+                actionLabel: "Undo",
+                onAction: { model.undoLastOrganize() }
+            )
+        }
+        .onChange(of: model.lastUndoResult) { _, undoResult in
+            guard let undoResult else { return }
+            let count = undoResult.restoredCount
+            let fileWord = count == 1 ? "file" : "files"
+            StudioHaptics.success()
+            studioToast?.show(
+                "Restored \(count) \(fileWord)",
+                systemImage: "arrow.uturn.backward.circle.fill",
+                tint: tint
+            )
+        }
+    }
+
+    // MARK: - Empty State
+
+    private var emptyState: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Organize a Folder Safely",
+                    subtitle:
+                        "Preview moves by category or date before touching any file, "
+                        + "with automatic collision safety and one-click undo.",
+                    systemImage: "folder.badge.gearshape",
+                    tint: tint,
+                    badges: ["Category", "Date YYYY/MM", "Dry-Run", "1-Click Undo"],
+                    primaryButtonTitle: "Choose Folder…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isPickingFolder = true }
+                )
+                .frame(maxWidth: 620)
+
+                if let error = model.error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(12)
+                        .frame(maxWidth: 620, alignment: .leading)
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+                }
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var organizerForm: some View {
+        Form {
+            if let receipt = model.lastReceipt, !receipt.movedPairs.isEmpty {
+                undoBannerSection(receipt)
+            }
+
+            folderSection
+            strategySection
+
+            if let message = model.statusMessage {
+                Section {
+                    Label(message, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
+            }
+
+            if let error = model.error {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if let plan = model.plan {
+                summarySection(plan)
+                previewSection(plan)
+            }
+        }
+        .formStyle(.grouped)
     }
 
     // MARK: - Undo Banner
@@ -557,16 +647,6 @@ public struct SmartFolderOrganizerView: View {
                         )
                     )
             )
-            .dropDestination(for: URL.self) { urls, _ in
-                guard let first = urls.first else { return false }
-                let accepted = model.setFolder(first)
-                if accepted {
-                    model.buildPreview()
-                }
-                return accepted
-            } isTargeted: { targeted in
-                isDropTargeted = targeted
-            }
             .padding(.vertical, 4)
         }
     }
