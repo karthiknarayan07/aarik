@@ -164,6 +164,9 @@ private struct IOSToolsGrid: View {
                         toolCard(for: scene)
                     }
                 }
+                if !shell.recentOutputs.entries.isEmpty {
+                    recentOutputsSection
+                }
             }
             .padding()
         }
@@ -269,6 +272,68 @@ private struct IOSToolsGrid: View {
     private func recentTitle(for entry: ToolLaunchRecord, scene: AnyIOSToolScene) -> String {
         guard let page = entry.page, !page.isEmpty else { return scene.tool.title }
         return "\(scene.tool.title) · \(page.localizedCapitalized)"
+    }
+
+    private var recentOutputsSection: some View {
+        let items = Array(shell.recentOutputs.entries.prefix(4))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Recent Outputs")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") {
+                    shell.recentOutputs.clear()
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 8) {
+                ForEach(items) { record in
+                    let existing = shell.recentOutputs.existingURLs(for: record)
+                    HStack(spacing: 12) {
+                        Image(systemName: existing.isEmpty ? "doc.questionmark" : "doc.fill")
+                            .font(.body)
+                            .foregroundStyle(
+                                existing.isEmpty ? Color.secondary : IOSTint.color(for: record.toolID)
+                            )
+                            .frame(width: 28, height: 28)
+                            .background(
+                                IOSTint.color(for: record.toolID).opacity(0.14), in: .circle
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.actionTitle)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Text(
+                                record.bytesSaved > 0
+                                    ? "Saved \(ByteFormat.string(record.bytesSaved))"
+                                    : "\(record.outputPaths.count) file(s)"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        if let first = existing.first {
+                            ShareLink(items: existing) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.subheadline.weight(.medium))
+                            }
+                            .accessibilityLabel("Share \(first.lastPathComponent)")
+                        } else {
+                            Text("Moved")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.secondary.opacity(0.1), in: .rect(cornerRadius: 14))
+                }
+            }
+        }
     }
 }
 

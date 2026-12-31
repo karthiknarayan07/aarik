@@ -58,21 +58,33 @@ public final class PDFWorkspace {
     let thumbnails = PDFThumbnailCache()
     @ObservationIgnored let coordinator: PDFWorkCoordinator
     @ObservationIgnored let organizerModel: PDFPageOrganizerViewModel
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [PDFAction: PDFToolModel] = [:]
 
-    public init(relaunchGate: RelaunchGate? = nil, defaults: UserDefaults = .standard) {
+    public init(
+        relaunchGate: RelaunchGate? = nil,
+        defaults: UserDefaults = .standard,
+        recentOutputs: RecentOutputsStore? = nil
+    ) {
         self.consent = PDFConsent(defaults: defaults)
         let coordinator = PDFWorkCoordinator(relaunchGate: relaunchGate)
         self.coordinator = coordinator
-        self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator)
+        self.recentOutputs = recentOutputs
+        self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = PDFOutputSession.shared
         build()
     }
 
-    init(coordinator: PDFWorkCoordinator, session: PDFOutputSession, consent: PDFConsent) {
+    init(
+        coordinator: PDFWorkCoordinator,
+        session: PDFOutputSession,
+        consent: PDFConsent,
+        recentOutputs: RecentOutputsStore? = nil
+    ) {
         self.consent = consent
         self.coordinator = coordinator
-        self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator)
+        self.recentOutputs = recentOutputs
+        self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = session
         build()
     }
@@ -82,7 +94,8 @@ public final class PDFWorkspace {
     private func build() {
         for action in PDFAction.allCases {
             models[action] = PDFToolModel(
-                action: action, coordinator: coordinator, session: session, consent: consent, thumbnails: thumbnails)
+                action: action, coordinator: coordinator, session: session, consent: consent, thumbnails: thumbnails,
+                recentOutputs: recentOutputs)
         }
     }
 
@@ -185,19 +198,21 @@ final class PDFToolModel {
     let thumbnails: PDFThumbnailCache
     @ObservationIgnored private let coordinator: PDFWorkCoordinator
     @ObservationIgnored private let session: PDFOutputSession
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var processingID: UUID?
     @ObservationIgnored private var readTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var checkTask: Task<Void, Never>?
 
     init(
         action: PDFAction, coordinator: PDFWorkCoordinator, session: PDFOutputSession, consent: PDFConsent,
-        thumbnails: PDFThumbnailCache
+        thumbnails: PDFThumbnailCache, recentOutputs: RecentOutputsStore? = nil
     ) {
         self.action = action
         self.coordinator = coordinator
         self.session = session
         self.consent = consent
         self.thumbnails = thumbnails
+        self.recentOutputs = recentOutputs
         let sigStore = PDFSignatureStore()
         self.signStrokes = sigStore.loadStrokes()
         self.signTypedText = sigStore.loadTypedSignature()
@@ -851,7 +866,17 @@ final class PDFToolModel {
                 clearSecrets()
                 progress = nil
                 processingID = nil
-                if finished != nil { passwordCheck = .idle }
+                if let finished {
+                    passwordCheck = .idle
+                    let saved = max(0, (finished.originalByteSize ?? 0) - finished.byteSize)
+                    recentOutputs?.record(
+                        toolID: DocumentTool().id,
+                        actionTitle: action.title,
+                        outputs: finished.allURLs,
+                        inputCount: inputs.count,
+                        bytesSaved: saved
+                    )
+                }
             })
         else {
             progress = nil
@@ -987,6 +1012,14 @@ final class PDFToolModel {
                 error = failure
                 progress = nil
                 processingID = nil
+                if let finished {
+                    recentOutputs?.record(
+                        toolID: DocumentTool().id,
+                        actionTitle: currentAction.title,
+                        outputs: finished.allURLs,
+                        inputCount: max(1, imageURLs.count)
+                    )
+                }
             })
         else {
             progress = nil

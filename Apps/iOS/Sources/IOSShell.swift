@@ -25,6 +25,8 @@ final class IOSShell {
     let scenes: [AnyIOSToolScene]
     /// Tracks pinned favorite tools and recently opened tool pages across the Browse launchpad.
     let toolUsage: ToolUsageStore
+    /// Tracks recent output batches across tools so users can quickly share or inspect them.
+    let recentOutputs: RecentOutputsStore
     /// Where a hand-off should land (Convert's Queue); the root view consumes it once it is showing the tabs, so a
     /// cold launch or the onboarding never loses or interrupts it.
     var handoff = HandoffGate()
@@ -34,6 +36,8 @@ final class IOSShell {
     private let widgetSync = WidgetSync()
     @ObservationIgnored private var stagedObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var quickLaunchObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var recordedJobIDs: Set<UUID> = []
+    @ObservationIgnored private var hasSeededRecordedJobs = false
 
     init(
         directory: URL = IOSShell.supportDirectory(),
@@ -57,18 +61,22 @@ final class IOSShell {
         self.services = services
         self.convert = convert
         self.toolUsage = ToolUsageStore(defaults: defaults)
+        let recentOutputs = RecentOutputsStore(defaults: defaults)
+        self.recentOutputs = recentOutputs
         let tools = ToolRegistry.tools(
             for: .iOS,
             from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool(), FileLabTool()])
         let offered = Set(tools.map(\.id))
         self.tools = tools
+        let pdfWorkspace = PDFWorkspace(defaults: defaults, recentOutputs: recentOutputs)
         let audioWorkspace = AudioWorkspace(assistantClient: services.assistantClient)
-        let metadataWorkspace = MetadataWorkspace(assistantClient: services.assistantClient)
+        let metadataWorkspace = MetadataWorkspace(
+            assistantClient: services.assistantClient, recentOutputs: recentOutputs)
         let cleanerWorkspace = CleanerWorkspace()
-        let fileLabWorkspace = FileLabWorkspace()
+        let fileLabWorkspace = FileLabWorkspace(recentOutputs: recentOutputs)
         self.scenes = [
             AnyIOSToolScene(ConvertIOSScene(model: convert)),
-            AnyIOSToolScene(PDFIOSScene()),
+            AnyIOSToolScene(PDFIOSScene(workspace: pdfWorkspace)),
             AnyIOSToolScene(AudioIOSScene(workspace: audioWorkspace)),
             AnyIOSToolScene(MetadataIOSScene(workspace: metadataWorkspace)),
             AnyIOSToolScene(CleanerIOSScene(workspace: cleanerWorkspace)),
@@ -78,6 +86,9 @@ final class IOSShell {
         }
         self.backgroundRun = BackgroundRunCoordinator(services: services)
         self.liveActivity = LiveActivityController(services: services)
+        services.observeJobs { [weak self] jobs in
+            self?.recordCompletedJobs(jobs)
+        }
 
         var host = ConvertHost()
         host.open = { urls in
@@ -114,6 +125,31 @@ final class IOSShell {
         observeQuickLaunchNotifications()
         consumeQuickLaunchRoute()
         pickUpStaged()
+    }
+
+    private func recordCompletedJobs(_ jobs: [Job]) {
+        if !hasSeededRecordedJobs {
+            hasSeededRecordedJobs = true
+            for job in jobs {
+                if case .completed = job.state {
+                    recordedJobIDs.insert(job.id)
+                }
+            }
+            return
+        }
+        for job in jobs {
+            guard case .completed(let outcome) = job.state,
+                outcome.output.isFileURL,
+                recordedJobIDs.insert(job.id).inserted
+            else { continue }
+            recentOutputs.record(
+                toolID: job.toolID,
+                actionTitle: job.displayName,
+                outputs: [outcome.output],
+                inputCount: 1,
+                bytesSaved: max(0, outcome.bytesBefore - outcome.bytesAfter)
+            )
+        }
     }
 
     private func observeStagedHandoffs() {

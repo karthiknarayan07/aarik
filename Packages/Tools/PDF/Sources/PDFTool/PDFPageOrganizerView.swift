@@ -64,12 +64,14 @@ final class PDFPageOrganizerViewModel {
     var errorMessage: String?
 
     @ObservationIgnored private let coordinator: PDFWorkCoordinator
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private let thumbnailCache = PDFOrganizerThumbnailCache()
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var exportTaskID: UUID?
 
-    init(coordinator: PDFWorkCoordinator) {
+    init(coordinator: PDFWorkCoordinator, recentOutputs: RecentOutputsStore? = nil) {
         self.coordinator = coordinator
+        self.recentOutputs = recentOutputs
     }
 
     var selectedPages: [PDFPageSpec] {
@@ -363,6 +365,14 @@ final class PDFPageOrganizerViewModel {
                 self.isExporting = false
                 self.exportKind = nil
                 self.exportProgress = nil
+                if let finished {
+                    self.recentOutputs?.record(
+                        toolID: DocumentTool().id,
+                        actionTitle: finished.kind == .extractSelected ? "Extract PDF Pages" : "Organize PDF Pages",
+                        outputs: [finished.url],
+                        inputCount: 1
+                    )
+                }
                 self.exportTaskID = nil
             })
         else {

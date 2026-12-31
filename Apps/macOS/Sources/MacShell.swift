@@ -88,16 +88,19 @@ final class MacShell {
         self.tools = ToolRegistry.tools(
             for: .macOS,
             from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool(), FileLabTool()])
-        self.pdf = PDFWorkspace(relaunchGate: services.relaunchGate)
+        let recentOutputs = RecentOutputsStore(defaults: defaults)
+        self.recentOutputs = recentOutputs
+        self.pdf = PDFWorkspace(
+            relaunchGate: services.relaunchGate, defaults: defaults, recentOutputs: recentOutputs)
         self.audio = AudioWorkspace(relaunchGate: services.relaunchGate, assistantClient: services.assistantClient)
         self.metadata = MetadataWorkspace(
-            relaunchGate: services.relaunchGate, assistantClient: services.assistantClient)
+            relaunchGate: services.relaunchGate, assistantClient: services.assistantClient,
+            recentOutputs: recentOutputs)
         self.cleaner = CleanerWorkspace(relaunchGate: services.relaunchGate)
-        self.fileLab = FileLabWorkspace(relaunchGate: services.relaunchGate)
+        self.fileLab = FileLabWorkspace(relaunchGate: services.relaunchGate, recentOutputs: recentOutputs)
         self.clipboardGuard = ClipboardGuard(pasteboard: SystemClipboardPasteboard(), defaults: defaults)
         self.folderWatcher = FolderWatcher(defaults: defaults)
         self.toolUsage = ToolUsageStore(defaults: defaults)
-        self.recentOutputs = RecentOutputsStore(defaults: defaults)
         self.globalHotkey = GlobalHotkeyManager(defaults: defaults)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.

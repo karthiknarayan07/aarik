@@ -34,15 +34,18 @@ public final class MetadataWorkspace {
     @ObservationIgnored private let store: MetadataTemporaryStore
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [MetadataAction: MetadataToolModel] = [:]
 
     public init(
         relaunchGate: RelaunchGate? = nil,
-        assistantClient: (any LanguageModelClient)? = nil
+        assistantClient: (any LanguageModelClient)? = nil,
+        recentOutputs: RecentOutputsStore? = nil
     ) {
         self.store = MetadataTemporaryStore()
         self.relaunchGate = relaunchGate
         self.assistantClient = assistantClient
+        self.recentOutputs = recentOutputs
         self.store.sweep()
         build()
     }
@@ -50,11 +53,13 @@ public final class MetadataWorkspace {
     init(
         store: MetadataTemporaryStore,
         relaunchGate: RelaunchGate? = nil,
-        assistantClient: (any LanguageModelClient)? = nil
+        assistantClient: (any LanguageModelClient)? = nil,
+        recentOutputs: RecentOutputsStore? = nil
     ) {
         self.store = store
         self.relaunchGate = relaunchGate
         self.assistantClient = assistantClient
+        self.recentOutputs = recentOutputs
         self.store.sweep()
         build()
     }
@@ -62,7 +67,8 @@ public final class MetadataWorkspace {
     private func build() {
         for action in MetadataAction.allCases {
             models[action] = MetadataToolModel(
-                action: action, store: store, relaunchGate: relaunchGate, assistantClient: assistantClient)
+                action: action, store: store, relaunchGate: relaunchGate, assistantClient: assistantClient,
+                recentOutputs: recentOutputs)
         }
     }
 
@@ -101,6 +107,7 @@ final class MetadataToolModel {
     @ObservationIgnored private let store: MetadataTemporaryStore
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var currentTask: Task<Void, Never>?
 
     private(set) var inputURLs: [URL] = []
@@ -148,12 +155,14 @@ final class MetadataToolModel {
         action: MetadataAction,
         store: MetadataTemporaryStore,
         relaunchGate: RelaunchGate? = nil,
-        assistantClient: (any LanguageModelClient)? = nil
+        assistantClient: (any LanguageModelClient)? = nil,
+        recentOutputs: RecentOutputsStore? = nil
     ) {
         self.action = action
         self.store = store
         self.relaunchGate = relaunchGate
         self.assistantClient = assistantClient
+        self.recentOutputs = recentOutputs
     }
 
     // MARK: - Inputs
@@ -271,6 +280,14 @@ final class MetadataToolModel {
             await MainActor.run {
                 guard let self else { return }
                 self.scrubResults = built
+                if !built.isEmpty {
+                    self.recentOutputs?.record(
+                        toolID: MetadataTool().id,
+                        actionTitle: self.action.title,
+                        outputs: built.map(\.outputURL),
+                        inputCount: built.count
+                    )
+                }
                 if let firstError { self.error = firstError }
                 self.isWorking = false
             }

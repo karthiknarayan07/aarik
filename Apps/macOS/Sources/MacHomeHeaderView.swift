@@ -411,7 +411,7 @@ struct MacHomeHeaderView: View {
                 tint: .green,
                 quickPages: [
                     ("Scrub Metadata", MetadataAction.scrub.id),
-                    ("Batch Rename", MetadataAction.batchRename.id),
+                    ("Batch Rename", MetadataAction.rename.id),
                 ]
             ),
             LaunchpadTile(
@@ -428,12 +428,13 @@ struct MacHomeHeaderView: View {
             LaunchpadTile(
                 toolID: FileLabTool().id,
                 title: "File Lab",
-                subtitle: "ZIP, QR & Checksums",
+                subtitle: "ZIP, QR, Hash & Dev Utils",
                 systemImage: FileLabTool().systemImage,
                 tint: .indigo,
                 quickPages: [
+                    ("Text & Dev Utils", FileLabAction.devUtils.id),
                     ("Clean Archive", FileLabAction.archive.id),
-                    ("QR & Barcodes", FileLabAction.qrCode.id),
+                    ("QR & Barcodes", FileLabAction.qrStudio.id),
                 ]
             ),
         ].filter { tile in shell.tools.contains { $0.id == tile.toolID } }

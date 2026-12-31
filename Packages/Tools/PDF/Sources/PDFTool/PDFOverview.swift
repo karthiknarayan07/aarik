@@ -168,9 +168,11 @@ struct PDFActionRow: View {
 #if os(iOS)
     @MainActor
     public final class PDFIOSScene: IOSToolScene {
-        private let workspace = PDFWorkspace()
+        private let workspace: PDFWorkspace
         private let scanner = PDFScanModel()
-        public init() {}
+        public init(workspace: PDFWorkspace = PDFWorkspace()) {
+            self.workspace = workspace
+        }
         public var tool: any Tool { DocumentTool() }
         @ViewBuilder public func destination(page: String?) -> some View {
             if page == "scan" {
