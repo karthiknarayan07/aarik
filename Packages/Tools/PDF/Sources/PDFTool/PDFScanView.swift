@@ -29,7 +29,9 @@
                 do {
                     let url = try await session.makeOutput(named: "Scan.pdf")
                     output = url
-                    let created = try PDFScanWriter(output: url)
+                    let created = try await Task.detached(priority: .userInitiated) {
+                        try PDFScanWriter(output: url)
+                    }.value
                     writer = created
                     for index in 0..<scan.pageCount {
                         try Task.checkCancellation()
@@ -40,7 +42,9 @@
                     try Task.checkCancellation()
                     try await created.finish()
                     try Task.checkCancellation()
-                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    let size = try await Task.detached(priority: .utility) {
+                        try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    }.value
                     result = PDFResult(url: url, pageCount: scan.pageCount, byteSize: Int64(size))
                 } catch {
                     await writer?.cancel()

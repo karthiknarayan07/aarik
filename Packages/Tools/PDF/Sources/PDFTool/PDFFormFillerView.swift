@@ -95,7 +95,7 @@ final class PDFFormFillerViewModel {
         saveResult = nil
         errorMessage = nil
         sourceURL = url
-        sourceByteSize = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        sourceByteSize = 0
         pageCount = 0
         fields = []
         values = [:]
@@ -199,7 +199,7 @@ final class PDFFormFillerViewModel {
         errorMessage = nil
         isSaving = true
 
-        let target = resolveOutputDirectory(explicit: outputDirectory, source: source)
+        let explicitDirectory = outputDirectory
         let currentValues = values
         let shouldFlatten = flattenOutput
 
@@ -209,19 +209,28 @@ final class PDFFormFillerViewModel {
                 var failure: String?
                 do {
                     let worker = Task.detached(priority: .userInitiated) { () -> PDFFormFillerSavedOutput in
-                        let fillResult = try PDFFormFiller.fillToUniqueOutput(
-                            input: source,
-                            outputDirectory: target.directory,
-                            values: currentValues,
-                            flatten: shouldFlatten
-                        )
-                        let bytes = Int64(
-                            (try? fillResult.outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-                        return PDFFormFillerSavedOutput(
-                            result: fillResult,
-                            byteSize: bytes,
-                            temporaryDirectory: target.temporaryDirectory
-                        )
+                        try Task.checkCancellation()
+                        let target = Self.resolveOutputDirectory(explicit: explicitDirectory, source: source)
+                        do {
+                            let fillResult = try PDFFormFiller.fillToUniqueOutput(
+                                input: source,
+                                outputDirectory: target.directory,
+                                values: currentValues,
+                                flatten: shouldFlatten
+                            )
+                            let bytes = Int64(
+                                (try? fillResult.outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                            return PDFFormFillerSavedOutput(
+                                result: fillResult,
+                                byteSize: bytes,
+                                temporaryDirectory: target.temporaryDirectory
+                            )
+                        } catch {
+                            if let tempDir = target.temporaryDirectory {
+                                try? FileManager.default.removeItem(at: tempDir)
+                            }
+                            throw error
+                        }
                     }
                     finished = try await withTaskCancellationHandler {
                         try await worker.value
@@ -230,17 +239,20 @@ final class PDFFormFillerViewModel {
                     }
                     try Task.checkCancellation()
                 } catch {
+                    if let tempDir = finished?.temporaryDirectory {
+                        await Task.detached(priority: .utility) {
+                            try? FileManager.default.removeItem(at: tempDir)
+                        }.value
+                    }
                     finished = nil
                     failure = error is CancellationError ? "Cancelled." : error.localizedDescription
                 }
 
-                if finished == nil, let tempDir = target.temporaryDirectory {
-                    try? FileManager.default.removeItem(at: tempDir)
-                }
-
                 guard let self else {
                     if let tempDir = finished?.temporaryDirectory {
-                        try? FileManager.default.removeItem(at: tempDir)
+                        await Task.detached(priority: .utility) {
+                            try? FileManager.default.removeItem(at: tempDir)
+                        }.value
                     }
                     return
                 }
@@ -258,9 +270,6 @@ final class PDFFormFillerViewModel {
                 self.saveTaskID = nil
             })
         else {
-            if let tempDir = target.temporaryDirectory {
-                try? FileManager.default.removeItem(at: tempDir)
-            }
             isSaving = false
             errorMessage = "The app is closing."
             return
@@ -288,7 +297,9 @@ final class PDFFormFillerViewModel {
         saveResult = nil
     }
 
-    private func resolveOutputDirectory(explicit: URL?, source: URL) -> (directory: URL, temporaryDirectory: URL?) {
+    private nonisolated static func resolveOutputDirectory(
+        explicit: URL?, source: URL
+    ) -> (directory: URL, temporaryDirectory: URL?) {
         if let explicit { return (explicit, nil) }
         #if os(macOS)
             let parent = source.deletingLastPathComponent()
@@ -303,7 +314,9 @@ final class PDFFormFillerViewModel {
 
     private func clearTemporaryOutput() {
         if let tempDir = saveResult?.temporaryDirectory {
-            try? FileManager.default.removeItem(at: tempDir)
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: tempDir)
+            }
         }
     }
 }

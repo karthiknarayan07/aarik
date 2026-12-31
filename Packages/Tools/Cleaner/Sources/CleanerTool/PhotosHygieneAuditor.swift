@@ -56,95 +56,103 @@ public enum PhotosHygieneAuditor {
         largeVideoMinBytes: Int64 = defaultLargeVideoMinBytes
     ) async throws -> PhotosHygieneReport {
         try Task.checkCancellation()
-        let assets = try await store.mediaAssets()
-        let missingDetails = assets.filter(\.needsResourceDetails).map(\.id)
-        let detailsMap = missingDetails.isEmpty ? [:] : await store.resourceDetails(for: missingDetails)
-
-        var totalBytes: Int64 = 0
-        var largeVideosCount = 0
-        var largeVideosBytes: Int64 = 0
-        var livePhotosCount = 0
-        var livePhotoPairedVideoBytes: Int64 = 0
-        var rawPhotosCount = 0
-        var rawPhotosBytes: Int64 = 0
-        var findings: [PhotosHygieneFinding] = []
-
-        for asset in assets {
+        let worker = Task.detached(priority: .userInitiated) { () async throws -> PhotosHygieneReport in
             try Task.checkCancellation()
-            let detail = detailsMap[asset.id]
-            let fileName = detail?.originalFileName ?? asset.originalFileName
-            let primarySize = detail?.originalByteSize ?? asset.originalByteSize ?? 0
-            let pairedVideoSize = detail?.pairedVideoByteSize ?? asset.pairedVideoByteSize ?? 0
-            let isRAW = detail?.isRAW ?? asset.subtypes.contains(.rawPhoto)
-            let assetTotal = primarySize + pairedVideoSize
-            totalBytes += assetTotal
+            let assets = try await store.mediaAssets()
+            let missingDetails = assets.filter(\.needsResourceDetails).map(\.id)
+            let detailsMap = missingDetails.isEmpty ? [:] : await store.resourceDetails(for: missingDetails)
 
-            if asset.mediaKind == .video {
-                let shortSide = min(asset.pixelSize.width, asset.pixelSize.height)
-                if primarySize >= largeVideoMinBytes || shortSide >= 2160 {
-                    largeVideosCount += 1
-                    largeVideosBytes += primarySize
-                    // Typical 4K -> 1080p or compressed estimate ~60% savings hint.
-                    let hint = Int64(Double(primarySize) * 0.60)
+            var totalBytes: Int64 = 0
+            var largeVideosCount = 0
+            var largeVideosBytes: Int64 = 0
+            var livePhotosCount = 0
+            var livePhotoPairedVideoBytes: Int64 = 0
+            var rawPhotosCount = 0
+            var rawPhotosBytes: Int64 = 0
+            var findings: [PhotosHygieneFinding] = []
+
+            for asset in assets {
+                try Task.checkCancellation()
+                let detail = detailsMap[asset.id]
+                let fileName = detail?.originalFileName ?? asset.originalFileName
+                let primarySize = detail?.originalByteSize ?? asset.originalByteSize ?? 0
+                let pairedVideoSize = detail?.pairedVideoByteSize ?? asset.pairedVideoByteSize ?? 0
+                let isRAW = detail?.isRAW ?? asset.subtypes.contains(.rawPhoto)
+                let assetTotal = primarySize + pairedVideoSize
+                totalBytes += assetTotal
+
+                if asset.mediaKind == .video {
+                    let shortSide = min(asset.pixelSize.width, asset.pixelSize.height)
+                    if primarySize >= largeVideoMinBytes || shortSide >= 2160 {
+                        largeVideosCount += 1
+                        largeVideosBytes += primarySize
+                        // Typical 4K -> 1080p or compressed estimate ~60% savings hint.
+                        let hint = Int64(Double(primarySize) * 0.60)
+                        findings.append(
+                            PhotosHygieneFinding(
+                                id: asset.id,
+                                kind: .large4KVideo,
+                                fileName: fileName.isEmpty ? "Video" : fileName,
+                                totalBytes: primarySize,
+                                reclaimableHintBytes: hint,
+                                pixelWidth: Int(asset.pixelSize.width),
+                                pixelHeight: Int(asset.pixelSize.height),
+                                duration: asset.duration,
+                                creationDate: asset.creationDate
+                            ))
+                    }
+                } else if asset.isLivePhoto, pairedVideoSize > 0 {
+                    livePhotosCount += 1
+                    livePhotoPairedVideoBytes += pairedVideoSize
                     findings.append(
                         PhotosHygieneFinding(
                             id: asset.id,
-                            kind: .large4KVideo,
-                            fileName: fileName.isEmpty ? "Video" : fileName,
-                            totalBytes: primarySize,
-                            reclaimableHintBytes: hint,
+                            kind: .heavyLivePhoto,
+                            fileName: fileName.isEmpty ? "Live Photo" : fileName,
+                            totalBytes: assetTotal,
+                            reclaimableHintBytes: pairedVideoSize,
                             pixelWidth: Int(asset.pixelSize.width),
                             pixelHeight: Int(asset.pixelSize.height),
-                            duration: asset.duration,
+                            duration: 0,
+                            creationDate: asset.creationDate
+                        ))
+                } else if isRAW {
+                    rawPhotosCount += 1
+                    rawPhotosBytes += primarySize
+                    findings.append(
+                        PhotosHygieneFinding(
+                            id: asset.id,
+                            kind: .rawPhoto,
+                            fileName: fileName.isEmpty ? "RAW Photo" : fileName,
+                            totalBytes: primarySize,
+                            reclaimableHintBytes: Int64(Double(primarySize) * 0.70),
+                            pixelWidth: Int(asset.pixelSize.width),
+                            pixelHeight: Int(asset.pixelSize.height),
+                            duration: 0,
                             creationDate: asset.creationDate
                         ))
                 }
-            } else if asset.isLivePhoto, pairedVideoSize > 0 {
-                livePhotosCount += 1
-                livePhotoPairedVideoBytes += pairedVideoSize
-                findings.append(
-                    PhotosHygieneFinding(
-                        id: asset.id,
-                        kind: .heavyLivePhoto,
-                        fileName: fileName.isEmpty ? "Live Photo" : fileName,
-                        totalBytes: assetTotal,
-                        reclaimableHintBytes: pairedVideoSize,
-                        pixelWidth: Int(asset.pixelSize.width),
-                        pixelHeight: Int(asset.pixelSize.height),
-                        duration: 0,
-                        creationDate: asset.creationDate
-                    ))
-            } else if isRAW {
-                rawPhotosCount += 1
-                rawPhotosBytes += primarySize
-                findings.append(
-                    PhotosHygieneFinding(
-                        id: asset.id,
-                        kind: .rawPhoto,
-                        fileName: fileName.isEmpty ? "RAW Photo" : fileName,
-                        totalBytes: primarySize,
-                        reclaimableHintBytes: Int64(Double(primarySize) * 0.70),
-                        pixelWidth: Int(asset.pixelSize.width),
-                        pixelHeight: Int(asset.pixelSize.height),
-                        duration: 0,
-                        creationDate: asset.creationDate
-                    ))
             }
+
+            findings.sort { $0.reclaimableHintBytes > $1.reclaimableHintBytes }
+
+            return PhotosHygieneReport(
+                totalAssetsScanned: assets.count,
+                totalLibraryBytes: totalBytes,
+                largeVideosCount: largeVideosCount,
+                largeVideosBytes: largeVideosBytes,
+                livePhotosCount: livePhotosCount,
+                livePhotoPairedVideoBytes: livePhotoPairedVideoBytes,
+                rawPhotosCount: rawPhotosCount,
+                rawPhotosBytes: rawPhotosBytes,
+                findings: findings
+            )
         }
-
-        findings.sort { $0.reclaimableHintBytes > $1.reclaimableHintBytes }
-
-        return PhotosHygieneReport(
-            totalAssetsScanned: assets.count,
-            totalLibraryBytes: totalBytes,
-            largeVideosCount: largeVideosCount,
-            largeVideosBytes: largeVideosBytes,
-            livePhotosCount: livePhotosCount,
-            livePhotoPairedVideoBytes: livePhotoPairedVideoBytes,
-            rawPhotosCount: rawPhotosCount,
-            rawPhotosBytes: rawPhotosBytes,
-            findings: findings
-        )
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     public static func deleteSelected(ids: [String], store: any PhotoStore) async throws {

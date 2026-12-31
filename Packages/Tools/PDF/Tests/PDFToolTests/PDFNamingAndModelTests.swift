@@ -672,3 +672,58 @@ struct PDFToolModelTests {
         await workspace.cancelAllAndWait()
     }
 }
+
+struct PDFBatchFileExporterTests {
+    @Test func copyFilesIsAtomicCollisionFreeAndHandlesExtensionlessNames() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let srcDir = root.appending(path: "src", directoryHint: .isDirectory)
+        let destDir = root.appending(path: "dest", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        let pdfSource = srcDir.appending(path: "report.pdf")
+        let bareSource = srcDir.appending(path: "manifest")
+        try Data("new-pdf".utf8).write(to: pdfSource)
+        try Data("new-manifest".utf8).write(to: bareSource)
+
+        let existingPDF = destDir.appending(path: "report.pdf")
+        let existingBare = destDir.appending(path: "manifest")
+        try Data("keep-original-pdf".utf8).write(to: existingPDF)
+        try Data("keep-original-manifest".utf8).write(to: existingBare)
+
+        let saved = try await PDFBatchFileExporter.copyFiles([pdfSource, bareSource], to: destDir)
+        #expect(saved.count == 2)
+        #expect(saved[0].lastPathComponent == "report-2.pdf")
+        #expect(saved[1].lastPathComponent == "manifest-2")
+        #expect(try String(contentsOf: existingPDF, encoding: .utf8) == "keep-original-pdf")
+        #expect(try String(contentsOf: existingBare, encoding: .utf8) == "keep-original-manifest")
+        #expect(try String(contentsOf: saved[0], encoding: .utf8) == "new-pdf")
+        #expect(try String(contentsOf: saved[1], encoding: .utf8) == "new-manifest")
+
+        let children = try FileManager.default.contentsOfDirectory(atPath: destDir.path)
+        #expect(!children.contains { $0.contains(".partial-") })
+    }
+
+    @Test func copyFilesRespectsCancellation() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let src = root.appending(path: "input.pdf")
+        let destDir = root.appending(path: "dest", directoryHint: .isDirectory)
+        try Data("pdf-data".utf8).write(to: src)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        let task = Task {
+            try await PDFBatchFileExporter.copyFiles([src], to: destDir)
+        }
+        task.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+        let children = try FileManager.default.contentsOfDirectory(atPath: destDir.path)
+        #expect(!children.contains { $0.contains(".partial-") })
+    }
+}

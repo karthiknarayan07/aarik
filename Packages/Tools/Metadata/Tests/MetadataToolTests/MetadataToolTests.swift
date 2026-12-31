@@ -244,4 +244,57 @@ private func makePDFFixture(at url: URL) throws {
         let plan = await BatchRenamer.plan(urls: [txt], template: "{Date}_{Name}", smartStemOverrides: suggested)
         #expect(plan.first?.proposedName == "2026-11-14_Acme_Invoice_420.txt")
     }
+
+    @Test func exportCopierIsAtomicCollisionFreeAndHandlesExtensionlessNames() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let srcDir = dir.appending(path: "src", directoryHint: .isDirectory)
+        let destDir = dir.appending(path: "dest", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        let imageSource = srcDir.appending(path: "photo_clean.jpg")
+        let bareSource = srcDir.appending(path: "README")
+        try Data("clean-image".utf8).write(to: imageSource)
+        try Data("clean-readme".utf8).write(to: bareSource)
+
+        let existingImage = destDir.appending(path: "photo_clean.jpg")
+        let existingBare = destDir.appending(path: "README")
+        try Data("existing-image".utf8).write(to: existingImage)
+        try Data("existing-readme".utf8).write(to: existingBare)
+
+        let saved = try await MetadataExportCopier.copyFiles([imageSource, bareSource], to: destDir)
+        #expect(saved.count == 2)
+        #expect(saved[0].lastPathComponent == "photo_clean-2.jpg")
+        #expect(saved[1].lastPathComponent == "README-2")
+        #expect(try String(contentsOf: existingImage, encoding: .utf8) == "existing-image")
+        #expect(try String(contentsOf: existingBare, encoding: .utf8) == "existing-readme")
+        #expect(try String(contentsOf: saved[0], encoding: .utf8) == "clean-image")
+        #expect(try String(contentsOf: saved[1], encoding: .utf8) == "clean-readme")
+
+        let children = try FileManager.default.contentsOfDirectory(atPath: destDir.path)
+        #expect(!children.contains { $0.contains(".partial-") })
+    }
+
+    @Test func exportCopierRespectsCancellation() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let src = dir.appending(path: "photo_clean.jpg")
+        let destDir = dir.appending(path: "dest", directoryHint: .isDirectory)
+        try Data("clean-image".utf8).write(to: src)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        let task = Task {
+            try await MetadataExportCopier.copyFiles([src], to: destDir)
+        }
+        task.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+        let children = try FileManager.default.contentsOfDirectory(atPath: destDir.path)
+        #expect(!children.contains { $0.contains(".partial-") })
+    }
 }

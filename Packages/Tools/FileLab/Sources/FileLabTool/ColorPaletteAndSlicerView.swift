@@ -271,7 +271,7 @@ public final class ColorPaletteAndSlicerModel {
                 }
                 guard !Task.isCancelled else {
                     if isTemporary {
-                        try? FileManager.default.removeItem(at: destination)
+                        await FileLabTempCleanup.removeOffMain(destination)
                     }
                     self?.finishCancelled(isTemporary: isTemporary)
                     return
@@ -279,12 +279,12 @@ public final class ColorPaletteAndSlicerModel {
                 self?.finishSliceSuccess(result)
             } catch is CancellationError {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destination)
+                    await FileLabTempCleanup.removeOffMain(destination)
                 }
                 self?.finishCancelled(isTemporary: isTemporary)
             } catch {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destination)
+                    await FileLabTempCleanup.removeOffMain(destination)
                 }
                 self?.finishFailure(error.localizedDescription, isTemporary: isTemporary)
             }
@@ -360,7 +360,7 @@ public final class ColorPaletteAndSlicerModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            FileLabTempCleanup.removeInBackground(dir)
             temporaryExportDir = nil
         }
     }

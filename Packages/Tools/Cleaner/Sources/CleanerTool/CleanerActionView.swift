@@ -523,15 +523,25 @@ private struct AsyncFileThumbnail: View {
         .frame(width: 34, height: 34)
         .clipShape(.rect(cornerRadius: 6))
         .task(id: url) {
-            let loaded = await Task.detached(priority: .utility) { () -> CGImage? in
+            let worker = Task.detached(priority: .utility) { () -> CGImage? in
+                guard !Task.isCancelled else { return nil }
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                guard !Task.isCancelled else { return nil }
                 let options: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: 96,
                 ]
                 return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
-            }.value
+            }
+            let loaded = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
             image = loaded
         }
     }

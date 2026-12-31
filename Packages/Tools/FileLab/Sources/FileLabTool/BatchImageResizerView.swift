@@ -172,7 +172,7 @@ public final class BatchImageResizerModel {
                 }
                 guard !Task.isCancelled else {
                     if isTemporary {
-                        try? FileManager.default.removeItem(at: destination)
+                        await FileLabTempCleanup.removeOffMain(destination)
                     }
                     self?.finishCancelled(isTemporary: isTemporary)
                     return
@@ -184,12 +184,12 @@ public final class BatchImageResizerModel {
                 )
             } catch is CancellationError {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destination)
+                    await FileLabTempCleanup.removeOffMain(destination)
                 }
                 self?.finishCancelled(isTemporary: isTemporary)
             } catch {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destination)
+                    await FileLabTempCleanup.removeOffMain(destination)
                 }
                 self?.finishFailure(error.localizedDescription, isTemporary: isTemporary)
             }
@@ -247,7 +247,7 @@ public final class BatchImageResizerModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            FileLabTempCleanup.removeInBackground(dir)
             temporaryExportDir = nil
         }
     }

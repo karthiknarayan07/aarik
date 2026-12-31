@@ -205,7 +205,7 @@ public final class ArchiveInspectorModel {
                 )
                 guard !Task.isCancelled else {
                     if isTemporary {
-                        try? FileManager.default.removeItem(at: destination)
+                        await FileLabTempCleanup.removeOffMain(destination)
                     }
                     self?.finishExtractCancelled(isTemporary: isTemporary)
                     return
@@ -213,12 +213,12 @@ public final class ArchiveInspectorModel {
                 self?.finishExtractSuccess(result)
             } catch is CancellationError {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destination)
+                    await FileLabTempCleanup.removeOffMain(destination)
                 }
                 self?.finishExtractCancelled(isTemporary: isTemporary)
             } catch {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destination)
+                    await FileLabTempCleanup.removeOffMain(destination)
                 }
                 self?.finishExtractFailure(error.localizedDescription, isTemporary: isTemporary)
             }
@@ -279,7 +279,7 @@ public final class ArchiveInspectorModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            FileLabTempCleanup.removeInBackground(dir)
             temporaryExportDir = nil
         }
     }

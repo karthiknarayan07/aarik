@@ -135,7 +135,7 @@ final class PDFOutlineEditorViewModel {
 
         sourceURL = url
         fileName = url.lastPathComponent
-        sourceByteSize = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        sourceByteSize = 0
         pageCount = 0
         items = []
         lastSavedOutlineURL = nil

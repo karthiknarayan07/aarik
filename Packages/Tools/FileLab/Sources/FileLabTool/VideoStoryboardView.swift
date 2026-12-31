@@ -325,7 +325,7 @@ public final class VideoStoryboardModel {
                 )
                 guard !Task.isCancelled else {
                     if isTemporary {
-                        try? FileManager.default.removeItem(at: destinationDirectory)
+                        await FileLabTempCleanup.removeOffMain(destinationDirectory)
                     }
                     self?.finishExportCancelled(isTemporary: isTemporary)
                     return
@@ -333,12 +333,12 @@ public final class VideoStoryboardModel {
                 self?.finishExportSuccess(result)
             } catch is CancellationError {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destinationDirectory)
+                    await FileLabTempCleanup.removeOffMain(destinationDirectory)
                 }
                 self?.finishExportCancelled(isTemporary: isTemporary)
             } catch {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: destinationDirectory)
+                    await FileLabTempCleanup.removeOffMain(destinationDirectory)
                 }
                 self?.finishExportFailure(error.localizedDescription, isTemporary: isTemporary)
             }
@@ -426,7 +426,7 @@ public final class VideoStoryboardModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            FileLabTempCleanup.removeInBackground(dir)
             temporaryExportDir = nil
         }
     }
@@ -1059,13 +1059,11 @@ public struct VideoStoryboardView: View {
     }
 
     private static func isMovieURL(_ url: URL) -> Bool {
+        if let extType = UTType(filenameExtension: url.pathExtension) {
+            return extType.conforms(to: .movie) || extType.conforms(to: .video)
+        }
         if let contentType = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType,
             contentType.conforms(to: .movie) || contentType.conforms(to: .video)
-        {
-            return true
-        }
-        if let extType = UTType(filenameExtension: url.pathExtension),
-            extType.conforms(to: .movie) || extType.conforms(to: .video)
         {
             return true
         }

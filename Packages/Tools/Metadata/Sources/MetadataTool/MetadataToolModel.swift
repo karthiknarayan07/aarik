@@ -32,6 +32,7 @@ final class MetadataTemporaryStore: Sendable {
 @Observable
 public final class MetadataWorkspace {
     @ObservationIgnored private let store: MetadataTemporaryStore
+    @ObservationIgnored private let startupSweepTask: Task<Void, Never>
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
@@ -42,11 +43,14 @@ public final class MetadataWorkspace {
         assistantClient: (any LanguageModelClient)? = nil,
         recentOutputs: RecentOutputsStore? = nil
     ) {
-        self.store = MetadataTemporaryStore()
+        let tempStore = MetadataTemporaryStore()
+        self.store = tempStore
+        self.startupSweepTask = Task.detached(priority: .utility) {
+            tempStore.sweep()
+        }
         self.relaunchGate = relaunchGate
         self.assistantClient = assistantClient
         self.recentOutputs = recentOutputs
-        self.store.sweep()
         build()
     }
 
@@ -57,17 +61,23 @@ public final class MetadataWorkspace {
         recentOutputs: RecentOutputsStore? = nil
     ) {
         self.store = store
+        self.startupSweepTask = Task.detached(priority: .utility) {
+            store.sweep()
+        }
         self.relaunchGate = relaunchGate
         self.assistantClient = assistantClient
         self.recentOutputs = recentOutputs
-        self.store.sweep()
         build()
     }
 
     private func build() {
         for action in MetadataAction.allCases {
             models[action] = MetadataToolModel(
-                action: action, store: store, relaunchGate: relaunchGate, assistantClient: assistantClient,
+                action: action,
+                store: store,
+                startupSweepTask: startupSweepTask,
+                relaunchGate: relaunchGate,
+                assistantClient: assistantClient,
                 recentOutputs: recentOutputs)
         }
     }
@@ -96,7 +106,11 @@ public final class MetadataWorkspace {
         for model in models.values {
             await model.cancelAndWait()
         }
-        store.sweep()
+        await startupSweepTask.value
+        let tempStore = store
+        await Task.detached(priority: .utility) {
+            tempStore.sweep()
+        }.value
     }
 
     static func isSupported(_ url: URL) -> Bool {
@@ -123,6 +137,7 @@ enum SpecMatrixExportFormat: String, Sendable {
 final class MetadataToolModel {
     let action: MetadataAction
     @ObservationIgnored private let store: MetadataTemporaryStore
+    @ObservationIgnored private let startupSweepTask: Task<Void, Never>?
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
@@ -191,12 +206,14 @@ final class MetadataToolModel {
     init(
         action: MetadataAction,
         store: MetadataTemporaryStore,
+        startupSweepTask: Task<Void, Never>? = nil,
         relaunchGate: RelaunchGate? = nil,
         assistantClient: (any LanguageModelClient)? = nil,
         recentOutputs: RecentOutputsStore? = nil
     ) {
         self.action = action
         self.store = store
+        self.startupSweepTask = startupSweepTask
         self.relaunchGate = relaunchGate
         self.assistantClient = assistantClient
         self.recentOutputs = recentOutputs
@@ -275,8 +292,14 @@ final class MetadataToolModel {
         scrubAuditTask = nil
         exportCopyTask?.cancel()
         exportCopyTask = nil
-        for result in scrubResults {
-            store.removeItem(at: result.outputURL.deletingLastPathComponent())
+        let dirsToRemove = scrubResults.map { $0.outputURL.deletingLastPathComponent() }
+        if !dirsToRemove.isEmpty {
+            let tempStore = store
+            Task.detached(priority: .utility) {
+                for dir in dirsToRemove {
+                    tempStore.removeItem(at: dir)
+                }
+            }
         }
         scrubResults = []
         scrubAuditReport = nil
@@ -372,6 +395,7 @@ final class MetadataToolModel {
         let urls = inputURLs
         let options = scrubOptions
         let store = self.store
+        let sweepTask = self.startupSweepTask
         let gate = relaunchGate
         let token = gate?.beginIndependentWork()
 
@@ -384,13 +408,40 @@ final class MetadataToolModel {
             var built: [MetadataScrubResult] = []
             var firstError: String?
             do {
-                let outputDir = try store.makeOutputDirectory(prefix: "scrubbed")
-                for url in urls {
-                    try Task.checkCancellation()
-                    let result = try await MetadataScrubber.scrub(
-                        sourceURL: url, destinationDirectory: outputDir, options: options)
-                    built.append(result)
+                if let sweepTask {
+                    await sweepTask.value
                 }
+                try Task.checkCancellation()
+                let worker = Task.detached(priority: .userInitiated) {
+                    () async throws -> ([MetadataScrubResult], String?) in
+                    try Task.checkCancellation()
+                    let outputDir = try store.makeOutputDirectory(prefix: "scrubbed")
+                    var results: [MetadataScrubResult] = []
+                    do {
+                        for url in urls {
+                            try Task.checkCancellation()
+                            let result = try await MetadataScrubber.scrub(
+                                sourceURL: url, destinationDirectory: outputDir, options: options)
+                            results.append(result)
+                        }
+                        return (results, nil)
+                    } catch is CancellationError {
+                        store.removeItem(at: outputDir)
+                        throw CancellationError()
+                    } catch {
+                        if results.isEmpty {
+                            store.removeItem(at: outputDir)
+                        }
+                        return (results, error.localizedDescription)
+                    }
+                }
+                let outcome = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                built = outcome.0
+                firstError = outcome.1
             } catch is CancellationError {
                 firstError = nil
             } catch {

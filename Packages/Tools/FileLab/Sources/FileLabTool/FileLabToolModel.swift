@@ -31,7 +31,10 @@ public final class FileLabWorkspace {
         self.photoCollage = PhotoCollageModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.watermarkFrame = BatchImageWatermarkFrameModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.archiveInspector = ArchiveInspectorModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
-        Self.sweepStaleWorkDirs()
+        let launchCutoff = Date()
+        Task.detached(priority: .utility) {
+            await FileLabTempCleanup.sweepStaleWorkDirs(createdBefore: launchCutoff)
+        }
         build()
     }
 
@@ -123,13 +126,41 @@ public final class FileLabWorkspace {
             await model.cancelAndWait()
         }
     }
+}
 
-    private static func sweepStaleWorkDirs() {
-        let root = URL.temporaryDirectory
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+/// Off-main temporary work directory cleanup and stale-folder sweeping for FileLab tools.
+enum FileLabTempCleanup: Sendable {
+    static func removeInBackground(_ url: URL) {
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    @concurrent
+    static func removeOffMain(_ url: URL) async {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    @concurrent
+    static func sweepStaleWorkDirs(
+        in root: URL = URL.temporaryDirectory,
+        createdBefore cutoff: Date
+    ) async {
+        guard
+            let items = try? FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.creationDateKey],
+                options: .skipsHiddenFiles
+            )
         else { return }
-        for item in items where item.lastPathComponent.hasPrefix("filelab-") {
+        for item in items {
+            if Task.isCancelled { return }
+            let name = item.lastPathComponent
+            guard name.hasPrefix("filelab-"), !name.hasPrefix("filelab-tests-") else { continue }
+            guard
+                let created = (try? item.resourceValues(forKeys: [.creationDateKey]).creationDate),
+                created < cutoff
+            else { continue }
             try? FileManager.default.removeItem(at: item)
         }
     }
@@ -247,7 +278,10 @@ final class FileLabToolModel {
         currentTask?.cancel()
         await currentTask?.value
         currentTask = nil
-        cleanupArchiveWorkDir()
+        let dirToRemove = takeArchiveWorkDir()
+        if let dirToRemove {
+            await FileLabTempCleanup.removeOffMain(dirToRemove)
+        }
     }
 
     func generateQR() {
@@ -355,16 +389,26 @@ final class FileLabToolModel {
                 }
             }
             do {
-                try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
-                switch mode {
-                case .cleanZip:
-                    try await ArchiveService.createCleanZip(inputs: inputs, output: dest)
-                case .encryptedVault:
-                    try await ArchiveService.createEncryptedVault(inputs: inputs, passphrase: passphrase, output: dest)
+                let worker = Task.detached(priority: .userInitiated) { () async throws -> Int64? in
+                    try Task.checkCancellation()
+                    try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+                    switch mode {
+                    case .cleanZip:
+                        try await ArchiveService.createCleanZip(inputs: inputs, output: dest)
+                    case .encryptedVault:
+                        try await ArchiveService.createEncryptedVault(
+                            inputs: inputs, passphrase: passphrase, output: dest)
+                    }
+                    try Task.checkCancellation()
+                    return (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
                 }
-                let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+                let size = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
                 guard !Task.isCancelled else {
-                    try? FileManager.default.removeItem(at: workDir)
+                    await FileLabTempCleanup.removeOffMain(workDir)
                     return
                 }
                 self?.archiveOutputURL = dest
@@ -379,11 +423,11 @@ final class FileLabToolModel {
                     inputCount: inputs.count
                 )
             } catch is CancellationError {
-                try? FileManager.default.removeItem(at: workDir)
+                await FileLabTempCleanup.removeOffMain(workDir)
                 self?.isWorking = false
                 self?.statusText = nil
             } catch {
-                try? FileManager.default.removeItem(at: workDir)
+                await FileLabTempCleanup.removeOffMain(workDir)
                 self?.error = error.localizedDescription
                 self?.isWorking = false
                 self?.statusText = nil
@@ -408,23 +452,34 @@ final class FileLabToolModel {
                     Task { @MainActor in gate?.endIndependentWork(token) }
                 }
             }
-            let scopedVault = vaultURL.startAccessingSecurityScopedResource()
-            let scopedOut = outputDirectory.startAccessingSecurityScopedResource()
-            defer {
-                if scopedVault { vaultURL.stopAccessingSecurityScopedResource() }
-                if scopedOut { outputDirectory.stopAccessingSecurityScopedResource() }
-            }
             do {
-                let stem = vaultURL.deletingPathExtension().lastPathComponent
-                var targetDir = outputDirectory.appending(path: "\(stem) (Unlocked)", directoryHint: .isDirectory)
-                var counter = 2
-                while FileManager.default.fileExists(atPath: targetDir.path) {
-                    targetDir = outputDirectory.appending(
-                        path: "\(stem) (Unlocked \(counter))", directoryHint: .isDirectory)
-                    counter += 1
+                let worker = Task.detached(priority: .userInitiated) { () async throws -> URL in
+                    try Task.checkCancellation()
+                    let scopedVault = vaultURL.startAccessingSecurityScopedResource()
+                    let scopedOut = outputDirectory.startAccessingSecurityScopedResource()
+                    defer {
+                        if scopedVault { vaultURL.stopAccessingSecurityScopedResource() }
+                        if scopedOut { outputDirectory.stopAccessingSecurityScopedResource() }
+                    }
+                    let stem = vaultURL.deletingPathExtension().lastPathComponent
+                    var targetDir = outputDirectory.appending(
+                        path: "\(stem) (Unlocked)", directoryHint: .isDirectory)
+                    var counter = 2
+                    while FileManager.default.fileExists(atPath: targetDir.path) {
+                        try Task.checkCancellation()
+                        targetDir = outputDirectory.appending(
+                            path: "\(stem) (Unlocked \(counter))", directoryHint: .isDirectory)
+                        counter += 1
+                    }
+                    try await ArchiveService.extractEncryptedVault(
+                        archiveURL: vaultURL, passphrase: passphrase, outputDirectory: targetDir)
+                    return targetDir
                 }
-                try await ArchiveService.extractEncryptedVault(
-                    archiveURL: vaultURL, passphrase: passphrase, outputDirectory: targetDir)
+                let targetDir = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
                 guard !Task.isCancelled else { return }
                 self?.decryptedOutputDirectory = targetDir
                 self?.decryptPassword = ""
@@ -451,12 +506,17 @@ final class FileLabToolModel {
         await currentTask?.value
     }
 
-    private func cleanupArchiveWorkDir() {
+    private func takeArchiveWorkDir() -> URL? {
         if let dir = archiveWorkDir {
-            try? FileManager.default.removeItem(at: dir)
             archiveWorkDir = nil
-        } else if let old = archiveOutputURL {
-            try? FileManager.default.removeItem(at: old.deletingLastPathComponent())
+            return dir
+        }
+        return archiveOutputURL?.deletingLastPathComponent()
+    }
+
+    private func cleanupArchiveWorkDir() {
+        if let dir = takeArchiveWorkDir() {
+            FileLabTempCleanup.removeInBackground(dir)
         }
     }
 }

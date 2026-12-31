@@ -114,7 +114,7 @@ final class PDFPageOrganizerViewModel {
         exportResult = nil
         errorMessage = nil
         sourceURL = url
-        sourceByteSize = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        sourceByteSize = 0
         originalPageCount = 0
         pages = []
         selectedIDs = []
@@ -326,8 +326,7 @@ final class PDFPageOrganizerViewModel {
         exportKind = kind
         exportProgress = PDFProgress(completed: 0, total: specs.count)
 
-        let target: (directory: URL, temporaryDirectory: URL?) = resolveOutputDirectory(
-            explicit: outputDirectory, source: source)
+        let explicitDirectory = outputDirectory
         let suffix = kind.fileNameSuffix
         let report: @Sendable (PDFProgress) -> Void = { [weak self] value in
             Task { @MainActor [weak self] in
@@ -341,19 +340,28 @@ final class PDFPageOrganizerViewModel {
                 var failure: String?
                 do {
                     let worker = Task.detached(priority: .userInitiated) { () -> PDFOrganizerExportResult in
-                        let outputURL = try PDFPageOrganizer.buildOrganizedPDF(
-                            source: source,
-                            pages: specs,
-                            outputDirectory: target.directory,
-                            fileNameSuffix: suffix,
-                            progress: report)
-                        let bytes = Int64((try? outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-                        return PDFOrganizerExportResult(
-                            url: outputURL,
-                            pageCount: specs.count,
-                            byteSize: bytes,
-                            kind: kind,
-                            temporaryDirectory: target.temporaryDirectory)
+                        try Task.checkCancellation()
+                        let target = Self.resolveOutputDirectory(explicit: explicitDirectory, source: source)
+                        do {
+                            let outputURL = try PDFPageOrganizer.buildOrganizedPDF(
+                                source: source,
+                                pages: specs,
+                                outputDirectory: target.directory,
+                                fileNameSuffix: suffix,
+                                progress: report)
+                            let bytes = Int64((try? outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                            return PDFOrganizerExportResult(
+                                url: outputURL,
+                                pageCount: specs.count,
+                                byteSize: bytes,
+                                kind: kind,
+                                temporaryDirectory: target.temporaryDirectory)
+                        } catch {
+                            if let tempDir = target.temporaryDirectory {
+                                try? FileManager.default.removeItem(at: tempDir)
+                            }
+                            throw error
+                        }
                     }
                     finished = try await withTaskCancellationHandler {
                         try await worker.value
@@ -362,17 +370,20 @@ final class PDFPageOrganizerViewModel {
                     }
                     try Task.checkCancellation()
                 } catch {
+                    if let tempDir = finished?.temporaryDirectory {
+                        await Task.detached(priority: .utility) {
+                            try? FileManager.default.removeItem(at: tempDir)
+                        }.value
+                    }
                     finished = nil
                     failure = error is CancellationError ? "Cancelled." : error.localizedDescription
                 }
 
-                if finished == nil, let tempDir = target.temporaryDirectory {
-                    try? FileManager.default.removeItem(at: tempDir)
-                }
-
                 guard let self else {
                     if let tempDir = finished?.temporaryDirectory {
-                        try? FileManager.default.removeItem(at: tempDir)
+                        await Task.detached(priority: .utility) {
+                            try? FileManager.default.removeItem(at: tempDir)
+                        }.value
                     }
                     return
                 }
@@ -392,9 +403,6 @@ final class PDFPageOrganizerViewModel {
                 self.exportTaskID = nil
             })
         else {
-            if let tempDir = target.temporaryDirectory {
-                try? FileManager.default.removeItem(at: tempDir)
-            }
             isExporting = false
             exportKind = nil
             exportProgress = nil
@@ -411,7 +419,9 @@ final class PDFPageOrganizerViewModel {
         }
     }
 
-    private func resolveOutputDirectory(explicit: URL?, source: URL) -> (URL, URL?) {
+    private nonisolated static func resolveOutputDirectory(
+        explicit: URL?, source: URL
+    ) -> (directory: URL, temporaryDirectory: URL?) {
         if let explicit { return (explicit, nil) }
         #if os(macOS)
             let parent = source.deletingLastPathComponent()
@@ -426,7 +436,9 @@ final class PDFPageOrganizerViewModel {
 
     private func clearTemporaryExport() {
         if let tempDir = exportResult?.temporaryDirectory {
-            try? FileManager.default.removeItem(at: tempDir)
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: tempDir)
+            }
         }
     }
 }

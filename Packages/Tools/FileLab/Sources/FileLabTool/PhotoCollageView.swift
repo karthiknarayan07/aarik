@@ -387,24 +387,26 @@ public final class PhotoCollageModel {
                 )
                 guard !Task.isCancelled else {
                     if isTemporary {
-                        try? FileManager.default.removeItem(at: directory)
+                        await FileLabTempCleanup.removeOffMain(directory)
                     }
                     self?.finishExportCancelled(isTemporary: isTemporary)
                     return
                 }
-                let bytes = (try? savedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                let bytes = await Task.detached(priority: .utility) { () -> Int64 in
+                    (try? savedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                }.value
                 self?.finishExportSuccess(
                     ExportOutcome(url: savedURL, bytes: bytes),
                     inputCount: urls.count
                 )
             } catch is CancellationError {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: directory)
+                    await FileLabTempCleanup.removeOffMain(directory)
                 }
                 self?.finishExportCancelled(isTemporary: isTemporary)
             } catch {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: directory)
+                    await FileLabTempCleanup.removeOffMain(directory)
                 }
                 self?.finishExportFailure(error.localizedDescription, isTemporary: isTemporary)
             }
@@ -449,7 +451,7 @@ public final class PhotoCollageModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            FileLabTempCleanup.removeInBackground(dir)
             temporaryExportDir = nil
         }
     }

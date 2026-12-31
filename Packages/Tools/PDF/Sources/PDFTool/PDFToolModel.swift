@@ -252,6 +252,7 @@ final class PDFToolModel {
     @ObservationIgnored private var processingID: UUID?
     @ObservationIgnored private var readTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var checkTask: Task<Void, Never>?
+    @ObservationIgnored private var signatureLoadTask: Task<Void, Never>?
 
     init(
         action: PDFAction, coordinator: PDFWorkCoordinator, session: PDFOutputSession, consent: PDFConsent,
@@ -263,9 +264,22 @@ final class PDFToolModel {
         self.consent = consent
         self.thumbnails = thumbnails
         self.recentOutputs = recentOutputs
-        let sigStore = PDFSignatureStore()
-        self.signStrokes = sigStore.loadStrokes()
-        self.signTypedText = sigStore.loadTypedSignature()
+        if action == .sign {
+            signatureLoadTask = Task { [weak self] in
+                let loaded = await Task.detached(priority: .utility) { () -> ([[PDFNormalizedPoint]], String) in
+                    let sigStore = PDFSignatureStore()
+                    return (sigStore.loadStrokes(), sigStore.loadTypedSignature())
+                }.value
+                guard !Task.isCancelled, let self else { return }
+                if self.signStrokes.isEmpty {
+                    self.signStrokes = loaded.0
+                }
+                if self.signTypedText.isEmpty {
+                    self.signTypedText = loaded.1
+                }
+                self.signatureLoadTask = nil
+            }
+        }
     }
 
     var isWorking: Bool { processingID != nil }
@@ -374,9 +388,13 @@ final class PDFToolModel {
     }
 
     func saveLocalSignature() {
-        let store = PDFSignatureStore()
-        store.saveStrokes(signStrokes)
-        store.saveTypedSignature(signTypedText)
+        let strokes = signStrokes
+        let typed = signTypedText
+        Task.detached(priority: .utility) {
+            let store = PDFSignatureStore()
+            store.saveStrokes(strokes)
+            store.saveTypedSignature(typed)
+        }
     }
 
     func clearSignatureCanvas() {
@@ -762,6 +780,8 @@ final class PDFToolModel {
         for task in readTasks.values { task.cancel() }
         readTasks = [:]
         checkTask?.cancel()
+        signatureLoadTask?.cancel()
+        signatureLoadTask = nil
     }
 
     /// Removes the finished copy from disk and from the screen.
@@ -769,7 +789,9 @@ final class PDFToolModel {
         guard let old = result else { return }
         result = nil
         if let batchDir = old.batchDirectory {
-            try? FileManager.default.removeItem(at: batchDir)
+            await Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: batchDir)
+            }.value
         }
         await session.discard(old.url)
     }
@@ -782,7 +804,9 @@ final class PDFToolModel {
         result = nil
         if let old {
             if let batchDir = old.batchDirectory {
-                try? FileManager.default.removeItem(at: batchDir)
+                Task.detached(priority: .utility) {
+                    try? FileManager.default.removeItem(at: batchDir)
+                }
             }
             let session = session
             Task { await session.discard(old.url) }
@@ -1049,12 +1073,18 @@ final class PDFToolModel {
 
                 if finished == nil {
                     if let singleOutput { await session.discard(singleOutput) }
-                    if let batchDir { try? FileManager.default.removeItem(at: batchDir) }
+                    if let batchDir {
+                        await Task.detached(priority: .utility) {
+                            try? FileManager.default.removeItem(at: batchDir)
+                        }.value
+                    }
                 }
                 guard let self else {
                     if let finished {
                         if let batchDir = finished.batchDirectory {
-                            try? FileManager.default.removeItem(at: batchDir)
+                            await Task.detached(priority: .utility) {
+                                try? FileManager.default.removeItem(at: batchDir)
+                            }.value
                         } else {
                             await session.discard(finished.url)
                         }

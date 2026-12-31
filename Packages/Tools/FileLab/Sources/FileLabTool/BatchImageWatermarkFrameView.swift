@@ -385,7 +385,7 @@ public final class BatchImageWatermarkFrameModel {
                 )
                 guard !Task.isCancelled else {
                     if isTemporary {
-                        try? FileManager.default.removeItem(at: directory)
+                        await FileLabTempCleanup.removeOffMain(directory)
                     }
                     self?.finishExportCancelled(isTemporary: isTemporary)
                     return
@@ -393,12 +393,12 @@ public final class BatchImageWatermarkFrameModel {
                 self?.finishExportSuccess(result, inputCount: urls.count)
             } catch is CancellationError {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: directory)
+                    await FileLabTempCleanup.removeOffMain(directory)
                 }
                 self?.finishExportCancelled(isTemporary: isTemporary)
             } catch {
                 if isTemporary {
-                    try? FileManager.default.removeItem(at: directory)
+                    await FileLabTempCleanup.removeOffMain(directory)
                 }
                 self?.finishExportFailure(error.localizedDescription, isTemporary: isTemporary)
             }
@@ -446,7 +446,7 @@ public final class BatchImageWatermarkFrameModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            FileLabTempCleanup.removeInBackground(dir)
             temporaryExportDir = nil
         }
     }

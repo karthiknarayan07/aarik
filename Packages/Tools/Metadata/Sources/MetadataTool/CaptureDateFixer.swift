@@ -59,25 +59,38 @@ public struct CaptureDateUndoReceipt: Equatable, Sendable {
 public enum CaptureDateFixer {
     /// Reads capture dates for all supplied URLs and builds a live preview of proposed changes.
     public static func preview(urls: [URL], mode: DateFixMode) async -> [CaptureDatePreview] {
-        var results: [CaptureDatePreview] = []
-        for url in urls {
-            let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-            let fileCreated = values?.creationDate
-            let (origin, detected) = await detectCaptureDate(of: url, fallbackFileDate: fileCreated)
-            let proposed: Date =
-                switch mode {
-                case .syncFileDatesToCapture: detected
-                case .shift(let seconds): detected.addingTimeInterval(seconds)
-                }
-            results.append(
-                CaptureDatePreview(
-                    url: url,
-                    origin: origin,
-                    currentFileDate: fileCreated,
-                    detectedCaptureDate: detected,
-                    proposedDate: proposed))
+        guard !urls.isEmpty else { return [] }
+        let worker = Task.detached(priority: .userInitiated) { () -> [CaptureDatePreview] in
+            var results: [CaptureDatePreview] = []
+            results.reserveCapacity(urls.count)
+            for url in urls {
+                if Task.isCancelled { return [] }
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+                let fileCreated = values?.creationDate
+                let (origin, detected) = await detectCaptureDate(of: url, fallbackFileDate: fileCreated)
+                if Task.isCancelled { return [] }
+                let proposed: Date =
+                    switch mode {
+                    case .syncFileDatesToCapture: detected
+                    case .shift(let seconds): detected.addingTimeInterval(seconds)
+                    }
+                results.append(
+                    CaptureDatePreview(
+                        url: url,
+                        origin: origin,
+                        currentFileDate: fileCreated,
+                        detectedCaptureDate: detected,
+                        proposedDate: proposed))
+            }
+            return results
         }
-        return results
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     /// Applies the previewed timestamps to the files' filesystem metadata and returns an Undo receipt.

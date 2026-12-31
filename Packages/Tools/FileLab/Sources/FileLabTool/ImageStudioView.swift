@@ -155,8 +155,18 @@ public final class ImageStudioModel {
             }
             error = "Clipboard does not contain an image."
         #elseif canImport(UIKit)
-            if let image = UIPasteboard.general.image, let png = image.pngData() {
-                loadImage(from: png, suggestedName: "Clipboard")
+            let pasteboard = UIPasteboard.general
+            for type in [UTType.png, UTType.jpeg, UTType.heic] {
+                if let data = pasteboard.data(forPasteboardType: type.identifier), !data.isEmpty {
+                    loadImage(from: data, suggestedName: "Clipboard")
+                    return
+                }
+            }
+            if let image = pasteboard.image, let cgImage = image.cgImage {
+                loadTask?.cancel()
+                renderTask?.cancel()
+                lastSavedURL = nil
+                applyLoadedImage(cgImage, name: "Clipboard")
                 return
             }
             error = "Clipboard does not contain an image."

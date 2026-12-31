@@ -1,4 +1,6 @@
 import AppCore
+import Foundation
+import MediaEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -993,31 +995,74 @@ struct PDFActionContent: View {
     private func copyBatchFiles(_ files: [URL], to folder: URL) {
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) {
-                    let accessed = folder.startAccessingSecurityScopedResource()
-                    defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-                    for file in files {
-                        var dest = folder.appending(path: file.lastPathComponent)
-                        var counter = 2
-                        while FileManager.default.fileExists(atPath: dest.path) {
-                            let stem = file.deletingPathExtension().lastPathComponent
-                            let ext = file.pathExtension
-                            dest = folder.appending(path: "\(stem)-\(counter).\(ext)")
-                            counter += 1
-                        }
-                        try FileManager.default.copyItem(at: file, to: dest)
-                    }
-                }.value
-                let fileWord = files.count == 1 ? "file" : "files"
+                let saved = try await PDFBatchFileExporter.copyFiles(files, to: folder)
+                let fileWord = saved.count == 1 ? "file" : "files"
                 StudioHaptics.success()
                 studioToast?.show(
-                    "Saved \(files.count) \(fileWord) to \(folder.lastPathComponent)",
+                    "Saved \(saved.count) \(fileWord) to \(folder.lastPathComponent)",
                     systemImage: "checkmark.circle.fill",
                     tint: .green
                 )
+            } catch is CancellationError {
+                return
             } catch {
                 model.error = "Could not save all files: \(error.localizedDescription)"
             }
         }
+    }
+}
+
+/// Copies finished PDF batch outputs into a user-selected folder off `@MainActor` using hidden sibling partials and
+/// `AtomicOutput.moveWithoutReplacing`, so existing files are never overwritten and partial copies are never exposed.
+enum PDFBatchFileExporter: Sendable {
+    private static let maxCollisionAttempts = 10_000
+
+    @concurrent
+    static func copyFiles(_ files: [URL], to folder: URL) async throws -> [URL] {
+        try Task.checkCancellation()
+        let folderAccessed = folder.startAccessingSecurityScopedResource()
+        defer { if folderAccessed { folder.stopAccessingSecurityScopedResource() } }
+
+        var written: [URL] = []
+        written.reserveCapacity(files.count)
+        for file in files {
+            try Task.checkCancellation()
+            let saved = try copyOneFileAtomically(file, to: folder)
+            written.append(saved)
+        }
+        return written
+    }
+
+    private static func copyOneFileAtomically(_ file: URL, to folder: URL) throws -> URL {
+        let fileAccessed = file.startAccessingSecurityScopedResource()
+        defer { if fileAccessed { file.stopAccessingSecurityScopedResource() } }
+
+        let fileName = file.lastPathComponent
+        let stem = file.deletingPathExtension().lastPathComponent
+        let ext = file.pathExtension
+        let partialURL = folder.appending(path: ".\(fileName).partial-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: partialURL) }
+
+        try FileManager.default.copyItem(at: file, to: partialURL)
+
+        for suffix in 1...maxCollisionAttempts {
+            try Task.checkCancellation()
+            let candidateName: String
+            if suffix == 1 {
+                candidateName = fileName
+            } else if ext.isEmpty {
+                candidateName = "\(stem)-\(suffix)"
+            } else {
+                candidateName = "\(stem)-\(suffix).\(ext)"
+            }
+            let candidateURL = folder.appending(path: candidateName)
+            do {
+                try AtomicOutput.moveWithoutReplacing(partialURL, to: candidateURL)
+                return candidateURL
+            } catch let error as POSIXError where error.code == .EEXIST {
+                continue
+            }
+        }
+        throw POSIXError(.EEXIST)
     }
 }

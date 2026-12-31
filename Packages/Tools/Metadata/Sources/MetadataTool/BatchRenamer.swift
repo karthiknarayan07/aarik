@@ -103,87 +103,98 @@ public enum BatchRenamer {
         smartStemOverrides: [String: String] = [:]
     ) async -> [RenamePlanItem] {
         guard !urls.isEmpty else { return [] }
-        let width = max(3, String(startingCounter + urls.count).count)
+        let worker = Task.detached(priority: .userInitiated) { () -> [RenamePlanItem] in
+            let width = max(3, String(startingCounter + urls.count).count)
 
-        // Precompute existing sibling paths on disk so proposed names never collide with untouched files.
-        let directories = Set(urls.map { $0.deletingLastPathComponent().standardizedFileURL })
-        var occupiedByDirectory: [URL: Set<String>] = [:]
-        let originalStandardizedSet = Set(urls.map { $0.standardizedFileURL.path })
+            // Precompute existing sibling paths on disk so proposed names never collide with untouched files.
+            let directories = Set(urls.map { $0.deletingLastPathComponent().standardizedFileURL })
+            var occupiedByDirectory: [URL: Set<String>] = [:]
+            let originalStandardizedSet = Set(urls.map { $0.standardizedFileURL.path })
 
-        for dir in directories {
-            let children =
-                (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil))
-                ?? []
-            // Exclude the files currently being renamed as a batch because swaps (`a->b`, `b->a`) are handled atomically.
-            let untouched =
-                children
-                .map { $0.standardizedFileURL }
-                .filter { !originalStandardizedSet.contains($0.path) }
-                .map { $0.lastPathComponent.lowercased() }
-            occupiedByDirectory[dir] = Set(untouched)
-        }
-
-        var items: [RenamePlanItem] = []
-
-        for (index, url) in urls.enumerated() {
-            let dir = url.deletingLastPathComponent().standardizedFileURL
-            let ext = url.pathExtension
-            let originalStem = url.deletingPathExtension().lastPathComponent
-            let capture = await CaptureDateFixer.detectCaptureDate(of: url).date
-            let resolutionTag = await resolveResolutionTag(of: url)
-            let counterString = paddedCounter(startingCounter + index, width: width)
-
-            var rawStem: String
-            if let overrideStem = smartStemOverrides[url.standardizedFileURL.path], !overrideStem.isEmpty {
-                rawStem = overrideStem
-            } else {
-                rawStem = substitute(
-                    template: template,
-                    date: capture,
-                    originalStem: originalStem,
-                    counter: counterString,
-                    resolution: resolutionTag,
-                    ext: ext)
-            }
-            rawStem = sanitizeFilenameComponent(rawStem)
-            if rawStem.isEmpty { rawStem = originalStem.isEmpty ? "file_\(counterString)" : originalStem }
-
-            switch caseStyle {
-            case .keep: break
-            case .lowercase: rawStem = rawStem.lowercased()
-            case .uppercase: rawStem = rawStem.uppercased()
+            for dir in directories {
+                if Task.isCancelled { return [] }
+                let children =
+                    (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil))
+                    ?? []
+                // Exclude the files currently being renamed as a batch because swaps (`a->b`, `b->a`) are handled
+                // atomically.
+                let untouched =
+                    children
+                    .map { $0.standardizedFileURL }
+                    .filter { !originalStandardizedSet.contains($0.path) }
+                    .map { $0.lastPathComponent.lowercased() }
+                occupiedByDirectory[dir] = Set(untouched)
             }
 
-            let candidateName = ext.isEmpty ? rawStem : "\(rawStem).\(ext)"
-            var taken = occupiedByDirectory[dir] ?? []
+            var items: [RenamePlanItem] = []
+            items.reserveCapacity(urls.count)
 
-            var finalName = candidateName
-            var status: RenameItemStatus = .ready
+            for (index, url) in urls.enumerated() {
+                if Task.isCancelled { return [] }
+                let dir = url.deletingLastPathComponent().standardizedFileURL
+                let ext = url.pathExtension
+                let originalStem = url.deletingPathExtension().lastPathComponent
+                let capture = await CaptureDateFixer.detectCaptureDate(of: url).date
+                let resolutionTag = await resolveResolutionTag(of: url)
+                let counterString = paddedCounter(startingCounter + index, width: width)
 
-            if taken.contains(finalName.lowercased()) {
-                var suffix = 2
-                while true {
-                    let alt = ext.isEmpty ? "\(rawStem)-\(suffix)" : "\(rawStem)-\(suffix).\(ext)"
-                    if !taken.contains(alt.lowercased()) {
-                        finalName = alt
-                        status = .collisionResolved
-                        break
-                    }
-                    suffix += 1
+                var rawStem: String
+                if let overrideStem = smartStemOverrides[url.standardizedFileURL.path], !overrideStem.isEmpty {
+                    rawStem = overrideStem
+                } else {
+                    rawStem = substitute(
+                        template: template,
+                        date: capture,
+                        originalStem: originalStem,
+                        counter: counterString,
+                        resolution: resolutionTag,
+                        ext: ext)
                 }
+                rawStem = sanitizeFilenameComponent(rawStem)
+                if rawStem.isEmpty { rawStem = originalStem.isEmpty ? "file_\(counterString)" : originalStem }
+
+                switch caseStyle {
+                case .keep: break
+                case .lowercase: rawStem = rawStem.lowercased()
+                case .uppercase: rawStem = rawStem.uppercased()
+                }
+
+                let candidateName = ext.isEmpty ? rawStem : "\(rawStem).\(ext)"
+                var taken = occupiedByDirectory[dir] ?? []
+
+                var finalName = candidateName
+                var status: RenameItemStatus = .ready
+
+                if taken.contains(finalName.lowercased()) {
+                    var suffix = 2
+                    while true {
+                        let alt = ext.isEmpty ? "\(rawStem)-\(suffix)" : "\(rawStem)-\(suffix).\(ext)"
+                        if !taken.contains(alt.lowercased()) {
+                            finalName = alt
+                            status = .collisionResolved
+                            break
+                        }
+                        suffix += 1
+                    }
+                }
+
+                taken.insert(finalName.lowercased())
+                occupiedByDirectory[dir] = taken
+
+                let proposedURL = url.deletingLastPathComponent().appending(path: finalName)
+                if proposedURL.standardizedFileURL == url.standardizedFileURL {
+                    status = .unchanged
+                }
+                items.append(RenamePlanItem(originalURL: url, proposedURL: proposedURL, status: status))
             }
 
-            taken.insert(finalName.lowercased())
-            occupiedByDirectory[dir] = taken
-
-            let proposedURL = url.deletingLastPathComponent().appending(path: finalName)
-            if proposedURL.standardizedFileURL == url.standardizedFileURL {
-                status = .unchanged
-            }
-            items.append(RenamePlanItem(originalURL: url, proposedURL: proposedURL, status: status))
+            return items
         }
-
-        return items
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     /// Executes the planned renames using unique staging intermediates so cycles/swaps never overwrite or collide,

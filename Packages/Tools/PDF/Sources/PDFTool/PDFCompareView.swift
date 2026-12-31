@@ -17,6 +17,8 @@ enum PDFCompareSide: String, Hashable, Sendable {
 final class PDFCompareViewModel {
     private(set) var leftURL: URL?
     private(set) var rightURL: URL?
+    private(set) var leftByteSize: Int64 = 0
+    private(set) var rightByteSize: Int64 = 0
     private(set) var report: PDFComparisonReport?
     private(set) var isComparing = false
     private(set) var completedPages = 0
@@ -31,6 +33,8 @@ final class PDFCompareViewModel {
     @ObservationIgnored private let coordinator: PDFWorkCoordinator
     @ObservationIgnored private var compareTaskID: UUID?
     @ObservationIgnored private var copyResetTask: Task<Void, Never>?
+    @ObservationIgnored private var leftSizeTask: Task<Void, Never>?
+    @ObservationIgnored private var rightSizeTask: Task<Void, Never>?
 
     init(coordinator: PDFWorkCoordinator) {
         self.coordinator = coordinator
@@ -61,10 +65,12 @@ final class PDFCompareViewModel {
             return
         }
         leftURL = url
+        leftByteSize = 0
         leftThumbnails = [:]
         report = nil
         errorMessage = nil
         didCopyMarkdown = false
+        loadByteSize(for: url, side: .left)
     }
 
     func setRight(_ url: URL) {
@@ -73,10 +79,12 @@ final class PDFCompareViewModel {
             return
         }
         rightURL = url
+        rightByteSize = 0
         rightThumbnails = [:]
         report = nil
         errorMessage = nil
         didCopyMarkdown = false
+        loadByteSize(for: url, side: .right)
     }
 
     /// Loads one or two dropped/received PDFs into the Original (left) and Updated (right) slots.
@@ -90,11 +98,15 @@ final class PDFCompareViewModel {
         if pdfs.count >= 2 {
             leftURL = pdfs[0]
             rightURL = pdfs[1]
+            leftByteSize = 0
+            rightByteSize = 0
             leftThumbnails = [:]
             rightThumbnails = [:]
             report = nil
             errorMessage = nil
             didCopyMarkdown = false
+            loadByteSize(for: pdfs[0], side: .left)
+            loadByteSize(for: pdfs[1], side: .right)
         } else if leftURL == nil {
             setLeft(pdfs[0])
         } else {
@@ -104,11 +116,22 @@ final class PDFCompareViewModel {
 
     func swapDocuments() {
         guard canSwap else { return }
+        leftSizeTask?.cancel()
+        leftSizeTask = nil
+        rightSizeTask?.cancel()
+        rightSizeTask = nil
         swap(&leftURL, &rightURL)
+        swap(&leftByteSize, &rightByteSize)
         swap(&leftThumbnails, &rightThumbnails)
         report = nil
         errorMessage = nil
         didCopyMarkdown = false
+        if let leftURL, leftByteSize == 0 {
+            loadByteSize(for: leftURL, side: .left)
+        }
+        if let rightURL, rightByteSize == 0 {
+            loadByteSize(for: rightURL, side: .right)
+        }
     }
 
     func clear(_ side: PDFCompareSide) {
@@ -118,10 +141,16 @@ final class PDFCompareViewModel {
         }
         switch side {
         case .left:
+            leftSizeTask?.cancel()
+            leftSizeTask = nil
             leftURL = nil
+            leftByteSize = 0
             leftThumbnails = [:]
         case .right:
+            rightSizeTask?.cancel()
+            rightSizeTask = nil
             rightURL = nil
+            rightByteSize = 0
             rightThumbnails = [:]
         }
         report = nil
@@ -193,8 +222,48 @@ final class PDFCompareViewModel {
         cancelComparison()
         copyResetTask?.cancel()
         copyResetTask = nil
+        leftSizeTask?.cancel()
+        leftSizeTask = nil
+        rightSizeTask?.cancel()
+        rightSizeTask = nil
         leftThumbnails = [:]
         rightThumbnails = [:]
+    }
+
+    private func loadByteSize(for url: URL, side: PDFCompareSide) {
+        switch side {
+        case .left:
+            leftSizeTask?.cancel()
+        case .right:
+            rightSizeTask?.cancel()
+        }
+        let task = Task { [weak self] in
+            let worker = Task.detached(priority: .utility) { () -> Int64 in
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                return Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+            let bytes = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, let self else { return }
+            switch side {
+            case .left:
+                if self.leftURL == url { self.leftByteSize = bytes }
+                self.leftSizeTask = nil
+            case .right:
+                if self.rightURL == url { self.rightByteSize = bytes }
+                self.rightSizeTask = nil
+            }
+        }
+        switch side {
+        case .left:
+            leftSizeTask = task
+        case .right:
+            rightSizeTask = task
+        }
     }
 
     func loadThumbnail(side: PDFCompareSide, pageIndex: Int, maxDimension: CGFloat) async {
@@ -430,6 +499,7 @@ public struct PDFCompareView: View {
                     badgeColor: .secondary,
                     url: model.leftURL,
                     pageCount: model.report?.leftPageCount,
+                    byteSize: model.leftByteSize,
                     isDisabled: model.isComparing,
                     onChoose: {
                         importTarget = .left
@@ -443,6 +513,7 @@ public struct PDFCompareView: View {
                     badgeColor: PDFAction.compare.color,
                     url: model.rightURL,
                     pageCount: model.report?.rightPageCount,
+                    byteSize: model.rightByteSize,
                     isDisabled: model.isComparing,
                     onChoose: {
                         importTarget = .right
@@ -459,6 +530,7 @@ public struct PDFCompareView: View {
                     badgeColor: .secondary,
                     url: model.leftURL,
                     pageCount: model.report?.leftPageCount,
+                    byteSize: model.leftByteSize,
                     isDisabled: model.isComparing,
                     onChoose: {
                         importTarget = .left
@@ -472,6 +544,7 @@ public struct PDFCompareView: View {
                     badgeColor: PDFAction.compare.color,
                     url: model.rightURL,
                     pageCount: model.report?.rightPageCount,
+                    byteSize: model.rightByteSize,
                     isDisabled: model.isComparing,
                     onChoose: {
                         importTarget = .right
@@ -690,6 +763,7 @@ private struct PDFCompareDropCard: View {
     let badgeColor: Color
     let url: URL?
     let pageCount: Int?
+    let byteSize: Int64
     let isDisabled: Bool
     let onChoose: () -> Void
     let onClear: () -> Void
@@ -699,9 +773,8 @@ private struct PDFCompareDropCard: View {
     @State private var isCardDropTargeted = false
 
     private var fileDetail: String? {
-        guard let url else { return nil }
-        let bytes = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        return pdfDetail(pageCount: pageCount, byteSize: bytes)
+        guard url != nil else { return nil }
+        return pdfDetail(pageCount: pageCount, byteSize: byteSize)
     }
 
     var body: some View {

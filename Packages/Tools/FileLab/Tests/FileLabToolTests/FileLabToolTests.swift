@@ -179,4 +179,32 @@ private func makeLabTempDir() throws -> URL {
         #expect(recentOutputs.entries[0].outputPaths == [unlockedDir.path(percentEncoded: false)])
         #expect(recentOutputs.entries[0].inputCount == 1)
     }
+
+    @Test func tempCleanupSweepsOnlyStaleFileLabWorkDirs() async throws {
+        let root = try makeLabTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let staleDir = root.appending(path: "filelab-stale-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let testDir = root.appending(path: "filelab-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let unrelatedDir = root.appending(path: "other-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let freshDir = root.appending(path: "filelab-fresh-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+        try FileManager.default.createDirectory(at: staleDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: testDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: unrelatedDir, withIntermediateDirectories: true)
+
+        let cutoff = Date().addingTimeInterval(2)
+        try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
+        var futureValues = URLResourceValues()
+        futureValues.creationDate = cutoff.addingTimeInterval(60)
+        var mutableFresh = freshDir
+        try mutableFresh.setResourceValues(futureValues)
+
+        await FileLabTempCleanup.sweepStaleWorkDirs(in: root, createdBefore: cutoff)
+
+        #expect(!FileManager.default.fileExists(atPath: staleDir.path))
+        #expect(FileManager.default.fileExists(atPath: testDir.path))
+        #expect(FileManager.default.fileExists(atPath: unrelatedDir.path))
+        #expect(FileManager.default.fileExists(atPath: freshDir.path))
+    }
 }

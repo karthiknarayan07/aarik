@@ -2,6 +2,8 @@ import AppCore
 #if os(macOS)
     import AppKit
 #endif
+import Foundation
+import MediaEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -880,24 +882,7 @@ private struct MetadataActionContent: View {
         exportStatusMessage = nil
         Task {
             do {
-                let saved = try await Task.detached(priority: .userInitiated) { () -> [URL] in
-                    let accessed = folder.startAccessingSecurityScopedResource()
-                    defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-                    var written: [URL] = []
-                    for url in urls {
-                        var target = folder.appending(path: url.lastPathComponent)
-                        var index = 2
-                        while FileManager.default.fileExists(atPath: target.path) {
-                            let stem = url.deletingPathExtension().lastPathComponent
-                            let ext = url.pathExtension
-                            target = folder.appending(path: "\(stem)-\(index).\(ext)")
-                            index += 1
-                        }
-                        try FileManager.default.copyItem(at: url, to: target)
-                        written.append(target)
-                    }
-                    return written
-                }.value
+                let saved = try await MetadataExportCopier.copyFiles(urls, to: folder)
                 let word = saved.count == 1 ? "copy" : "copies"
                 let message = "Saved \(saved.count) clean \(word) to \(folder.lastPathComponent)."
                 exportStatusMessage = message
@@ -908,6 +893,8 @@ private struct MetadataActionContent: View {
                         NSWorkspace.shared.activateFileViewerSelecting(saved)
                     }
                 #endif
+            } catch is CancellationError {
+                return
             } catch {
                 model.error = "Could not save clean copies: \(error.localizedDescription)"
             }
@@ -922,5 +909,60 @@ private struct MetadataActionContent: View {
         case .pdf: "doc.richtext"
         case .other: "doc"
         }
+    }
+}
+
+/// Copies scrubbed metadata outputs into a user-selected folder off `@MainActor` using hidden sibling partials and
+/// `AtomicOutput.moveWithoutReplacing`, so existing files are never overwritten and partial copies are never exposed.
+enum MetadataExportCopier: Sendable {
+    private static let maxCollisionAttempts = 10_000
+
+    @concurrent
+    static func copyFiles(_ urls: [URL], to folder: URL) async throws -> [URL] {
+        try Task.checkCancellation()
+        let folderAccessed = folder.startAccessingSecurityScopedResource()
+        defer { if folderAccessed { folder.stopAccessingSecurityScopedResource() } }
+
+        var written: [URL] = []
+        written.reserveCapacity(urls.count)
+        for url in urls {
+            try Task.checkCancellation()
+            let saved = try copyOneFileAtomically(url, to: folder)
+            written.append(saved)
+        }
+        return written
+    }
+
+    private static func copyOneFileAtomically(_ file: URL, to folder: URL) throws -> URL {
+        let fileAccessed = file.startAccessingSecurityScopedResource()
+        defer { if fileAccessed { file.stopAccessingSecurityScopedResource() } }
+
+        let fileName = file.lastPathComponent
+        let stem = file.deletingPathExtension().lastPathComponent
+        let ext = file.pathExtension
+        let partialURL = folder.appending(path: ".\(fileName).partial-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: partialURL) }
+
+        try FileManager.default.copyItem(at: file, to: partialURL)
+
+        for suffix in 1...maxCollisionAttempts {
+            try Task.checkCancellation()
+            let candidateName: String
+            if suffix == 1 {
+                candidateName = fileName
+            } else if ext.isEmpty {
+                candidateName = "\(stem)-\(suffix)"
+            } else {
+                candidateName = "\(stem)-\(suffix).\(ext)"
+            }
+            let candidateURL = folder.appending(path: candidateName)
+            do {
+                try AtomicOutput.moveWithoutReplacing(partialURL, to: candidateURL)
+                return candidateURL
+            } catch let error as POSIXError where error.code == .EEXIST {
+                continue
+            }
+        }
+        throw POSIXError(.EEXIST)
     }
 }

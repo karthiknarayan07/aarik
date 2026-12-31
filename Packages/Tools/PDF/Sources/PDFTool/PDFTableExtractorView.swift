@@ -124,7 +124,7 @@ final class PDFTableExtractorViewModel {
         }
 
         sourceURL = url
-        sourceByteSize = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        sourceByteSize = 0
         pageCount = 0
         tables = []
         selectedTableIndex = 0
@@ -155,12 +155,23 @@ final class PDFTableExtractorViewModel {
         guard
             let id = coordinator.start({ [weak self] in
                 var report: PDFTableExtractionReport?
+                var measuredByteSize: Int64?
                 var failureNotice: PDFNotice?
+                let sizeWorker = Task.detached(priority: .utility) { () -> Int64 in
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    return Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                }
                 do {
-                    let extracted = try await PDFTableExtractor.extract(from: url, options: currentOptions)
+                    let extracted = try await withTaskCancellationHandler {
+                        try await PDFTableExtractor.extract(from: url, options: currentOptions)
+                    } onCancel: {
+                        sizeWorker.cancel()
+                    }
                     try Task.checkCancellation()
                     report = extracted
                 } catch is CancellationError {
+                    sizeWorker.cancel()
                     report = nil
                     failureNotice = nil
                 } catch let error as PDFTableExtractorError where error == .noTablesFound {
@@ -170,9 +181,15 @@ final class PDFTableExtractorViewModel {
                     report = nil
                     failureNotice = PDFNotice(kind: .failure, text: error.localizedDescription)
                 }
+                if !Task.isCancelled {
+                    measuredByteSize = await sizeWorker.value
+                }
 
                 guard let self, self.extractGeneration == generation else { return }
 
+                if let measuredByteSize {
+                    self.sourceByteSize = measuredByteSize
+                }
                 if let report {
                     self.pageCount = report.pageCount
                     self.tables = report.tables
