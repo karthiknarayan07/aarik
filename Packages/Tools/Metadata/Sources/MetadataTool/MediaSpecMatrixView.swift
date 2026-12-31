@@ -1,0 +1,408 @@
+import AppCore
+import SwiftUI
+
+/// Multi-file side-by-side media & document specification comparison matrix shared across Mac and iPhone.
+struct MediaSpecMatrixView: View {
+    @Bindable var model: MetadataToolModel
+    @State private var isImporting = false
+    @State private var isDropTargeted = false
+
+    private let headerHeight: CGFloat = 56
+    private let rowHeight: CGFloat = 42
+    private let labelColumnWidth: CGFloat = 148
+    private let valueColumnWidth: CGFloat = 184
+
+    private var canAddMoreFiles: Bool {
+        model.inputURLs.count < MediaSpecMatrixAnalyzer.maxFiles
+    }
+
+    var body: some View {
+        Group {
+            if model.inputURLs.isEmpty {
+                emptyState
+            } else {
+                contentBody
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tint(model.action.color)
+        .overlay { dropHighlight }
+        .dropDestination(for: URL.self) { urls, _ in
+            let valid = urls.filter(MetadataWorkspace.isSupported)
+            guard !valid.isEmpty else { return false }
+            model.addFiles(valid)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
+        #if os(iOS)
+            .navigationTitle(model.action.title)
+        #endif
+        .studioFileImporter(
+            isPresented: $isImporting,
+            allowedContentTypes: MetadataAction.allowedContentTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                model.addFiles(urls)
+            }
+        }
+    }
+
+    // MARK: - Empty State
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label(model.action.title, systemImage: model.action.systemImage)
+        } description: {
+            Text(model.action.summary)
+        } actions: {
+            Button("Choose Files…") { isImporting = true }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("metadata.specMatrix.chooseFiles")
+        }
+    }
+
+    // MARK: - Populated Workspace
+
+    private var contentBody: some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 16) {
+                fileChipsHeader
+
+                if let error = model.error {
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.red.opacity(0.1), in: .rect(cornerRadius: 10))
+                }
+
+                if let report = model.specMatrixReport {
+                    controlsBar(for: report)
+
+                    if report.columns.count == 1 {
+                        Label(
+                            "Add another file to highlight differences side by side.",
+                            systemImage: "plus.rectangle.on.rectangle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+
+                    matrixSection(for: report)
+                } else if model.isWorking {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Inspecting specifications…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+            .padding()
+        }
+    }
+
+    // MARK: - File Chips Bar
+
+    private var fileChipsHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("Files (\(model.inputURLs.count) of \(MediaSpecMatrixAnalyzer.maxFiles))")
+                    .font(.headline)
+
+                if model.isWorking {
+                    ProgressView().controlSize(.small)
+                }
+
+                Spacer()
+
+                Button {
+                    isImporting = true
+                } label: {
+                    Label("Add Files…", systemImage: "plus")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!canAddMoreFiles)
+                .accessibilityIdentifier("metadata.specMatrix.addFiles")
+
+                Button("Clear", role: .destructive) {
+                    model.clearAll()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("metadata.specMatrix.clear")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(model.inputURLs, id: \.standardizedFileURL.path) { url in
+                        fileChip(for: url)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func fileChip(for url: URL) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: iconName(for: MetadataFileKind.detect(for: url)))
+                .font(.caption)
+                .foregroundStyle(model.action.color)
+            Text(url.lastPathComponent)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 170, alignment: .leading)
+            Button {
+                model.removeFile(url: url)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(url.lastPathComponent)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.secondary.opacity(0.12), in: .capsule)
+    }
+
+    // MARK: - Controls & Export Bar
+
+    private func controlsBar(for report: MediaSpecMatrixReport) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                differencesToggle(for: report)
+                Spacer(minLength: 12)
+                exportButtons(for: report)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                differencesToggle(for: report)
+                HStack(spacing: 8) {
+                    exportButtons(for: report)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 12))
+    }
+
+    private func differencesToggle(for report: MediaSpecMatrixReport) -> some View {
+        HStack(spacing: 8) {
+            Toggle(isOn: $model.specMatrixOnlyDifferences) {
+                HStack(spacing: 6) {
+                    Text("Only Differences")
+                        .font(.callout.weight(.medium))
+                    Text("\(report.differingRowCount)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            report.differingRowCount > 0 ? Color.orange.opacity(0.2) : Color.secondary.opacity(0.16),
+                            in: .capsule
+                        )
+                        .foregroundStyle(report.differingRowCount > 0 ? Color.orange : Color.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .accessibilityIdentifier("metadata.specMatrix.onlyDifferences")
+        }
+    }
+
+    @ViewBuilder private func exportButtons(for report: MediaSpecMatrixReport) -> some View {
+        let isDisabled = report.columns.isEmpty
+        let copiedMarkdown = model.copiedMatrixExportFormat == .markdown
+        let copiedCSV = model.copiedMatrixExportFormat == .csv
+
+        Button {
+            model.copySpecMatrix(as: .markdown)
+        } label: {
+            Label(
+                copiedMarkdown ? "Copied Markdown" : "Copy Markdown",
+                systemImage: copiedMarkdown ? "checkmark" : "doc.plaintext"
+            )
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(copiedMarkdown ? .green : model.action.color)
+        .disabled(isDisabled)
+        .accessibilityIdentifier("metadata.specMatrix.copyMarkdown")
+
+        Button {
+            model.copySpecMatrix(as: .csv)
+        } label: {
+            Label(
+                copiedCSV ? "Copied CSV" : "Copy CSV",
+                systemImage: copiedCSV ? "checkmark" : "tablecells"
+            )
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(copiedCSV ? .green : model.action.color)
+        .disabled(isDisabled)
+        .accessibilityIdentifier("metadata.specMatrix.copyCSV")
+    }
+
+    // MARK: - Comparison Table
+
+    @ViewBuilder private func matrixSection(for report: MediaSpecMatrixReport) -> some View {
+        let displayedRows = report.rows(onlyDifferences: model.specMatrixOnlyDifferences)
+
+        if displayedRows.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(
+                    model.specMatrixOnlyDifferences
+                        ? "All inspected specifications match across these files."
+                        : "No readable specifications were found for the selected files."
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 12))
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                stickyLabelColumn(rows: displayedRows)
+                Divider()
+                ScrollView(.horizontal, showsIndicators: true) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            ForEach(Array(report.columns.enumerated()), id: \.element.id) { index, column in
+                                if index > 0 { Divider() }
+                                columnHeaderCell(column)
+                            }
+                        }
+                        .frame(height: headerHeight)
+                        .background(Color.secondary.opacity(0.08))
+
+                        ForEach(displayedRows) { row in
+                            Divider()
+                            HStack(spacing: 0) {
+                                ForEach(Array(report.columns.enumerated()), id: \.element.id) { index, _ in
+                                    if index > 0 { Divider() }
+                                    let value = index < row.values.count ? row.values[index] : "—"
+                                    valueCell(value, highlighted: row.hasDifference)
+                                }
+                            }
+                            .frame(height: rowHeight)
+                            .background(row.hasDifference ? Color.orange.opacity(0.11) : Color.clear)
+                        }
+                    }
+                }
+            }
+            .background(.background, in: .rect(cornerRadius: 12))
+            .clipShape(.rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 1)
+            }
+        }
+    }
+
+    private func stickyLabelColumn(rows: [MediaSpecRow]) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Specification")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(width: labelColumnWidth, height: headerHeight, alignment: .leading)
+            .background(Color.secondary.opacity(0.08))
+
+            ForEach(rows) { row in
+                Divider()
+                HStack(spacing: 6) {
+                    if row.hasDifference {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color.orange)
+                            .frame(width: 3, height: 18)
+                    }
+                    Text(row.label)
+                        .font(.callout.weight(row.hasDifference ? .semibold : .medium))
+                        .foregroundStyle(row.hasDifference ? .primary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .frame(width: labelColumnWidth, height: rowHeight, alignment: .leading)
+                .background(row.hasDifference ? Color.orange.opacity(0.11) : Color.clear)
+            }
+        }
+        .frame(width: labelColumnWidth)
+    }
+
+    private func columnHeaderCell(_ column: MediaSpecColumn) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Image(systemName: iconName(for: column.kind))
+                    .font(.caption)
+                    .foregroundStyle(model.action.color)
+                Text(column.fileName)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(columnSubtitle(for: column))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(width: valueColumnWidth, height: headerHeight, alignment: .leading)
+    }
+
+    private func valueCell(_ value: String, highlighted: Bool) -> some View {
+        let style: HierarchicalShapeStyle = value == "—" ? .tertiary : (highlighted ? .primary : .secondary)
+        return Text(value)
+            .font(.callout.monospacedDigit())
+            .foregroundStyle(style)
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+            .textSelection(.enabled)
+            .padding(.horizontal, 12)
+            .frame(width: valueColumnWidth, height: rowHeight, alignment: .leading)
+    }
+
+    // MARK: - Helpers
+
+    @ViewBuilder private var dropHighlight: some View {
+        if isDropTargeted {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(model.action.color, lineWidth: 3)
+                .padding(8)
+        }
+    }
+
+    private func columnSubtitle(for column: MediaSpecColumn) -> String {
+        if column.byteSize > 0 {
+            return ByteCountFormatter.string(fromByteCount: column.byteSize, countStyle: .file)
+        }
+        return column.kind.rawValue.capitalized
+    }
+
+    private func iconName(for kind: MetadataFileKind) -> String {
+        switch kind {
+        case .image: "photo"
+        case .video: "film"
+        case .audio: "waveform"
+        case .pdf: "doc.richtext"
+        case .other: "doc"
+        }
+    }
+}

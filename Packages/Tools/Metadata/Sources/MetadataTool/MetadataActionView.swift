@@ -22,11 +22,15 @@ public struct MetadataActionView: View {
     }
 
     public var body: some View {
-        MetadataActionContent(
-            workspace: workspace,
-            model: workspace.model(for: action),
-            onOpenAction: onOpenAction
-        )
+        if action == .specMatrix {
+            MediaSpecMatrixView(model: workspace.model(for: action))
+        } else {
+            MetadataActionContent(
+                workspace: workspace,
+                model: workspace.model(for: action),
+                onOpenAction: onOpenAction
+            )
+        }
     }
 }
 
@@ -147,6 +151,8 @@ private struct MetadataActionContent: View {
                 if let comparison = model.comparison {
                     compareDiffSection(comparison)
                 }
+            case .specMatrix:
+                EmptyView()
             case .fixDates:
                 dateOptionsSection
                 if !model.datePreviews.isEmpty {
@@ -618,6 +624,8 @@ private struct MetadataActionContent: View {
                 case .inspect:
                     Button("Compare File…") { isImportingSecondCompare = true }
                         .buttonStyle(.bordered)
+                case .specMatrix:
+                    EmptyView()
                 case .fixDates:
                     Button("Apply Date Changes…") { isConfirmingDateFix = true }
                         .buttonStyle(.borderedProminent)

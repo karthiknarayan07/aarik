@@ -28,7 +28,7 @@ public struct MetadataTool: Tool {
 }
 
 /// Supported file kind inside the Metadata suite.
-public enum MetadataFileKind: String, Sendable, Equatable {
+public enum MetadataFileKind: String, Sendable, Equatable, Hashable {
     case image
     case video
     case audio
@@ -55,6 +55,7 @@ public enum MetadataFileKind: String, Sendable, Equatable {
 public enum MetadataAction: String, CaseIterable, Identifiable, Sendable {
     case scrub
     case inspect
+    case specMatrix
     case fixDates
     case rename
 
@@ -64,6 +65,7 @@ public enum MetadataAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .scrub: "Clean Metadata"
         case .inspect: "Inspect & Compare"
+        case .specMatrix: "Spec Matrix"
         case .fixDates: "Fix Capture Dates"
         case .rename: "Batch Rename"
         }
@@ -73,6 +75,7 @@ public enum MetadataAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .scrub: "shield.checkered"
         case .inspect: "info.circle.fill"
+        case .specMatrix: "tablecells"
         case .fixDates: "calendar.badge.clock"
         case .rename: "textformat.abc"
         }
@@ -82,6 +85,7 @@ public enum MetadataAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .scrub: .green
         case .inspect: .blue
+        case .specMatrix: .teal
         case .fixDates: .orange
         case .rename: .purple
         }
@@ -106,6 +110,7 @@ public enum MetadataAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .scrub: "Strip GPS location, camera serials, author names and device tags into verified copies"
         case .inspect: "Inspect hidden GPS, camera and document tags or compare two files side by side"
+        case .specMatrix: "Compare up to 10 videos, photos, audio files, or PDFs side by side and export specs"
         case .fixDates: "Sync file timestamps to embedded capture dates or shift timezones cleanly"
         case .rename: "Rename files with date, resolution and counter tokens with dry-run preview and Undo"
         }

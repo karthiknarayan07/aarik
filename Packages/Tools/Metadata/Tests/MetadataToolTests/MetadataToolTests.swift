@@ -66,8 +66,9 @@ private func makePDFFixture(at url: URL) throws {
     @Test func catalogIncludesAllActionsWithDistinctIDs() {
         let tool = MetadataTool()
         #expect(tool.id == "metadata")
-        #expect(MetadataAction.allCases.count == 4)
-        #expect(Set(MetadataAction.allCases.map(\.id)).count == 4)
+        #expect(MetadataAction.allCases.count == 5)
+        #expect(Set(MetadataAction.allCases.map(\.id)).count == 5)
+        #expect(MetadataAction.allCases.contains(.specMatrix))
         #expect(tool.accepts(.file(URL(filePath: "/tmp/a.jpg"))))
         #expect(tool.accepts(.file(URL(filePath: "/tmp/a.pdf"))))
         #expect(tool.accepts(.file(URL(filePath: "/tmp/a.mov"))))
@@ -188,7 +189,7 @@ private func makePDFFixture(at url: URL) throws {
 
         let plan = await BatchRenamer.plan(urls: [first, second], template: "{Date}_{CleanName}")
         #expect(plan.count == 2)
-        // Because `2026-07-10_alpha.jpg` already exists on disk, the first item gets a `-2` suffix instead of colliding.
+        // `2026-07-10_alpha.jpg` already exists on disk, so the first item gets a `-2` suffix instead of colliding.
         #expect(plan[0].proposedName == "2026-07-10_alpha-2.jpg")
         #expect(plan[0].status == .collisionResolved)
         #expect(plan[1].proposedName == "2026-07-10_beta.jpg")

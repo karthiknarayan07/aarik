@@ -110,7 +110,14 @@ enum MetadataExportFormat: String, Sendable {
     case csv
 }
 
-/// Observable per-action view model for Clean Metadata, Inspect & Compare, Fix Capture Dates, and Batch Rename.
+/// Export formats supported by the multi-file media spec matrix clipboard actions.
+enum SpecMatrixExportFormat: String, Sendable {
+    case markdown
+    case csv
+}
+
+/// Observable per-action view model for Clean Metadata, Inspect & Compare, Spec Matrix, Fix Capture Dates, and Batch
+/// Rename.
 @MainActor
 @Observable
 final class MetadataToolModel {
@@ -140,6 +147,11 @@ final class MetadataToolModel {
     private(set) var compareSecondURL: URL?
     private(set) var comparison: MetadataComparisonResult?
 
+    // Multi-file Spec Matrix state
+    private(set) var specMatrixReport: MediaSpecMatrixReport?
+    var specMatrixOnlyDifferences = false
+    private(set) var copiedMatrixExportFormat: SpecMatrixExportFormat?
+
     // Capture Date Fixer state
     var useShiftHours = false { didSet { refreshDatePreview() } }
     var shiftHours: Double = 0 { didSet { refreshDatePreview() } }
@@ -166,6 +178,10 @@ final class MetadataToolModel {
 
     var activePrivacyProfile: MetadataPrivacyProfile? {
         MetadataPrivacyProfile.matching(scrubOptions)
+    }
+
+    var remainingSpecMatrixSlots: Int {
+        max(0, MediaSpecMatrixAnalyzer.maxFiles - inputURLs.count)
     }
 
     var canSuggestSmartNames: Bool {
@@ -196,11 +212,18 @@ final class MetadataToolModel {
         }
         error = nil
         var seen = Set(inputURLs.map { $0.standardizedFileURL.path })
+        var hitMatrixLimit = false
         for url in filtered {
             let path = url.standardizedFileURL.path
-            if seen.insert(path).inserted {
-                inputURLs.append(url)
+            guard seen.insert(path).inserted else { continue }
+            if action == .specMatrix, inputURLs.count >= MediaSpecMatrixAnalyzer.maxFiles {
+                hitMatrixLimit = true
+                continue
             }
+            inputURLs.append(url)
+        }
+        if hitMatrixLimit {
+            error = "You can compare up to \(MediaSpecMatrixAnalyzer.maxFiles) files at once."
         }
         onInputsChanged()
     }
@@ -221,10 +244,18 @@ final class MetadataToolModel {
     }
 
     func removeFile(at offsets: IndexSet) {
-        guard !isWorking else { return }
+        guard !isWorking || action == .specMatrix else { return }
         for index in offsets.sorted(by: >) where inputURLs.indices.contains(index) {
             inputURLs.remove(at: index)
         }
+        onInputsChanged()
+    }
+
+    func removeFile(url: URL) {
+        guard !isWorking || action == .specMatrix else { return }
+        let targetPath = url.standardizedFileURL.path
+        inputURLs.removeAll { $0.standardizedFileURL.path == targetPath }
+        error = nil
         onInputsChanged()
     }
 
@@ -256,6 +287,9 @@ final class MetadataToolModel {
         copiedExportFormat = nil
         compareSecondURL = nil
         comparison = nil
+        specMatrixReport = nil
+        specMatrixOnlyDifferences = false
+        copiedMatrixExportFormat = nil
         datePreviews = []
         renamePlan = []
         error = nil
@@ -276,6 +310,10 @@ final class MetadataToolModel {
         exportCopyTask = nil
     }
 
+    func waitForCurrentWork() async {
+        await currentTask?.value
+    }
+
     private func onInputsChanged() {
         switch action {
         case .scrub:
@@ -283,6 +321,8 @@ final class MetadataToolModel {
             refreshScrubAudit()
         case .inspect:
             refreshInspection()
+        case .specMatrix:
+            refreshSpecMatrix()
         case .fixDates:
             refreshDatePreview()
         case .rename:
@@ -449,6 +489,47 @@ final class MetadataToolModel {
 
     private func refreshComparison() {
         refreshInspection()
+    }
+
+    // MARK: - Spec Matrix
+
+    private func refreshSpecMatrix() {
+        currentTask?.cancel()
+        exportCopyTask?.cancel()
+        copiedMatrixExportFormat = nil
+        guard !inputURLs.isEmpty else {
+            specMatrixReport = nil
+            isWorking = false
+            return
+        }
+        let urls = Array(inputURLs.prefix(MediaSpecMatrixAnalyzer.maxFiles))
+        isWorking = true
+
+        currentTask = Task { [weak self] in
+            let report = await MediaSpecMatrixAnalyzer.analyze(urls: urls)
+            guard let self, !Task.isCancelled else { return }
+            self.specMatrixReport = report
+            self.isWorking = false
+        }
+    }
+
+    func copySpecMatrix(as format: SpecMatrixExportFormat, pasteboard: (any Pasteboarding)? = nil) {
+        guard let report = specMatrixReport, !report.columns.isEmpty else { return }
+        exportCopyTask?.cancel()
+        let onlyDifferences = specMatrixOnlyDifferences
+        let targetPasteboard = pasteboard ?? SystemPasteboard()
+        let exported: String =
+            switch format {
+            case .markdown: MediaSpecMatrixExporter.markdown(report, onlyDifferences: onlyDifferences)
+            case .csv: MediaSpecMatrixExporter.csv(report, onlyDifferences: onlyDifferences)
+            }
+        targetPasteboard.copy(text: exported)
+        copiedMatrixExportFormat = format
+        exportCopyTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled, self.copiedMatrixExportFormat == format else { return }
+            self.copiedMatrixExportFormat = nil
+        }
     }
 
     // MARK: - Capture Date Fixer
