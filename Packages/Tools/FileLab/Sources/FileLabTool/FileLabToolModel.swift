@@ -12,11 +12,13 @@ public final class FileLabWorkspace {
     @ObservationIgnored private var models: [FileLabAction: FileLabToolModel] = [:]
     public let devUtils = DevUtilsModel()
     public let imageStudio: ImageStudioModel
+    public let batchResize: BatchImageResizerModel
 
     public init(relaunchGate: RelaunchGate? = nil, recentOutputs: RecentOutputsStore? = nil) {
         self.relaunchGate = relaunchGate
         self.recentOutputs = recentOutputs
         self.imageStudio = ImageStudioModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
+        self.batchResize = BatchImageResizerModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         Self.sweepStaleWorkDirs()
         build()
     }
@@ -32,7 +34,10 @@ public final class FileLabWorkspace {
     }
 
     public var hasWork: Bool {
-        devUtils.isWorking || imageStudio.isWorking || models.values.contains(where: \.isWorking)
+        devUtils.isWorking
+            || imageStudio.isWorking
+            || batchResize.isWorking
+            || models.values.contains(where: \.isWorking)
     }
 
     public func receive(urls: [URL], action: FileLabAction = .archive) {
@@ -40,6 +45,10 @@ public final class FileLabWorkspace {
             if let first = urls.first {
                 imageStudio.loadImage(from: first)
             }
+            return
+        }
+        if action == .batchResize {
+            batchResize.addFiles(urls)
             return
         }
         model(for: action).addFiles(urls)
@@ -53,6 +62,7 @@ public final class FileLabWorkspace {
     public func cancelAllAndWait() async {
         await devUtils.cancelAndWait()
         await imageStudio.cancelAndWait()
+        await batchResize.cancelAndWait()
         for model in models.values {
             await model.cancelAndWait()
         }
@@ -113,7 +123,7 @@ final class FileLabToolModel {
     }
 
     func addFiles(_ urls: [URL]) {
-        guard !isWorking, action != .devUtils, action != .imageStudio else { return }
+        guard !isWorking, action != .devUtils, action != .imageStudio, action != .batchResize else { return }
         error = nil
         if action == .checksum || action == .qrStudio {
             inputURLs = urls.prefix(1).map { $0 }

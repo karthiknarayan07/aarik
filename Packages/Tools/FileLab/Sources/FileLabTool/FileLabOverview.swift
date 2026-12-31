@@ -44,10 +44,14 @@ public struct FileLabOverviewView: View {
             }
             Section {
                 row(.imageStudio)
+                row(.batchResize)
             } header: {
                 Text("Image Studio")
             } footer: {
-                Text("Remove backgrounds offline with Vision, frame screenshots, and redact sensitive regions.")
+                Text(
+                    "Remove backgrounds offline with Vision, frame screenshots, redact sensitive regions, "
+                        + "or batch resize and crop images for web and social."
+                )
             }
             Section {
                 row(.devUtils)

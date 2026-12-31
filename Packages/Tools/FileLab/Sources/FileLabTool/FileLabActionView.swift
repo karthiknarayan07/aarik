@@ -23,6 +23,8 @@ public struct FileLabActionView: View {
             DevUtilsActionView(model: workspace.devUtils)
         case .imageStudio:
             ImageStudioActionView(model: workspace.imageStudio)
+        case .batchResize:
+            BatchImageResizerActionView(model: workspace.batchResize)
         case .archive, .qrStudio, .checksum:
             FileLabActionContent(model: workspace.model(for: action))
         }
@@ -49,7 +51,7 @@ private struct FileLabActionContent: View {
                 qrSection
             case .checksum:
                 checksumSection
-            case .devUtils, .imageStudio:
+            case .devUtils, .imageStudio, .batchResize:
                 EmptyView()
             }
             if let error = model.error {

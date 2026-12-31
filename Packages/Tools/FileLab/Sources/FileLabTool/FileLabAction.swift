@@ -22,6 +22,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case checksum
     case devUtils = "dev-utils"
     case imageStudio = "image-studio"
+    case batchResize = "batch-resize"
 
     public var id: String { rawValue }
 
@@ -32,6 +33,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .checksum: "Checksum & Verify"
         case .devUtils: "Text & Dev Utils"
         case .imageStudio: "Screenshot & Image Studio"
+        case .batchResize: "Batch Resize & Crop"
         }
     }
 
@@ -42,6 +44,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .checksum: "checkmark.shield.fill"
         case .devUtils: "chevron.left.forwardslash.chevron.right"
         case .imageStudio: "wand.and.stars.inverse"
+        case .batchResize: "aspectratio"
         }
     }
 
@@ -52,10 +55,12 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .checksum: .green
         case .devUtils: .orange
         case .imageStudio: .purple
+        case .batchResize: .blue
         }
     }
 
     public var color: Color {
+        if self == .batchResize { return .cyan }
         switch tint {
         case .indigo: .indigo
         case .teal: .teal
@@ -77,6 +82,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .checksum: "Compute streaming SHA-256 and SHA-512 checksums and verify against expected hashes"
         case .devUtils: "Offline JSON, Base64, URL, JWT & Timestamp tools"
         case .imageStudio: "Remove background, frame screenshots & blur redaction"
+        case .batchResize: "Resize & crop images for web, social & thumbnails"
         }
     }
 

@@ -12,10 +12,10 @@ private func makeLabTempDir() throws -> URL {
 }
 
 @Suite struct FileLabToolTests {
-    @Test func catalogIncludesAllFiveActions() {
+    @Test func catalogIncludesAllSixActions() {
         let tool = FileLabTool()
         #expect(tool.id == "filelab")
-        #expect(FileLabAction.allCases.count == 5)
+        #expect(FileLabAction.allCases.count == 6)
         #expect(FileLabAction.devUtils.id == "dev-utils")
         #expect(FileLabAction(rawValue: "dev-utils") == .devUtils)
         #expect(FileLabAction.devUtils.title == "Text & Dev Utils")
@@ -24,6 +24,10 @@ private func makeLabTempDir() throws -> URL {
         #expect(FileLabAction(rawValue: "image-studio") == .imageStudio)
         #expect(FileLabAction.imageStudio.title == "Screenshot & Image Studio")
         #expect(FileLabAction.imageStudio.systemImage == "wand.and.stars.inverse")
+        #expect(FileLabAction.batchResize.id == "batch-resize")
+        #expect(FileLabAction(rawValue: "batch-resize") == .batchResize)
+        #expect(FileLabAction.batchResize.title == "Batch Resize & Crop")
+        #expect(FileLabAction.batchResize.systemImage == "aspectratio")
     }
 
     @Test func streamingChecksumComputesExactSHA256AndVerifiesMatch() async throws {
