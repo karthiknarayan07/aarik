@@ -255,6 +255,8 @@ public final class BatchImageResizerModel {
 
 public struct BatchImageResizerActionView: View {
     @Bindable private var model: BatchImageResizerModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isPickingImages = false
     @State private var isDropTargeted = false
     #if os(macOS)
@@ -266,22 +268,14 @@ public struct BatchImageResizerActionView: View {
     }
 
     public var body: some View {
-        Form {
-            imagesSection
-            presetSection
-            exportSettingsSection
-            actionSection
-            if !model.results.isEmpty && !model.isWorking {
-                completionSection
-            }
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "xmark.octagon.fill")
-                        .foregroundStyle(.red)
-                }
+        Group {
+            if model.inputURLs.isEmpty {
+                emptyState
+            } else {
+                resizerForm
             }
         }
-        .formStyle(.grouped)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(FileLabAction.batchResize.color)
         .safeAreaBar(edge: .bottom) {
             if model.isWorking {
@@ -296,21 +290,28 @@ public struct BatchImageResizerActionView: View {
                             .foregroundStyle(.secondary)
                         Button("Cancel", role: .cancel) { model.cancelWork() }
                             .keyboardShortcut(.cancelAction)
+                            .help("Cancel batch resize")
+                            .accessibilityLabel("Cancel batch resize")
                     }
                     ProgressView(value: model.progressFraction)
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
+                .padding(.horizontal, density.cardPadding)
+                .padding(.vertical, density.rowVerticalPadding + 4)
+            } else if !model.results.isEmpty {
+                resultBar
+                    .padding(.horizontal, density.cardPadding)
+                    .padding(.vertical, density.rowVerticalPadding + 2)
             }
         }
         .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
+            if isDropTargeted && !model.inputURLs.isEmpty {
+                let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                shape
                     .strokeBorder(
                         FileLabAction.batchResize.color,
                         style: StrokeStyle(lineWidth: 3, dash: [10, 6])
                     )
-                    .background(FileLabAction.batchResize.color.opacity(0.08), in: .rect(cornerRadius: 14))
+                    .background(FileLabAction.batchResize.color.opacity(0.08), in: shape)
                     .padding(8)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -345,56 +346,146 @@ public struct BatchImageResizerActionView: View {
                 }
             }
         #endif
+        .onChange(of: model.results) { _, newResults in
+            guard !newResults.isEmpty else { return }
+            StudioHaptics.success()
+            let count = newResults.count
+            let message = count == 1 ? "Exported 1 image" : "Exported \(count) images"
+            studioToast?.show(message)
+        }
+    }
+
+    private var emptyState: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: FileLabAction.batchResize.title,
+                    subtitle:
+                        "Resize and crop multiple images offline for web, social, and thumbnails "
+                        + "without overwriting originals.",
+                    systemImage: FileLabAction.batchResize.systemImage,
+                    tint: FileLabAction.batchResize.color,
+                    badges: ["JPEG", "PNG", "HEIC", "Web", "Social"],
+                    primaryButtonTitle: "Choose Images…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isPickingImages = true }
+                )
+                .frame(maxWidth: 640)
+
+                if let error = model.error {
+                    Label(error, systemImage: "xmark.octagon.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .padding(density.cardPadding)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+                }
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var resizerForm: some View {
+        Form {
+            imagesSection
+            presetSection
+            exportSettingsSection
+            actionSection
+            if !model.results.isEmpty && !model.isWorking {
+                completionSection
+            }
+            if let error = model.error {
+                Section {
+                    Label(error, systemImage: "xmark.octagon.fill")
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var resultBar: some View {
+        let outputURLs = model.results.map(\.outputURL)
+        let count = model.results.count
+        let title = count == 1 ? "Exported 1 image" : "Exported \(count) images"
+        let totalSize = model.totalOutputBytes.formatted(.byteCount(style: .file))
+        let subtitle = "\(model.options.format.title) · \(totalSize)"
+        return StudioResultBar(
+            title: title,
+            subtitle: subtitle,
+            tint: .green,
+            outputURLs: outputURLs
+        ) {
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting(outputURLs)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .help("Reveal exported images in Finder")
+                .accessibilityLabel("Reveal exported images in Finder")
+
+                ShareLink(items: outputURLs) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Share exported images")
+                .accessibilityLabel("Share exported images")
+            #else
+                ShareLink(items: outputURLs) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityLabel("Share exported images")
+            #endif
+        }
     }
 
     private var imagesSection: some View {
         Section("Images (\(model.inputURLs.count))") {
-            if model.inputURLs.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Drop images here or choose files", systemImage: "photo.stack")
-                        .font(.subheadline.weight(.medium))
-                    Text("Resize and crop multiple images offline without overwriting originals.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-            } else {
-                ForEach(model.inputURLs, id: \.standardizedFileURL.path) { url in
-                    HStack(spacing: 8) {
-                        Image(systemName: "photo")
-                            .foregroundStyle(FileLabAction.batchResize.color)
-                        Text(url.lastPathComponent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        Button {
-                            model.removeFile(url)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.isWorking)
-                        .accessibilityLabel("Remove \(url.lastPathComponent)")
+            ForEach(model.inputURLs, id: \.standardizedFileURL.path) { url in
+                HStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .foregroundStyle(FileLabAction.batchResize.color)
+                    Text(url.lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button {
+                        model.removeFile(url)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
                     }
+                    .buttonStyle(.plain)
+                    .disabled(model.isWorking)
+                    .help("Remove \(url.lastPathComponent)")
+                    .accessibilityLabel("Remove \(url.lastPathComponent)")
                 }
-                .onDelete { model.removeFiles(at: $0) }
             }
+            .onDelete { model.removeFiles(at: $0) }
 
             HStack {
                 Button("Add Images…", systemImage: "plus") {
                     isPickingImages = true
                 }
                 .disabled(model.isWorking)
+                .help("Add more images to resize")
+                .accessibilityLabel("Add images")
 
                 Spacer()
 
-                if !model.inputURLs.isEmpty {
-                    Button("Clear", role: .destructive) {
-                        model.clear()
-                    }
-                    .disabled(model.isWorking)
+                Button("Clear", role: .destructive) {
+                    model.clear()
                 }
+                .disabled(model.isWorking)
+                .help("Clear all selected images")
+                .accessibilityLabel("Clear images")
             }
         }
     }
@@ -545,6 +636,8 @@ public struct BatchImageResizerActionView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.canExport)
+                .help("Resize and export all queued images")
+                .accessibilityLabel("Resize and export images")
 
                 Spacer()
 
@@ -563,45 +656,6 @@ public struct BatchImageResizerActionView: View {
 
     private var completionSection: some View {
         Section("Exported (\(model.results.count))") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(
-                            model.results.count == 1
-                                ? "Exported 1 image"
-                                : "Exported \(model.results.count) images"
-                        )
-                        .font(.subheadline.weight(.medium))
-                        Text("Total size: \(model.totalOutputBytes.formatted(.byteCount(style: .file)))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-
-                let outputURLs = model.results.map(\.outputURL)
-                HStack(spacing: 10) {
-                    #if os(macOS)
-                        Button("Reveal in Finder", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting(outputURLs)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        ShareLink(items: outputURLs) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.bordered)
-                    #else
-                        ShareLink(items: outputURLs) {
-                            Label("Share Exported Images", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    #endif
-                }
-            }
-            .padding(.vertical, 2)
-
             ForEach(model.results, id: \.outputURL.standardizedFileURL.path) { item in
                 HStack {
                     Text(item.outputURL.lastPathComponent)
@@ -623,6 +677,7 @@ public struct BatchImageResizerActionView: View {
     private func presetPill(_ preset: BatchResizePreset) -> some View {
         let isSelected = model.options.preset == preset
         return Button {
+            StudioHaptics.selection()
             model.options.preset = preset
         } label: {
             VStack(alignment: .leading, spacing: 1) {
@@ -643,11 +698,13 @@ public struct BatchImageResizerActionView: View {
         .buttonStyle(.plain)
         .disabled(model.isWorking)
         .accessibilityLabel("\(preset.title), \(preset.dimensionsLabel)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func formatPill(_ format: BatchExportFormat) -> some View {
         let isSelected = model.options.format == format
         return Button {
+            StudioHaptics.selection()
             model.options.format = format
         } label: {
             Text(format.title)
@@ -662,5 +719,7 @@ public struct BatchImageResizerActionView: View {
         }
         .buttonStyle(.plain)
         .disabled(model.isWorking)
+        .accessibilityLabel("\(format.title) format")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

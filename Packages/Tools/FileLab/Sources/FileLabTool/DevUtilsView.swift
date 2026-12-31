@@ -3,6 +3,7 @@
 #elseif canImport(UIKit)
     import UIKit
 #endif
+import AppCore
 import Foundation
 import Observation
 import SwiftUI
@@ -282,6 +283,8 @@ public final class DevUtilsModel {
 
 public struct DevUtilsActionView: View {
     @Bindable private var model: DevUtilsModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var copiedKey: String?
 
     public init(model: DevUtilsModel) {
@@ -315,8 +318,10 @@ public struct DevUtilsActionView: View {
                         modePill(item)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, density.rowVerticalPadding)
+                .padding(.vertical, density.rowVerticalPadding)
             }
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: FileLabAction.devUtils.color)
         } header: {
             Text("Mode")
         } footer: {
@@ -330,6 +335,7 @@ public struct DevUtilsActionView: View {
     private func modePill(_ item: DevTextUtilityMode) -> some View {
         let selected = model.mode == item
         return Button {
+            StudioHaptics.selection()
             model.selectMode(item)
         } label: {
             Label(item.title, systemImage: item.systemImage)
@@ -343,6 +349,8 @@ public struct DevUtilsActionView: View {
                 )
         }
         .buttonStyle(.plain)
+        .help("Switch to \(item.title) utility")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("filelab.devutils.mode.\(item.rawValue)")
     }
 
@@ -353,15 +361,22 @@ public struct DevUtilsActionView: View {
                 Stepper("Count: \(model.uuidCount)", value: $model.uuidCount, in: 1...20)
                 HStack(spacing: 8) {
                     Button("Generate", systemImage: "sparkles") {
+                        StudioHaptics.lightImpact()
                         model.generateUUIDs()
                     }
                     .buttonStyle(.borderedProminent)
+                    .help("Generate fresh UUIDs")
+                    .accessibilityLabel("Generate UUIDs")
                     if model.hasOutput {
                         Spacer()
-                        Button("Clear", role: .destructive) {
+                        Button("Clear", systemImage: "xmark.circle", role: .destructive) {
+                            StudioHaptics.selection()
                             model.clear()
                         }
                         .buttonStyle(.bordered)
+                        .keyboardShortcut(.escape, modifiers: [])
+                        .help("Clear generated UUIDs (Esc)")
+                        .accessibilityLabel("Clear generated UUIDs")
                     }
                 }
             }
@@ -405,18 +420,30 @@ public struct DevUtilsActionView: View {
                 HStack(spacing: 8) {
                     Button("Paste from Clipboard", systemImage: "doc.on.clipboard") {
                         if let text = pasteFromClipboard(), !text.isEmpty {
+                            StudioHaptics.selection()
                             model.paste(text)
+                            studioToast?.show(
+                                "Pasted from clipboard",
+                                systemImage: "doc.on.clipboard",
+                                tint: FileLabAction.devUtils.color
+                            )
                         }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Paste text from clipboard into input")
+                    .accessibilityLabel("Paste from clipboard")
                     Spacer()
                     if !model.inputText.isEmpty || model.hasOutput {
-                        Button("Clear", role: .destructive) {
+                        Button("Clear", systemImage: "xmark.circle", role: .destructive) {
+                            StudioHaptics.selection()
                             model.clear()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .keyboardShortcut(.escape, modifiers: [])
+                        .help("Clear input and output (Esc)")
+                        .accessibilityLabel("Clear input and output")
                     }
                 }
             }
@@ -495,7 +522,15 @@ public struct DevUtilsActionView: View {
     }
 
     private func codeOutputBox(title: String?, value: String, copyKey: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let copyTitle: String =
+            if copiedKey == copyKey {
+                "Copied"
+            } else if model.mode == .uuid {
+                model.uuidCount == 1 ? "Copy UUID" : "Copy UUIDs"
+            } else {
+                "Copy Output"
+            }
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 if let title {
                     Text(title)
@@ -504,7 +539,7 @@ public struct DevUtilsActionView: View {
                 }
                 Spacer()
                 Button(
-                    copiedKey == copyKey ? "Copied" : "Copy Output",
+                    copyTitle,
                     systemImage: copiedKey == copyKey ? "checkmark" : "doc.on.clipboard"
                 ) {
                     copyText(value)
@@ -512,6 +547,8 @@ public struct DevUtilsActionView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help("Copy output to clipboard")
+                .accessibilityLabel(title.map { "Copy \($0)" } ?? copyTitle)
             }
             ScrollView([.vertical, .horizontal]) {
                 Text(value)
@@ -542,11 +579,15 @@ public struct DevUtilsActionView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help("Copy \(label) to clipboard")
+            .accessibilityLabel("Copy \(label)")
         }
     }
 
     private func markCopied(_ key: String) {
         copiedKey = key
+        StudioHaptics.selection()
+        studioToast?.show("Copied output")
         Task {
             try? await Task.sleep(for: .seconds(2))
             if copiedKey == key { copiedKey = nil }

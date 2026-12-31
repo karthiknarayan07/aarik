@@ -41,6 +41,8 @@ public struct FileLabActionView: View {
 
 private struct FileLabActionContent: View {
     @Bindable var model: FileLabToolModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImporting = false
     @State private var isPickingVault = false
     @State private var isPickingDecryptFolder = false
@@ -81,16 +83,32 @@ private struct FileLabActionContent: View {
                     Spacer()
                     Button("Cancel", role: .cancel) { model.cancelWork() }
                         .keyboardShortcut(.cancelAction)
+                        .help("Cancel current operation")
+                        .accessibilityLabel("Cancel work")
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
+                .padding(.horizontal, density.cardPadding)
+                .padding(.vertical, density.rowVerticalPadding + 4)
+            } else if model.action == .archive,
+                model.archiveOutputURL != nil || model.decryptedOutputDirectory != nil
+            {
+                VStack(spacing: density.rowVerticalPadding + 2) {
+                    if let out = model.archiveOutputURL {
+                        archiveResultBar(out)
+                    }
+                    if let extracted = model.decryptedOutputDirectory {
+                        decryptedResultBar(extracted)
+                    }
+                }
+                .padding(.horizontal, density.cardPadding)
+                .padding(.vertical, density.rowVerticalPadding + 2)
             }
         }
         .overlay {
             if isTargeted {
-                RoundedRectangle(cornerRadius: 14)
+                let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                shape
                     .strokeBorder(model.action.color, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
-                    .background(model.action.color.opacity(0.08), in: .rect(cornerRadius: 14))
+                    .background(model.action.color.opacity(0.08), in: shape)
                     .padding(8)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -151,6 +169,81 @@ private struct FileLabActionContent: View {
                 model.error = "Could not save QR code: \(failure.localizedDescription)"
             }
         }
+        .onChange(of: model.archiveOutputURL) { _, newURL in
+            guard let newURL else { return }
+            StudioHaptics.success()
+            studioToast?.show("Created \(newURL.lastPathComponent)")
+        }
+        .onChange(of: model.decryptedOutputDirectory) { _, newDir in
+            guard let newDir else { return }
+            StudioHaptics.success()
+            studioToast?.show("Unlocked into \(newDir.lastPathComponent)")
+        }
+    }
+
+    private func archiveResultBar(_ out: URL) -> some View {
+        let subtitle =
+            model.archiveOutputSize.map { $0.formatted(.byteCount(style: .file)) } ?? "Archive ready"
+        return StudioResultBar(
+            title: out.lastPathComponent,
+            subtitle: subtitle,
+            tint: .green,
+            outputURLs: [out]
+        ) {
+            Button("Save…", systemImage: "square.and.arrow.down") {
+                exportURL = out
+                isExporting = true
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .help("Save archive to a chosen location")
+            .accessibilityLabel("Save \(out.lastPathComponent)")
+
+            ShareLink(item: out) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Share archive")
+            .accessibilityLabel("Share \(out.lastPathComponent)")
+
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([out])
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Reveal archive in Finder")
+                .accessibilityLabel("Reveal \(out.lastPathComponent) in Finder")
+            #endif
+        }
+    }
+
+    private func decryptedResultBar(_ extracted: URL) -> some View {
+        StudioResultBar(
+            title: "Unlocked into \(extracted.lastPathComponent)",
+            subtitle: "Decrypted vault folder ready",
+            tint: .green,
+            outputURLs: [extracted]
+        ) {
+            ShareLink(item: extracted) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Share unlocked folder")
+            .accessibilityLabel("Share \(extracted.lastPathComponent)")
+
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([extracted])
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .help("Reveal unlocked folder in Finder")
+                .accessibilityLabel("Reveal \(extracted.lastPathComponent) in Finder")
+            #endif
+        }
     }
 
     @ViewBuilder private var archiveSection: some View {
@@ -168,10 +261,14 @@ private struct FileLabActionContent: View {
             HStack {
                 Button("Add Files or Folders…") { isImporting = true }
                     .disabled(model.isWorking)
+                    .help("Choose files or folders to include in the archive")
+                    .accessibilityLabel("Add files or folders")
                 Spacer()
                 if !model.inputURLs.isEmpty {
                     Button("Clear", role: .destructive) { model.clearAll() }
                         .disabled(model.isWorking)
+                        .help("Remove all selected files and folders")
+                        .accessibilityLabel("Clear selected files")
                 }
             }
         }
@@ -190,27 +287,8 @@ private struct FileLabActionContent: View {
                 .disabled(
                     model.isWorking || model.inputURLs.isEmpty
                         || (model.archiveMode == .encryptedVault && passwordBlank))
-        }
-        if let out = model.archiveOutputURL {
-            Section("Ready") {
-                LabeledContent("Output", value: out.lastPathComponent)
-                if let size = model.archiveOutputSize {
-                    LabeledContent("Size", value: size.formatted(.byteCount(style: .file)))
-                }
-                HStack {
-                    Button("Save…", systemImage: "square.and.arrow.down") {
-                        exportURL = out
-                        isExporting = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                    ShareLink(item: out)
-                    #if os(macOS)
-                        Button("Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([out])
-                        }
-                    #endif
-                }
-            }
+                .help("Build archive from the selected files")
+                .accessibilityLabel("Create archive")
         }
         Section("Unlock Encrypted Vault (.aar)") {
             if let vault = model.decryptVaultURL {
@@ -219,10 +297,14 @@ private struct FileLabActionContent: View {
             HStack {
                 Button("Choose Vault…") { isPickingVault = true }
                     .disabled(model.isWorking)
+                    .help("Choose an encrypted .aar vault file to unlock")
+                    .accessibilityLabel("Choose encrypted vault")
                 if model.decryptVaultURL != nil {
                     Spacer()
                     Button("Clear") { model.decryptVaultURL = nil }
                         .buttonStyle(.borderless)
+                        .help("Clear selected vault file")
+                        .accessibilityLabel("Clear selected vault")
                 }
             }
             if model.decryptVaultURL != nil {
@@ -231,20 +313,8 @@ private struct FileLabActionContent: View {
                 Button("Unlock & Extract To…") { isPickingDecryptFolder = true }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isWorking || blank)
-            }
-            if let extracted = model.decryptedOutputDirectory {
-                HStack {
-                    Label("Unlocked into \(extracted.lastPathComponent).", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .font(.caption)
-                    Spacer()
-                    #if os(macOS)
-                        Button("Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([extracted])
-                        }
-                        .font(.caption)
-                    #endif
-                }
+                    .help("Choose a destination folder and decrypt the vault")
+                    .accessibilityLabel("Unlock and extract vault")
             }
         }
     }
@@ -256,6 +326,8 @@ private struct FileLabActionContent: View {
             Button("Generate QR") { model.generateQR() }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isWorking || model.qrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Generate an offline QR code image")
+                .accessibilityLabel("Generate QR code")
             if let cgImage = model.generatedQRImage {
                 VStack(alignment: .leading, spacing: 10) {
                     Image(decorative: cgImage, scale: 1)
@@ -268,6 +340,8 @@ private struct FileLabActionContent: View {
                             isExportingQR = true
                         }
                         .buttonStyle(.borderedProminent)
+                        .help("Save generated QR code as a PNG file")
+                        .accessibilityLabel("Save QR code PNG")
                         if let png = model.generatedQRData {
                             Button(
                                 copiedKey == "qr" ? "Copied" : "Copy Image",
@@ -277,6 +351,8 @@ private struct FileLabActionContent: View {
                                 markCopied("qr")
                             }
                             .buttonStyle(.bordered)
+                            .help("Copy QR code image to clipboard")
+                            .accessibilityLabel("Copy QR code image")
                         }
                     }
                 }
@@ -285,6 +361,8 @@ private struct FileLabActionContent: View {
         Section("Decode QR / Barcode from Image") {
             Button("Choose Image…") { isImporting = true }
                 .disabled(model.isWorking)
+                .help("Choose an image to scan for QR codes or barcodes")
+                .accessibilityLabel("Choose image to decode")
             ForEach(model.decodedBarcodes) { code in
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -301,6 +379,8 @@ private struct FileLabActionContent: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Copy decoded payload to clipboard")
+                    .accessibilityLabel("Copy \(code.symbology) payload")
                 }
             }
         }
@@ -316,6 +396,8 @@ private struct FileLabActionContent: View {
             }
             Button("Choose File…") { isImporting = true }
                 .disabled(model.isWorking)
+                .help("Choose a file to compute SHA-256 and SHA-512 checksums")
+                .accessibilityLabel("Choose file for checksum")
         }
         if let report = model.checksumReport {
             Section("Hashes") {
@@ -352,11 +434,15 @@ private struct FileLabActionContent: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help("Copy \(label) hash to clipboard")
+            .accessibilityLabel("Copy \(label) hash")
         }
     }
 
     private func markCopied(_ key: String) {
         copiedKey = key
+        StudioHaptics.selection()
+        studioToast?.show("Copied to clipboard")
         Task {
             try? await Task.sleep(for: .seconds(2))
             if copiedKey == key { copiedKey = nil }

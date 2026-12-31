@@ -34,6 +34,8 @@ public struct CleanerActionView: View {
 
 private struct CleanerActionContent: View {
     @Bindable var model: CleanerToolModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isPickingFolder = false
     @State private var isConfirmingTrash = false
     @State private var isConfirmingPhotoDelete = false
@@ -55,7 +57,11 @@ private struct CleanerActionContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(model.action.color)
         .safeAreaBar(edge: .bottom) {
-            if !isEmpty { bottomBar.padding(.horizontal).padding(.vertical, 12) }
+            if !isEmpty {
+                bottomBar
+                    .padding(.horizontal, density.cardPadding)
+                    .padding(.vertical, density.rowVerticalPadding + 4)
+            }
         }
         .overlay { dropHighlight }
         .dropDestination(for: URL.self) { urls, _ in
@@ -92,17 +98,32 @@ private struct CleanerActionContent: View {
             Text("Recoverable items totaling \(formatted) will be moved to Trash.")
         }
         .quickLookPreview($previewURL)
+        .onChange(of: model.lastTrashSummary) { _, summary in
+            guard let summary else { return }
+            StudioHaptics.success()
+            let itemWord = summary.movedCount == 1 ? "item" : "items"
+            studioToast?.show("Moved \(summary.movedCount) \(itemWord) to Trash")
+        }
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label(model.action.title, systemImage: model.action.systemImage)
-        } description: {
-            Text(model.action.summary)
-        } actions: {
-            Button("Choose Folders or Files…") { isPickingFolder = true }
-                .buttonStyle(.borderedProminent)
+        VStack {
+            Spacer(minLength: 16)
+            StudioHeroDropCanvas(
+                title: model.action.title,
+                subtitle: model.action.summary,
+                systemImage: model.action.systemImage,
+                tint: model.action.color,
+                badges: ["SHA-256", "Vision Bursts", "Trash Only"],
+                primaryButtonTitle: "Choose Folders…",
+                isTargeted: isTargeted,
+                onPrimaryAction: { isPickingFolder = true }
+            )
+            .frame(maxWidth: 640)
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var mainForm: some View {
@@ -460,10 +481,14 @@ private struct CleanerActionContent: View {
     }
 
     @ViewBuilder private var dropHighlight: some View {
-        if isTargeted {
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(model.action.color, lineWidth: 3)
+        if isTargeted && !isEmpty {
+            let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+            shape
+                .strokeBorder(model.action.color, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                .background(model.action.color.opacity(0.08), in: shape)
                 .padding(8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
