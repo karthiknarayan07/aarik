@@ -195,6 +195,8 @@ public enum SettingsBackupRegistry: Sendable {
         SettingsStore.Keys.speed,
         "app.appearance",
         LiquidGlassPreference.defaultsKey,
+        StudioDensity.defaultsKey,
+        "sidebar.showSubTools",
         "tools.disabledIDs",
         "toolUsage.pinnedToolIDs",
         "quickLauncher.hotkeyPreset",
