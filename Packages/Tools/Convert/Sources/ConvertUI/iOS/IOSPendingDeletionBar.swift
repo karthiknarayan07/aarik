@@ -1,4 +1,5 @@
 #if os(iOS)
+    import AppCore
     import AppUI
     import Convert
     import SwiftUI
@@ -29,19 +30,24 @@
         }
     }
 
-    /// Layout for `IOSPendingDeletionBar`, separated from `ConvertModel` so previews and tests can exercise every state.
+    /// Layout for `IOSPendingDeletionBar`, separated from `ConvertModel` so previews and tests can exercise every
+    /// state.
     struct IOSPendingDeletionBarContent: View {
         let content: PendingDeletionBarContent
         let perform: () -> Void
         var removeKept: () -> Void = {}
         var openSettings: () -> Void = {}
 
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
         var body: some View {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(content.title)
                             .font(.headline)
+                            .monospacedDigit()
                         if !content.detail.isEmpty {
                             Text(content.detail)
                                 .font(.subheadline)
@@ -62,8 +68,12 @@
                     }
                 }
                 if let title = content.countedActionTitle {
-                    Button(role: content.isDestructiveAction ? .destructive : nil, action: perform) {
+                    Button(role: content.isDestructiveAction ? .destructive : nil) {
+                        StudioHaptics.lightImpact()
+                        perform()
+                    } label: {
                         Text(title)
+                            .monospacedDigit()
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -71,18 +81,31 @@
                         content.isDestructiveAction ? "Photos asks you to confirm before anything is moved" : "")
                 }
             }
-            .padding()
+            .padding(density.cardPadding)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: content.isDestructiveAction ? .orange : nil
+            )
+            .shadow(color: .black.opacity(reduceTransparency ? 0.05 : 0.1), radius: 10, y: 3)
+            .padding(.horizontal)
+            .padding(.bottom, 4)
         }
 
         @ViewBuilder private var secondaryButtons: some View {
             if content.offersSettings {
-                Button("Open Settings…", action: openSettings)
-                    .buttonStyle(.bordered)
+                Button("Open Settings…") {
+                    StudioHaptics.selection()
+                    openSettings()
+                }
+                .buttonStyle(.bordered)
             }
             if content.offersRemove {
-                Button(PendingDeletionBarContent.removeTitle, action: removeKept)
-                    .buttonStyle(.bordered)
-                    .accessibilityHint("Takes the kept originals off this list. Nothing is deleted.")
+                Button(PendingDeletionBarContent.removeTitle) {
+                    StudioHaptics.selection()
+                    removeKept()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Takes the kept originals off this list. Nothing is deleted.")
             }
         }
     }

@@ -69,6 +69,7 @@
     struct IOSConvertHome: View {
         @Bindable var scene: ConvertIOSScene
         @Bindable var model: ConvertModel
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             List {
@@ -82,11 +83,13 @@
                 }
             }
             .listStyle(.insetGrouped)
+            .listRowSpacing(density == .compact ? 2 : 4)
             .navigationTitle(scene.tool.title)
             .onAppear { model.selection = .overview }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        StudioHaptics.selection()
                         scene.isSettingsPresented = true
                     } label: {
                         Label("Settings…", systemImage: "gearshape")
@@ -100,6 +103,8 @@
     private struct IOSPageRow: View {
         let page: IOSPage
         let model: ConvertModel
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.studioToast) private var toast
 
         private var count: Int? {
             switch page {
@@ -122,7 +127,10 @@
                         Image(systemName: page.systemImage)
                             .symbolRenderingMode(.hierarchical)
                             .foregroundStyle(page.tint)
-                            .symbolEffect(.bounce, value: page == .completed ? model.activity.completed : 0)
+                            .symbolEffect(
+                                .bounce,
+                                value: Motion.bounceTrigger(
+                                    page == .completed ? model.activity.completed : 0, reduceMotion: reduceMotion))
                     }
                     if progress != nil || (count ?? 0) > 0 {
                         Spacer()
@@ -160,17 +168,29 @@
         @ViewBuilder private var menu: some View {
             switch page {
             case .files:
-                Button("Add Files…", systemImage: "plus") { model.perform(.addVideos) }
+                Button("Add Files…", systemImage: "plus") {
+                    StudioHaptics.selection()
+                    model.perform(.addVideos)
+                }
             case .queue:
                 Button(
                     model.isQueuePaused ? (model.waitsForStart ? "Start Queue" : "Resume Queue") : "Pause Queue",
                     systemImage: model.isQueuePaused ? "play.fill" : "pause.fill"
                 ) {
+                    let wasPaused = model.isQueuePaused
+                    StudioHaptics.lightImpact()
                     model.perform(.pauseOrResumeQueue)
+                    toast?.show(
+                        wasPaused ? "Queue Running" : "Queue Paused",
+                        systemImage: wasPaused ? "play.circle.fill" : "pause.circle.fill",
+                        tint: .orange
+                    )
                 }
             case .completed:
                 Button("Retry All Failed", systemImage: "arrow.clockwise") {
+                    StudioHaptics.lightImpact()
                     model.perform(.retryAllFailed)
+                    toast?.show("Retrying Failed Items", systemImage: "arrow.clockwise", tint: .blue)
                 }
                 .disabled(model.activity.failed == 0)
             default:
@@ -183,6 +203,7 @@
     struct IOSSearchResults: View {
         let model: ConvertModel
         let query: String
+        @Environment(\.studioToast) private var toast
 
         private func matches(_ items: [LibraryItem]) -> [LibraryItem] {
             guard !query.isEmpty else { return [] }
@@ -224,10 +245,43 @@
                 HStack {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Text(ByteFormat.string(item.byteSize)).foregroundStyle(.secondary)
+                    Text(ByteFormat.string(item.byteSize))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
             }
             .accessibilityElement(children: .combine)
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if isPhoto {
+                    Button("Queue", systemImage: "plus.circle") {
+                        StudioHaptics.lightImpact()
+                        model.addPhotosToQueue(clicked: item)
+                        toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
+                    }
+                    .tint(.green)
+                } else if item.isAvailable, let fileURL = item.fileURL {
+                    ShareLink(item: fileURL) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .tint(.blue)
+                    Button("Queue", systemImage: "plus.circle") {
+                        StudioHaptics.lightImpact()
+                        model.addToQueue(clicked: item)
+                        toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
+                    }
+                    .tint(.green)
+                    .disabled(!model.canAddToQueue(clicked: item))
+                }
+            }
+            .swipeActions(edge: .trailing) {
+                if !isPhoto {
+                    Button("Remove", systemImage: "trash", role: .destructive) {
+                        StudioHaptics.selection()
+                        model.removeFromLibrary(clicked: item)
+                        toast?.show("Removed from Files", systemImage: "minus.circle.fill", tint: .orange)
+                    }
+                }
+            }
         }
     }
 #endif

@@ -20,6 +20,7 @@
         var resolutionSectionTitle = "Resolution"
 
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.studioDensity) private var density
         @State private var showsBitRateTip = false
         @State private var showsMoreOptions = false
 
@@ -54,6 +55,7 @@
             Section(resolutionSectionTitle) {
                 ForEach(AdvancedOptions.Resolution.allCases) { option in
                     Button {
+                        StudioHaptics.selection()
                         resolution = option
                     } label: {
                         HStack(spacing: 12) {
@@ -82,6 +84,7 @@
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
+                        .padding(.vertical, density == .compact ? 0 : 2)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -141,14 +144,17 @@
                                 Spacer()
                                 if abs(bitRateMbps - suggested) >= 0.5 {
                                     Button("Use \(Int(suggested.rounded())) Mbps") {
+                                        StudioHaptics.selection()
                                         bitRateMbps = suggested
                                     }
                                     .font(.caption.weight(.medium))
+                                    .monospacedDigit()
                                     .buttonStyle(.borderless)
                                 }
                             }
 
                             Button {
+                                StudioHaptics.selection()
                                 withAnimation(Motion.animation(.snappy, reduceMotion: reduceMotion)) {
                                     showsBitRateTip.toggle()
                                 }
@@ -165,7 +171,8 @@
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Bit rate controls how much detail each second keeps.")
                                     Text(
-                                        "Start with Recommended — it stays sharp on phones and TVs while shrinking files most."
+                                        "Start with Recommended — it stays sharp on phones and TVs while shrinking "
+                                            + "files most."
                                     )
                                     Text("Go higher for sports or dark scenes, or keep original bit rate above.")
                                 }
@@ -197,6 +204,7 @@
                         Spacer()
                         Text(moreSummary)
                             .font(.caption)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -214,6 +222,7 @@
             Binding {
                 location.choice
             } set: { newValue in
+                StudioHaptics.selection()
                 if newValue == .folder, location.folderBookmark == nil {
                     isChoosingFolder = true
                 } else {
@@ -233,6 +242,7 @@
                         buttonTitle: "Change…",
                         accessibilityLabel: "Change the output folder"
                     ) {
+                        StudioHaptics.selection()
                         isChoosingFolder = true
                     }
                 }
@@ -253,16 +263,18 @@
     struct IOSItemSummaryHeader: View {
         let item: VideoItem
         let thumbnails: ThumbnailSource
+        @Environment(\.studioDensity) private var density
         @State private var image: CGImage?
 
         var body: some View {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                 poster
                 Text(item.name)
                     .font(.headline)
                     .textSelection(.enabled)
                 Text(ItemDescription.details(item))
                     .font(.callout)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                 if !item.badges.isEmpty {
                     BadgeFlowLayout(spacing: 4) {
@@ -289,18 +301,22 @@
         }
 
         private var poster: some View {
-            Rectangle()
+            let cornerRadius = max(8, density.cardCornerRadius - 4)
+            return Rectangle()
                 .fill(.quaternary)
                 .aspectRatio(16 / 10, contentMode: .fit)
                 .overlay {
                     if let image {
                         Image(decorative: image, scale: 1).resizable().scaledToFill()
                     } else {
-                        Image(systemName: item.isImage ? "photo" : "film").font(.largeTitle).foregroundStyle(.secondary)
+                        Image(systemName: item.isImage ? "photo" : "film")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .contentShape(.rect)
-                .clipShape(.rect(cornerRadius: 6))
+                .clipShape(.rect(cornerRadius: cornerRadius))
+                .studioGlassSurface(cornerRadius: cornerRadius)
                 .accessibilityHidden(true)
         }
     }

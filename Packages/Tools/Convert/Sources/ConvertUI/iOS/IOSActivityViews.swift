@@ -9,9 +9,12 @@
     import PhotosLibrary
     import SwiftUI
 
-    /// iOS Queue screen: shows waiting and converting jobs, pause/heat status, the low-battery warning, per-row cancel and Cancel All.
+    /// iOS Queue screen: shows waiting and converting jobs, pause/heat status, low-battery warning, swipe actions for
+    /// quick share/open/edit/cancel, and Start / Cancel All controls.
     struct IOSQueueView: View {
         let model: ConvertModel
+        @Environment(\.studioDensity) private var density
+        @Environment(\.studioToast) private var toast
         @State private var isConfirmingCancelAll = false
         @State private var editingJob: Job?
 
@@ -22,29 +25,36 @@
             let waitingText = waitsForStart ? "Ready to Start" : model.queuePause.statusText
             Group {
                 if jobs.isEmpty {
-                    ContentUnavailableView {
-                        Label("Queue Is Empty", systemImage: "list.bullet.rectangle")
-                    } description: {
-                        Text("Videos you add wait here until they convert.")
-                    } actions: {
-                        NavigationLink("Browse Photos", value: model.route(to: .photos))
-                            .buttonStyle(.borderedProminent)
-                        NavigationLink("Browse Files", value: model.route(to: .files))
-                    }
+                    queueEmptyState
                 } else {
                     List {
                         if model.services.wasPausedForBackgroundExpiration {
                             Section {
                                 Label(
-                                    "iOS stopped the background run. Interrupted items return to the queue; use the button below to try again.",
+                                    "iOS stopped the background run. Interrupted items return to the queue; "
+                                        + "use the button below to try again.",
                                     systemImage: "info.circle")
                             }
                         }
                         ForEach(jobs) { job in
                             row(for: job, waitingText: waitingText)
+                                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                    leadingSwipeActions(for: job)
+                                }
                                 .swipeActions(edge: .trailing) {
-                                    Button("Remove", systemImage: "trash", role: .destructive) {
+                                    Button(
+                                        job.state == .queued ? "Remove" : "Cancel",
+                                        systemImage: job.state == .queued ? "trash" : "xmark.circle",
+                                        role: .destructive
+                                    ) {
+                                        let wasQueued = job.state == .queued
+                                        StudioHaptics.selection()
                                         model.cancel(job)
+                                        toast?.show(
+                                            wasQueued ? "Removed from Queue" : "Cancelled Conversion",
+                                            systemImage: "minus.circle.fill",
+                                            tint: .orange
+                                        )
                                     }
                                 }
                         }
@@ -73,7 +83,14 @@
                 if !(model.isQueuePaused && !jobs.isEmpty) {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
+                            let wasPaused = model.isQueuePaused
+                            StudioHaptics.lightImpact()
                             model.toggleQueuePaused()
+                            toast?.show(
+                                wasPaused ? "Queue Resumed" : "Queue Paused",
+                                systemImage: wasPaused ? "play.circle.fill" : "pause.circle.fill",
+                                tint: .orange
+                            )
                         } label: {
                             Label(
                                 model.isQueuePaused ? "Resume" : "Pause",
@@ -84,26 +101,88 @@
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Cancel All…", systemImage: "xmark.circle") { isConfirmingCancelAll = true }
-                        .disabled(jobs.isEmpty)
+                    Button("Cancel All…", systemImage: "xmark.circle") {
+                        StudioHaptics.selection()
+                        isConfirmingCancelAll = true
+                    }
+                    .disabled(jobs.isEmpty)
                 }
             }
             .sensoryFeedback(.impact, trigger: model.isQueuePaused)
             .confirmationDialog("Cancel All Conversions?", isPresented: $isConfirmingCancelAll) {
-                Button("Cancel All Conversions", role: .destructive) { model.cancelAll() }
+                Button("Cancel All Conversions", role: .destructive) {
+                    StudioHaptics.selection()
+                    model.cancelAll()
+                    toast?.show("Queue Cleared", systemImage: "xmark.circle.fill", tint: .orange)
+                }
                 Button("Keep Converting", role: .cancel) {}
             } message: {
                 Text("Waiting videos leave the queue and the current conversion stops. Originals aren't touched.")
+            }
+        }
+
+        private var queueEmptyState: some View {
+            ScrollView {
+                VStack(spacing: density.sectionSpacing) {
+                    VStack(spacing: density == .compact ? 10 : 14) {
+                        Image(systemName: "list.bullet.rectangle")
+                            .font(.system(size: density == .compact ? 26 : 32, weight: .semibold))
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                        Text("Queue Is Empty")
+                            .font(density == .compact ? .headline : .title3.weight(.semibold))
+                        Text("Videos and photos you add wait here until they convert.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        HStack(spacing: 10) {
+                            NavigationLink("Browse Photos", value: model.route(to: .photos))
+                                .buttonStyle(.borderedProminent)
+                            NavigationLink("Browse Files", value: model.route(to: .files))
+                                .buttonStyle(.bordered)
+                        }
+                        .padding(.top, 4)
+                    }
+                    .padding(density.cardPadding + 8)
+                    .frame(maxWidth: .infinity)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .orange)
+                }
+                .padding(density.cardPadding)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
         }
     }
 
     extension IOSQueueView {
         @ViewBuilder
+        fileprivate func leadingSwipeActions(for job: Job) -> some View {
+            if job.source.isFileURL {
+                ShareLink(item: job.source) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .tint(.blue)
+                Button("Open", systemImage: "arrow.up.forward.square") {
+                    StudioHaptics.selection()
+                    model.host.open([job.source])
+                }
+                .tint(.indigo)
+            }
+            if job.state == .queued {
+                Button("Edit", systemImage: "slider.horizontal.3") {
+                    StudioHaptics.selection()
+                    editingJob = job
+                }
+                .tint(.orange)
+            }
+        }
+
+        @ViewBuilder
         fileprivate func row(for job: Job, waitingText: String?) -> some View {
             if job.state == .queued {
                 HStack(spacing: 10) {
                     Button {
+                        StudioHaptics.selection()
                         editingJob = job
                     } label: {
                         IOSQueueRowSummary(job: job, pauseText: waitingText, thumbnails: model.thumbnailSource)
@@ -118,7 +197,9 @@
                 }
             } else {
                 IOSQueueRow(job: job, pauseText: waitingText, thumbnails: model.thumbnailSource) {
+                    StudioHaptics.selection()
                     model.cancel(job)
+                    toast?.show("Cancelled Conversion", systemImage: "minus.circle.fill", tint: .orange)
                 }
             }
         }
@@ -127,13 +208,20 @@
         fileprivate func startButton(waitsForStart: Bool) -> some View {
             let saving = model.queuedSavingEstimate
             return Button {
+                StudioHaptics.lightImpact()
                 model.startQueue()
+                toast?.show(
+                    waitsForStart ? "Conversion Started" : "Queue Resumed",
+                    systemImage: "play.circle.fill",
+                    tint: .green
+                )
             } label: {
                 Text(
                     waitsForStart
                         ? QueueButtonTitle.startTitle(saved: saving > 0 ? ByteFormat.string(saving) : nil)
                         : "Resume"
                 )
+                .monospacedDigit()
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
@@ -148,6 +236,7 @@
         let job: Job
         let pauseText: String?
         let thumbnails: ThumbnailSource
+        @Environment(\.studioDensity) private var density
 
         var progress: Double? {
             if case .running(let progress) = job.state { return progress }
@@ -173,6 +262,7 @@
                         .truncationMode(.middle)
                     Text(subtitle)
                         .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                     if let progress {
                         ProgressView(value: progress)
@@ -183,7 +273,7 @@
                 Spacer(minLength: 0)
             }
             .contentShape(.rect)
-            .padding(.vertical, 2)
+            .padding(.vertical, density == .compact ? 1 : 3)
         }
     }
 
@@ -216,10 +306,13 @@
         }
     }
 
-    /// Everything that has finished, in one list like Fitness's history: what failed first (it needs a decision), then
-    /// the finished conversions with the space they saved, then the videos left as they were.
+    /// Everything that has finished, in one list: failed items first, then completed conversions with interactive
+    /// before/after comparison and quick share swipe actions, then items kept as they were.
     struct IOSCompletedView: View {
         let model: ConvertModel
+        @Environment(\.studioDensity) private var density
+        @Environment(\.studioToast) private var toast
+        @State private var compareTarget: IOSCompareTarget?
 
         var body: some View {
             let done = model.completedJobs
@@ -227,10 +320,28 @@
             let kept = model.keptAsIsJobs
             Group {
                 if done.isEmpty && failed.isEmpty && kept.isEmpty {
-                    ContentUnavailableView {
-                        Label("Nothing Finished Yet", systemImage: "checkmark.circle")
-                    } description: {
-                        Text("Converted videos, and videos kept as they were, show up here with what they saved.")
+                    ScrollView {
+                        VStack(spacing: density == .compact ? 10 : 14) {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: density == .compact ? 26 : 32, weight: .semibold))
+                                .foregroundStyle(.green)
+                                .accessibilityHidden(true)
+                            Text("Nothing Finished Yet")
+                                .font(density == .compact ? .headline : .title3.weight(.semibold))
+                            Text(
+                                "Converted videos and photos, plus items kept as they were, show up here with "
+                                    + "what they saved."
+                            )
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        }
+                        .padding(density.cardPadding + 8)
+                        .frame(maxWidth: .infinity)
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
+                        .padding(density.cardPadding)
+                        .frame(maxWidth: 640)
+                        .frame(maxWidth: .infinity)
                     }
                 } else {
                     List {
@@ -241,16 +352,27 @@
                                         job: row.job, reason: row.reason, thumbnails: model.thumbnailSource,
                                         assistant: model.assistant
                                     ) {
-                                        Button("Retry") { model.retry(row.job) }
-                                            .buttonStyle(.bordered)
-                                            .accessibilityLabel("Retry \(row.job.displayName)")
+                                        Button("Retry") {
+                                            StudioHaptics.lightImpact()
+                                            model.retry(row.job)
+                                            toast?.show(
+                                                "Retrying Conversion", systemImage: "arrow.clockwise", tint: .blue)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .accessibilityLabel("Retry \(row.job.displayName)")
                                     }
                                     .swipeActions(edge: .leading) {
-                                        Button("Retry", systemImage: "arrow.clockwise") { model.retry(row.job) }
-                                            .tint(.blue)
+                                        Button("Retry", systemImage: "arrow.clockwise") {
+                                            StudioHaptics.lightImpact()
+                                            model.retry(row.job)
+                                            toast?.show(
+                                                "Retrying Conversion", systemImage: "arrow.clockwise", tint: .blue)
+                                        }
+                                        .tint(.blue)
                                     }
                                     .swipeActions(edge: .trailing) {
                                         Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                                            StudioHaptics.selection()
                                             model.remove(row.job)
                                         }
                                     }
@@ -263,13 +385,44 @@
                         if !done.isEmpty {
                             Section {
                                 ForEach(done, id: \.job.id) { row in
+                                    let target = IOSCompareTarget(job: row.job, outcome: row.outcome)
                                     IOSCompletedRow(
                                         job: row.job, outcome: row.outcome, thumbnails: model.thumbnailSource,
                                         assistant: model.assistant,
-                                        reveal: { model.host.reveal([row.outcome.output]) }
+                                        reveal: {
+                                            StudioHaptics.selection()
+                                            model.host.reveal([row.outcome.output])
+                                            toast?.show("Opened in Files", systemImage: "folder.fill", tint: .blue)
+                                        },
+                                        compare: row.outcome.output.isFileURL
+                                            ? {
+                                                StudioHaptics.selection()
+                                                compareTarget = target
+                                            } : nil
                                     )
+                                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                        if row.outcome.output.isFileURL {
+                                            Button("Compare", systemImage: "rectangle.split.2x1") {
+                                                StudioHaptics.selection()
+                                                compareTarget = target
+                                            }
+                                            .tint(.purple)
+                                            ShareLink(item: row.outcome.output) {
+                                                Label("Share", systemImage: "square.and.arrow.up")
+                                            }
+                                            .tint(.blue)
+                                            Button("Files", systemImage: "folder") {
+                                                StudioHaptics.selection()
+                                                model.host.reveal([row.outcome.output])
+                                                toast?.show(
+                                                    "Opened in Files", systemImage: "folder.fill", tint: .blue)
+                                            }
+                                            .tint(.indigo)
+                                        }
+                                    }
                                     .swipeActions(edge: .trailing) {
                                         Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                                            StudioHaptics.selection()
                                             model.remove(row.job)
                                         }
                                     }
@@ -291,8 +444,17 @@
                                         job: row.job, reason: row.reason, thumbnails: model.thumbnailSource,
                                         assistant: model.assistant
                                     )
+                                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                        if row.job.source.isFileURL {
+                                            ShareLink(item: row.job.source) {
+                                                Label("Share", systemImage: "square.and.arrow.up")
+                                            }
+                                            .tint(.blue)
+                                        }
+                                    }
                                     .swipeActions(edge: .trailing) {
                                         Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                                            StudioHaptics.selection()
                                             model.remove(row.job)
                                         }
                                     }
@@ -310,8 +472,17 @@
             .toolbar {
                 if !failed.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Retry All", systemImage: "arrow.clockwise") { model.retryAllFailed() }
+                        Button("Retry All", systemImage: "arrow.clockwise") {
+                            StudioHaptics.lightImpact()
+                            model.retryAllFailed()
+                            toast?.show("Retrying All Failed Items", systemImage: "arrow.clockwise", tint: .blue)
+                        }
                     }
+                }
+            }
+            .sheet(item: $compareTarget) { target in
+                IOSCompareResultSheet(target: target) {
+                    model.host.reveal([target.outcome.output])
                 }
             }
             .sensoryFeedback(.success, trigger: done.count)
@@ -325,6 +496,8 @@
         let thumbnails: ThumbnailSource
         let assistant: AssistantServices
         let reveal: () -> Void
+        var compare: (() -> Void)? = nil
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             HStack(spacing: 12) {
@@ -353,14 +526,30 @@
                             .truncationMode(.middle)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 4)
+                if let compare {
+                    Button {
+                        compare()
+                    } label: {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.purple)
+                            .padding(6)
+                            .studioGlassSurface(cornerRadius: 10, tint: .purple, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Compare before and after for \(job.displayName)")
+                }
                 if !outcome.isVerified { WhyButton(assistant: assistant, job: job, outcome: outcome) }
                 ReportBadge(outcome: outcome) {
                     if !outcome.isVerified { WhyInline(assistant: assistant, job: job, outcome: outcome) }
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, density == .compact ? 1 : 3)
             .contextMenu {
+                if let compare {
+                    Button("Compare Before & After…", systemImage: "rectangle.split.2x1", action: compare)
+                }
                 if outcome.output.isFileURL {
                     Button("Show in Files", systemImage: "folder", action: reveal)
                     ShareLink(items: [outcome.output]) {
@@ -377,6 +566,7 @@
         let thumbnails: ThumbnailSource
         let assistant: AssistantServices
         @ViewBuilder var actions: Actions
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             HStack(spacing: 12) {
@@ -393,7 +583,7 @@
                 WhyButton(assistant: assistant, job: job, outcome: nil)
                 actions
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, density == .compact ? 1 : 3)
         }
     }
 

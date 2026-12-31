@@ -19,6 +19,7 @@
     struct IOSContinueSection: View {
         let model: ConvertModel
         @Environment(\.openToolRoute) private var openRoute
+        @Environment(\.studioDensity) private var density
 
         private var running: Job? {
             model.queuedJobs.first {
@@ -48,9 +49,10 @@
             if model.activity.queue > 0 {
                 Section("Continue") {
                     Button {
+                        StudioHaptics.selection()
                         openRoute(model.route(to: .queue))
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: density == .compact ? 5 : 6) {
                             HStack {
                                 Label(
                                     running?.displayName ?? "Queue",
@@ -68,12 +70,15 @@
                             }
                             if let progress {
                                 ProgressView(value: progress)
+                                    .tint(.orange)
                                     .accessibilityHidden(true)
                             }
                             Text(detail)
                                 .font(.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
+                        .padding(.vertical, density.rowVerticalPadding / 2)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("home.continue")
@@ -87,7 +92,8 @@
     struct IOSReadySection: View {
         let model: ConvertModel
         @Environment(\.openToolRoute) private var openRoute
-        @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 170
+        @Environment(\.studioDensity) private var density
+        @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 176
 
         private var buckets: [SavingsBucket] {
             model.assistant.smartPicks.buckets.filter { $0.couldFree > 0 }.prefix(6).map { $0 }
@@ -98,9 +104,10 @@
             if !buckets.isEmpty {
                 Section("Ready to Save") {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: density.gridSpacing) {
                             ForEach(buckets, id: \.identity) { bucket in
                                 Button {
+                                    StudioHaptics.selection()
                                     model.show(bucket)
                                     openRoute(model.routeToSelection())
                                 } label: {
@@ -110,17 +117,21 @@
                                             .foregroundStyle(.primary)
                                             .lineLimit(2)
                                         Text("Could free \(ByteFormat.string(bucket.couldFree))")
-                                            .font(.caption)
+                                            .font(.caption.weight(.semibold))
+                                            .monospacedDigit()
                                             .foregroundStyle(.green)
                                         Text(bucket.detail)
                                             .font(.caption2)
+                                            .monospacedDigit()
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
                                     .frame(width: min(cardWidth, 240))
                                     .frame(maxHeight: .infinity, alignment: .topLeading)
-                                    .padding(12)
-                                    .background(.fill.tertiary, in: .rect(cornerRadius: 16))
+                                    .padding(density.cardPadding)
+                                    .studioGlassSurface(
+                                        cornerRadius: density.cardCornerRadius, tint: .green, interactive: true)
+                                    .contentShape(.rect(cornerRadius: density.cardCornerRadius))
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityElement(children: .combine)
@@ -147,6 +158,7 @@
                 Section("Recent") {
                     ForEach(Array(recent), id: \.job.id) { entry in
                         Button {
+                            StudioHaptics.selection()
                             openRoute(model.route(to: .completed))
                         } label: {
                             HStack(spacing: 8) {
@@ -156,7 +168,8 @@
                                     .foregroundStyle(.primary)
                                 Spacer(minLength: 8)
                                 Text("Saved \(ByteFormat.string(entry.outcome.savedBytes))")
-                                    .font(.callout)
+                                    .font(.callout.weight(.medium))
+                                    .monospacedDigit()
                                     .foregroundStyle(.green)
                                 Image(systemName: "chevron.right")
                                     .font(.caption.weight(.semibold))

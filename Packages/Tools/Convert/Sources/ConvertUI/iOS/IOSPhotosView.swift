@@ -57,17 +57,24 @@
 
     private struct IOSPhotosAccessPrompt: View {
         let allow: () -> Void
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            ContentUnavailableView {
-                Label("See Your Photos Videos", systemImage: "photo.on.rectangle")
-            } description: {
-                Text(
-                    "\(AppInfo.displayName) lists your videos without downloading them and changes nothing in Photos "
-                        + "until you convert a video.")
-            } actions: {
-                Button("Allow Access to Photos…", action: allow)
-                    .buttonStyle(.borderedProminent)
+            ScrollView {
+                StudioHeroDropCanvas(
+                    title: "See Your Photos Videos",
+                    subtitle:
+                        "\(AppInfo.displayName) lists your videos without downloading them and changes nothing in "
+                        + "Photos until you convert a video.",
+                    systemImage: "photo.on.rectangle",
+                    tint: .pink,
+                    badges: ["Read-Only", "No Downloads", "HDR & 4K"],
+                    primaryButtonTitle: "Allow Access to Photos…",
+                    onPrimaryAction: allow
+                )
+                .padding(density.cardPadding)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -75,44 +82,68 @@
     private struct IOSPhotosAccessDenied: View {
         let isRestricted: Bool
         let openSettings: () -> Void
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            ContentUnavailableView {
-                Label("Photos Access Is Off", systemImage: "lock")
-            } description: {
-                Text(
-                    isRestricted
-                        ? "Access to Photos is restricted on \(DeviceCopy.thisDevice), so its videos can't be shown."
-                        : "Allow access to Photos in Settings to see your videos here.")
-            } actions: {
-                if !isRestricted {
-                    Button("Open Settings…", action: openSettings)
-                        .buttonStyle(.borderedProminent)
+            ScrollView {
+                VStack(spacing: density.sectionSpacing) {
+                    ContentUnavailableView {
+                        Label("Photos Access Is Off", systemImage: "lock")
+                    } description: {
+                        Text(
+                            isRestricted
+                                ? "Access to Photos is restricted on \(DeviceCopy.thisDevice), "
+                                    + "so its videos can't be shown."
+                                : "Allow access to Photos in Settings to see your videos here.")
+                    } actions: {
+                        if !isRestricted {
+                            Button("Open Settings…") {
+                                StudioHaptics.selection()
+                                openSettings()
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(density.cardPadding)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius)
                 }
+                .padding(density.cardPadding)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
         }
     }
 
     private struct IOSPhotosAccessLimited: View {
         let openSettings: () -> Void
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            ContentUnavailableView {
-                Label("No Videos Are Shared", systemImage: "photo.badge.exclamationmark")
-            } description: {
-                Text(
-                    "You gave \(AppInfo.displayName) access to some of your photos only, and none of them is a video. "
-                        + "Choose more videos to see them here.")
-            } actions: {
-                Button("Choose More Videos…") { LimitedLibraryPicker.present() }
-                    .buttonStyle(.borderedProminent)
-                Button("Open Settings…", action: openSettings)
+            ScrollView {
+                StudioHeroDropCanvas(
+                    title: "No Videos Are Shared",
+                    subtitle:
+                        "You gave \(AppInfo.displayName) access to some of your photos only, and none of them is a "
+                        + "video. Choose more videos to see them here.",
+                    systemImage: "photo.badge.exclamationmark",
+                    tint: .pink,
+                    badges: ["Limited Access"],
+                    primaryButtonTitle: "Choose More Videos…",
+                    secondaryButtonTitle: "Open Settings…",
+                    onPrimaryAction: { LimitedLibraryPicker.present() },
+                    onSecondaryAction: openSettings
+                )
+                .padding(density.cardPadding)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
         }
     }
 
     private struct IOSPhotosGridView: View {
         @Bindable var model: ConvertModel
+        @Environment(\.studioToast) private var toast
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var opened: UUID?
         @State private var isSelecting = false
         @Namespace private var zoom
@@ -144,7 +175,7 @@
                     model: model, count: model.selectedPhotoItems.count, isSelecting: $isSelecting,
                     clear: { browser.selection = [] })
             }
-            .animation(.smooth, value: isSelecting)
+            .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: isSelecting)
             .onChange(of: isSelecting) { _, newValue in
                 model.isSelecting = newValue
             }
@@ -173,7 +204,10 @@
                         } description: {
                             Text("No videos here match these filters.")
                         } actions: {
-                            Button("Clear Filters") { browser.quality = QualityFilter() }
+                            Button("Clear Filters") {
+                                StudioHaptics.selection()
+                                browser.quality = QualityFilter()
+                            }
                         }
                     } else {
                         ContentUnavailableView.search(text: browser.search)
@@ -202,10 +236,20 @@
                         .equatable()
                         .matchedTransitionSource(id: item.id, in: zoom)
                         .contextMenu {
-                            Button("Add to Queue", systemImage: "plus") { model.addPhotosToQueue(clicked: item) }
+                            Button("Add to Queue", systemImage: "plus") {
+                                StudioHaptics.lightImpact()
+                                model.addPhotosToQueue(clicked: item)
+                                toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
+                            }
                             Divider()
-                            Button("Show in Photos", systemImage: "photo.on.rectangle") { model.showInPhotos(item) }
-                            Button("Quick Look", systemImage: "eye") { model.quickLookPhotoPoster(of: item) }
+                            Button("Show in Photos", systemImage: "photo.on.rectangle") {
+                                StudioHaptics.selection()
+                                model.showInPhotos(item)
+                            }
+                            Button("Quick Look", systemImage: "eye") {
+                                StudioHaptics.selection()
+                                model.quickLookPhotoPoster(of: item)
+                            }
                         } preview: {
                             LibraryTile(item: item, state: MediaTileState(), thumbnails: model.thumbnailSource)
                                 .frame(width: 280, height: 190)
@@ -236,7 +280,10 @@
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("Try Again", action: retry)
+                    Button("Try Again") {
+                        StudioHaptics.selection()
+                        retry()
+                    }
                 }
             } else if isLoading {
                 ProgressView("Reading your Photos videos…")
@@ -251,6 +298,7 @@
     private struct IOSPhotosHeader: View {
         let totalBytes: Int64
         var mediaFilter: MediaKindFilter = .all
+        @Environment(\.studioDensity) private var density
 
         private var heading: String {
             guard totalBytes > 0 else {
@@ -272,21 +320,25 @@
         var body: some View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(heading)
-                    .font(.title3)
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
                     .accessibilityAddTraits(.isHeader)
                 Text("Nothing in Photos changes until you convert it")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .pink)
             .padding(.horizontal)
-            .padding(.vertical, 10)
+            .padding(.vertical, density.rowVerticalPadding)
             .accessibilityElement(children: .combine)
         }
     }
 
     private struct IOSLimitedPhotosNote: View {
         let openSettings: () -> Void
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             HStack(spacing: 8) {
@@ -296,14 +348,23 @@
                 Text("Limited access: only selected photos are shown.")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Button("Choose More…") { LimitedLibraryPicker.present() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                Button("Settings…", action: openSettings)
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
+                Button("Choose More…") {
+                    StudioHaptics.selection()
+                    LimitedLibraryPicker.present()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button("Settings…") {
+                    StudioHaptics.selection()
+                    openSettings()
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
             }
             .font(.caption)
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
             .padding(.horizontal)
             .padding(.bottom, 8)
             .accessibilityElement(children: .contain)

@@ -4,28 +4,34 @@
     import Convert
     import SwiftUI
 
-    /// The bar over a grid while selecting: "3 Videos · Could free about 1.2 GB" and a Next button to review
+    /// The Liquid Glass bar over a grid while selecting: "3 Videos · Save 1.2 GB" and a Next button to review
     /// resolution, quality, and save options before queuing.
     struct IOSSelectionBar: View {
         let model: ConvertModel
         let count: Int
         @Binding var isSelecting: Bool
         let clear: () -> Void
+
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
         @State private var isShowingOptions = false
 
         var body: some View {
             Group {
                 if isSelecting && count > 0 {
-                    VStack(spacing: 8) {
+                    VStack(spacing: density == .compact ? 6 : 8) {
                         Text(
                             QueueButtonTitle.selectionSummary(
                                 count: count,
                                 saved: model.couldFreeSelected > 0 ? ByteFormat.string(model.couldFreeSelected) : nil)
                         )
-                        .font(.footnote.weight(.medium))
+                        .font(.footnote.weight(.semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("selectionSummary")
                         Button {
+                            StudioHaptics.lightImpact()
                             isShowingOptions = true
                         } label: {
                             Label("Next", systemImage: "chevron.right")
@@ -37,9 +43,12 @@
                         .disabled(!model.canAddSelectionToQueue)
                         .accessibilityIdentifier("selectionNext")
                     }
+                    .padding(density.cardPadding)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
+                    .shadow(color: .black.opacity(reduceTransparency ? 0.05 : 0.12), radius: 12, y: 4)
                     .padding(.horizontal)
                     .padding(.bottom, 4)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .sheet(isPresented: $isShowingOptions) {

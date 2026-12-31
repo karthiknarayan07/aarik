@@ -5,8 +5,8 @@
     import SwiftUI
     import UniformTypeIdentifiers
 
-    /// The video tool as the iOS shell hosts it (ADR 0006): its home and pages are pushed from the Tools tab, its charts
-    /// are part of the Summary tab and its results part of Search. The tab bar is the shell's.
+    /// The video tool as the iOS shell hosts it (ADR 0006): its home and pages are pushed from the Tools tab,
+    /// its charts are part of the Summary tab and its results part of Search. The tab bar is the shell's.
     @MainActor
     @Observable
     public final class ConvertIOSScene: IOSToolScene {
@@ -65,6 +65,7 @@
     public struct VideoIOSSheets: ViewModifier {
         @Bindable var scene: ConvertIOSScene
         @Bindable var model: ConvertModel
+        @Environment(\.studioToast) private var toast
 
         private var alertShown: Binding<Bool> {
             Binding {
@@ -88,11 +89,19 @@
                     isPresented: $model.isImporterPresented, allowedContentTypes: [.movie, .image, .folder],
                     allowsMultipleSelection: true
                 ) { result in
-                    if case .success(let urls) = result { model.addFiles(urls) }
+                    if case .success(let urls) = result, !urls.isEmpty {
+                        model.addFiles(urls)
+                        StudioHaptics.success()
+                        let label = urls.count == 1 ? "Added 1 Item to Files" : "Added \(urls.count) Items to Files"
+                        toast?.show(label, systemImage: "folder.badge.plus", tint: .blue)
+                    }
                 }
                 .alert("Replace the Original?", isPresented: $model.isConfirmingReplace) {
                     Button("Cancel", role: .cancel) {}
-                    Button("Replace") { model.confirmReplace() }
+                    Button("Replace") {
+                        StudioHaptics.lightImpact()
+                        model.confirmReplace()
+                    }
                 } message: {
                     Text(
                         "The smaller copy is saved to Photos and verified first. Then Photos asks you to move the "

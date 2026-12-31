@@ -225,7 +225,8 @@
                 Text("Local Files")
             } footer: {
                 Text(
-                    "Estimated at the \(model.preset.displayName) preset. Nothing changes until you add videos to the queue."
+                    "Estimated at the \(model.preset.displayName) preset. "
+                        + "Nothing changes until you add videos to the queue."
                 )
             }
         }
@@ -235,11 +236,18 @@
         let totals: OverviewSummary.Totals
 
         var body: some View {
-            LabeledContent("Items", value: totals.count.formatted())
-            LabeledContent("Size", value: ByteFormat.string(totals.bytes))
+            LabeledContent("Items") {
+                Text(totals.count.formatted())
+                    .monospacedDigit()
+            }
+            LabeledContent("Size") {
+                Text(ByteFormat.string(totals.bytes))
+                    .monospacedDigit()
+            }
             LabeledContent("Could Free") {
                 if totals.couldFree > 0 {
                     Text("about \(ByteFormat.string(totals.couldFree))")
+                        .monospacedDigit()
                         .foregroundStyle(.tint)
                 } else {
                     Text("Nothing")
@@ -251,6 +259,7 @@
 
     private struct IOSSmartPicksSection: View {
         @Environment(\.openToolRoute) private var openRoute
+        @Environment(\.studioToast) private var toast
         let model: ConvertModel
 
         private var store: SmartPicksStore { model.assistant.smartPicks }
@@ -269,27 +278,46 @@
                                         .foregroundStyle(.secondary)
                                     Text(pick.bucket.detail)
                                         .font(.caption)
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                     ViewThatFits(in: .horizontal) {
                                         HStack {
                                             Button("Show") {
+                                                StudioHaptics.selection()
                                                 model.show(pick.bucket)
                                                 openRoute(model.routeToSelection())
                                             }
                                             .buttonStyle(.bordered)
-                                            Button("Add These to the Queue…") { model.addToQueue(pick.bucket) }
-                                                .buttonStyle(.borderedProminent)
-                                                .disabled(!model.canAddToQueue(pick.bucket))
+                                            Button("Add These to the Queue…") {
+                                                StudioHaptics.lightImpact()
+                                                model.addToQueue(pick.bucket)
+                                                toast?.show(
+                                                    "Added \(pick.title) to Queue",
+                                                    systemImage: "plus.circle.fill",
+                                                    tint: .blue
+                                                )
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .disabled(!model.canAddToQueue(pick.bucket))
                                         }
                                         VStack(alignment: .leading, spacing: 8) {
                                             Button("Show") {
+                                                StudioHaptics.selection()
                                                 model.show(pick.bucket)
                                                 openRoute(model.routeToSelection())
                                             }
                                             .buttonStyle(.bordered)
-                                            Button("Add These to the Queue…") { model.addToQueue(pick.bucket) }
-                                                .buttonStyle(.borderedProminent)
-                                                .disabled(!model.canAddToQueue(pick.bucket))
+                                            Button("Add These to the Queue…") {
+                                                StudioHaptics.lightImpact()
+                                                model.addToQueue(pick.bucket)
+                                                toast?.show(
+                                                    "Added \(pick.title) to Queue",
+                                                    systemImage: "plus.circle.fill",
+                                                    tint: .blue
+                                                )
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .disabled(!model.canAddToQueue(pick.bucket))
                                         }
                                     }
                                     .padding(.top, 2)
@@ -323,10 +351,12 @@
                                     Text(bucket.title)
                                     Text(bucket.detail)
                                         .font(.caption)
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Button("Show") {
+                                    StudioHaptics.selection()
                                     model.show(bucket)
                                     openRoute(model.routeToSelection())
                                 }
@@ -368,6 +398,7 @@
                     ForEach(summary.biggest) { entry in
                         let libraryName = entry.library == .photos ? "Photos" : "Local Files"
                         Button {
+                            StudioHaptics.selection()
                             reveal(entry)
                         } label: {
                             ViewThatFits(in: .horizontal) {
@@ -382,11 +413,13 @@
                                             .truncationMode(.middle)
                                         Text("\(libraryName) · \(ByteFormat.string(entry.bytes))")
                                             .font(.caption)
+                                            .monospacedDigit()
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     Text("about \(ByteFormat.string(entry.couldFree))")
                                         .font(.callout)
+                                        .monospacedDigit()
                                         .foregroundStyle(.tint)
                                 }
                                 VStack(alignment: .leading, spacing: 4) {
@@ -395,9 +428,11 @@
                                         .lineLimit(2)
                                     Text("\(libraryName) · \(ByteFormat.string(entry.bytes))")
                                         .font(.caption)
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                     Text("Could free about \(ByteFormat.string(entry.couldFree))")
                                         .font(.callout)
+                                        .monospacedDigit()
                                         .foregroundStyle(.tint)
                                 }
                             }
@@ -413,31 +448,55 @@
 
     private struct IOSOverviewEmptyState: View {
         @Environment(\.openToolRoute) private var openRoute
+        @Environment(\.studioDensity) private var density
         let model: ConvertModel
 
+        private var secondaryButtonTitle: String? {
+            if model.photos.isAuthorizationKnown, model.photos.authorization == .notDetermined {
+                return "Allow Access to Photos…"
+            }
+            if model.photos.authorization == .limited {
+                return "Choose More Photos…"
+            }
+            if model.photos.authorization == .denied {
+                return "Open Photos Settings…"
+            }
+            return nil
+        }
+
+        private func performSecondaryAction() {
+            if model.photos.isAuthorizationKnown, model.photos.authorization == .notDetermined {
+                model.allowPhotos()
+            } else if model.photos.authorization == .limited {
+                openRoute(model.route(to: .photos))
+            } else if model.photos.authorization == .denied {
+                model.openPhotosAccessSettings()
+            }
+        }
+
         var body: some View {
-            ContentUnavailableView {
-                Label("Welcome to \(AppInfo.displayName)", systemImage: "film.stack")
-            } description: {
-                Text(
-                    "See how much space your videos take, then keep smaller copies that look the same. "
-                        + "Nothing changes until you add videos to the queue.")
-            } actions: {
-                if model.photos.isAuthorizationKnown, model.photos.authorization == .notDetermined {
-                    Button("Allow Access to Photos…") { model.allowPhotos() }
-                        .buttonStyle(.borderedProminent)
+            ScrollView {
+                VStack(spacing: density.sectionSpacing) {
+                    StudioHeroDropCanvas(
+                        title: "Welcome to \(AppInfo.displayName)",
+                        subtitle:
+                            "See how much space your videos and photos take, then keep smaller copies that look "
+                            + "the same. Nothing changes until you start a conversion.",
+                        systemImage: "film.stack",
+                        tint: .blue,
+                        badges: ["4K Video", "HEVC", "Photos", "Offline"],
+                        primaryButtonTitle: "Add Local Files…",
+                        secondaryButtonTitle: secondaryButtonTitle,
+                        onPrimaryAction: {
+                            openRoute(model.route(to: .files))
+                            model.isImporterPresented = true
+                        },
+                        onSecondaryAction: secondaryButtonTitle == nil ? nil : performSecondaryAction
+                    )
                 }
-                if model.photos.authorization == .limited {
-                    Button("Choose More Photos…") { openRoute(model.route(to: .photos)) }
-                        .buttonStyle(.borderedProminent)
-                }
-                if model.photos.authorization == .denied {
-                    Button("Open Photos Settings…") { model.openPhotosAccessSettings() }
-                }
-                Button("Add Local Files…") {
-                    openRoute(model.route(to: .files))
-                    model.isImporterPresented = true
-                }
+                .padding(density.cardPadding)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
         }
     }

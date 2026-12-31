@@ -7,8 +7,8 @@
     import SwiftUI
     import UniformTypeIdentifiers
 
-    /// Approachable image Resolution checklist and collapsible More Options (Format, Quality %, Lossless, Custom W×H,
-    /// Target Size, Live Photo handling) shared between Conversion Options, Queue Editor, and iOS Settings.
+    /// Approachable 1-tap image presets, target-size pills, live StudioBeforeAfterSlider compare sheet, Resolution
+    /// checklist, and collapsible More Options shared between Conversion Options, Queue Editor, and iOS Settings.
     struct IOSImageQualitySections: View {
         @Binding var options: ImageAdvancedOptions
         var estimates: [ImageResolutionEstimate]? = nil
@@ -16,7 +16,9 @@
         var showsLivePhotoOption: Bool = true
         var sectionTitle = "Resolution"
         var previewImageURL: URL? = nil
+        var onQuickStart: (() -> Void)? = nil
 
+        @Environment(\.studioDensity) private var density
         @State private var showsMoreOptions = false
         @State private var showsCompareSheet = false
 
@@ -45,6 +47,7 @@
             Binding {
                 options.resolution == .custom
             } set: { enabled in
+                StudioHaptics.selection()
                 options.resolution = enabled ? .custom : .keepOriginal
             }
         }
@@ -62,10 +65,15 @@
         }
 
         var body: some View {
+            Section("Quick Presets") {
+                IOSImageQuickPresetPills(options: $options, onQuickStart: onQuickStart)
+            }
+
             Section("Format & Quality") {
                 QuickImageFormatBar(options: $options, sourceUTI: sourceUTI, showsQualityDetails: true)
                 if let previewImageURL {
                     Button {
+                        StudioHaptics.lightImpact()
                         showsCompareSheet = true
                     } label: {
                         Label("Compare Before & After…", systemImage: "rectangle.split.2x1")
@@ -74,7 +82,7 @@
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("iosImageInspector.compareBeforeAfter")
                     .sheet(isPresented: $showsCompareSheet) {
-                        ImageBeforeAfterCompareView(
+                        IOSImageLiveCompareSheet(
                             sourceURL: previewImageURL,
                             sourceUTI: sourceUTI,
                             options: $options,
@@ -84,10 +92,15 @@
                 }
             }
 
+            Section("Target File Size") {
+                IOSImageTargetSizePills(options: $options)
+            }
+
             Section(sectionTitle) {
                 ForEach(ImageAdvancedOptions.Resolution.primaryCases) { option in
                     let est = estimate(for: option)
                     Button {
+                        StudioHaptics.selection()
                         options.resolution = option
                     } label: {
                         HStack(spacing: 12) {
@@ -125,6 +138,7 @@
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
+                        .padding(.vertical, density == .compact ? 0 : 2)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -153,6 +167,7 @@
                             TextField("Width", value: $options.customMaxWidth, format: .number)
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
+                                .monospacedDigit()
                                 .frame(width: 90)
                             Text("px").foregroundStyle(.secondary)
                         }
@@ -162,29 +177,13 @@
                             TextField("Height", value: $options.customMaxHeight, format: .number)
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
+                                .monospacedDigit()
                                 .frame(width: 90)
                             Text("px").foregroundStyle(.secondary)
                         }
                         Text("Fits proportionally within these bounds without ever upscaling.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    }
-
-                    Picker("Target File Size", selection: $options.targetSize) {
-                        ForEach(ImageAdvancedOptions.TargetSize.allCases) { target in
-                            Text(target.title).tag(target)
-                        }
-                    }
-                    if options.targetSize == .custom {
-                        HStack {
-                            Text("Target Limit")
-                            Spacer()
-                            TextField("KB", value: $options.customTargetKB, format: .number)
-                                .keyboardType(.numberPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 90)
-                            Text("KB").foregroundStyle(.secondary)
-                        }
                     }
 
                     if showsLivePhotoOption {
@@ -200,6 +199,7 @@
                         Spacer()
                         Text(moreSummary)
                             .font(.caption)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -213,6 +213,7 @@
     struct IOSImageEstimateCard: View {
         let decision: ImagePlanDecision
         let originalBytes: Int64
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             switch decision {
@@ -221,7 +222,7 @@
                     estimate >= originalBytes * 98 / 100
                     ? "Similar size" : ByteFormat.savedPercent(before: originalBytes, after: estimate)
                 let afterFraction = originalBytes > 0 ? min(max(Double(estimate) / Double(originalBytes), 0), 1) : 1
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(ByteFormat.string(originalBytes)) → About \(ByteFormat.string(estimate))")
                             .font(.subheadline.weight(.semibold))
@@ -230,18 +231,19 @@
                         if let savedPercent {
                             Text(savedPercent)
                                 .font(.caption.weight(.semibold))
+                                .monospacedDigit()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(.green.opacity(0.16), in: .capsule)
                                 .foregroundStyle(.green)
                         }
                     }
-                    Text(
-                        "\(Int(targetSize.width.rounded())) × \(Int(targetSize.height.rounded())) · \(outputFormat.title)"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                    let width = Int(targetSize.width.rounded())
+                    let height = Int(targetSize.height.rounded())
+                    Text("\(width) × \(height) · \(outputFormat.title)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                     Gauge(value: afterFraction) {
                         Text("Estimated size")
                     }
@@ -249,7 +251,8 @@
                     .tint(.accentColor)
                     .accessibilityHidden(true)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, density.rowVerticalPadding / 2)
+                .accessibilityElement(children: .combine)
             case .keptAsIs(let reason, _):
                 Label("Kept as is: \(reason)", systemImage: "equal.circle")
                     .foregroundStyle(.secondary)

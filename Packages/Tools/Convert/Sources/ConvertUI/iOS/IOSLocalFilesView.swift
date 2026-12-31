@@ -6,12 +6,16 @@
     import QuickLook
     import SwiftUI
 
-    /// iOS Local Files browser: imports videos or folders via `.fileImporter`, shows estimated savings, and lets
-    /// users pick videos to queue (outputs saved to Documents or a chosen folder; Replace disabled).
+    /// iOS Local Files browser: imports videos or folders via `.studioFileImporter`, shows estimated savings, offers
+    /// Grid and swipeable List views, and lets users pick media to queue (outputs saved to Documents or a folder).
     struct IOSLocalFilesView: View {
         @Bindable var model: ConvertModel
+        @Environment(\.studioDensity) private var density
+        @Environment(\.studioToast) private var toast
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var opened: UUID?
         @State private var isSelecting = false
+        @State private var showsListLayout = false
         @Namespace private var zoom
 
         var body: some View {
@@ -33,9 +37,26 @@
             .navigationTitle(IOSPage.files.title)
             .navigationSubtitle(subtitle)
             .toolbar {
+                if !model.library.items.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            StudioHaptics.selection()
+                            withAnimation(Motion.animation(.snappy, reduceMotion: reduceMotion)) {
+                                showsListLayout.toggle()
+                            }
+                        } label: {
+                            Label(
+                                showsListLayout ? "Grid View" : "List View",
+                                systemImage: showsListLayout ? "square.grid.2x2" : "list.bullet"
+                            )
+                        }
+                        .accessibilityIdentifier("files.layoutToggle")
+                    }
+                }
                 IOSGridToolbar(browser: browser, shareURLs: model.shareURLs, isSelecting: $isSelecting)
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        StudioHaptics.lightImpact()
                         model.isImporterPresented = true
                     } label: {
                         Label("Add Files…", systemImage: "plus.circle")
@@ -53,7 +74,7 @@
                     model: model, count: model.selectedItems.count, isSelecting: $isSelecting,
                     clear: { browser.selection = [] })
             }
-            .animation(.smooth, value: isSelecting)
+            .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: isSelecting)
             .onChange(of: isSelecting) { _, newValue in
                 model.isSelecting = newValue
             }
@@ -79,56 +100,184 @@
                             } description: {
                                 Text("No videos here match these filters.")
                             } actions: {
-                                Button("Clear Filters") { browser.quality = QualityFilter() }
+                                Button("Clear Filters") {
+                                    StudioHaptics.selection()
+                                    browser.quality = QualityFilter()
+                                }
                             }
                         } else {
                             ContentUnavailableView.search(text: browser.search)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if showsListLayout {
+                    filesList(browser: browser, sections: sections)
                 } else {
-                    MediaGrid(
-                        sections: sections, selection: $browser.selection, name: \.name,
-                        actions: MediaGridActions(open: { opened = $0.first }, quickLook: model.toggleQuickLook),
-                        opensOnTap: !isSelecting
-                    ) {
-                        VStack(spacing: 0) {
-                            MediaKindPicker(selection: $browser.mediaFilter)
-                                .padding(.horizontal)
-                                .padding(.top, 8)
-                            SavingsHeader(
-                                couldFree: model.couldFreeShown, totalBytes: browser.snapshot.totalBytes,
-                                availableCount: browser.snapshot.items.count(where: \.isAvailable)
-                            ) {
-                                Menu {
-                                    Picker("Resolution", selection: $model.advanced.resolution) {
-                                        ForEach(AdvancedOptions.Resolution.allCases, id: \.self) {
-                                            Text($0.title).tag($0)
-                                        }
-                                    }
-                                } label: {
-                                    Label(model.advanced.resolution.title, systemImage: "slider.horizontal.3")
-                                }
-                            }
-                        }
-                    } tile: { item, state in
-                        LibraryTile(
-                            item: item, state: state, thumbnails: model.thumbnailSource,
-                            presetOverride: model.presetOverrides.shownOverride(
-                                for: item.id, default: model.preset)?.displayName
-                        ).equatable()
-                            .matchedTransitionSource(id: item.id, in: zoom)
-                            .contextMenu {
-                                IOSTileMenu(model: model, item: item)
-                            } preview: {
-                                LibraryTile(item: item, state: MediaTileState(), thumbnails: model.thumbnailSource)
-                                    .frame(width: 280, height: 190)
-                            }
-                    }
+                    filesGrid(browser: browser, sections: sections)
                 }
             }
             .safeAreaBar(edge: .bottom) {
                 if let error = model.library.persistenceError { IOSProblemNote(text: error) }
+            }
+        }
+
+        private func filesGrid(browser: LibraryBrowser, sections: [MediaSection<VideoItem>]) -> some View {
+            @Bindable var browser = browser
+            return MediaGrid(
+                sections: sections, selection: $browser.selection, name: \.name,
+                actions: MediaGridActions(open: { opened = $0.first }, quickLook: model.toggleQuickLook),
+                opensOnTap: !isSelecting
+            ) {
+                filesHeader(browser: browser)
+            } tile: { item, state in
+                LibraryTile(
+                    item: item, state: state, thumbnails: model.thumbnailSource,
+                    presetOverride: model.presetOverrides.shownOverride(
+                        for: item.id, default: model.preset)?.displayName
+                ).equatable()
+                    .matchedTransitionSource(id: item.id, in: zoom)
+                    .contextMenu {
+                        IOSTileMenu(model: model, item: item)
+                    } preview: {
+                        LibraryTile(item: item, state: MediaTileState(), thumbnails: model.thumbnailSource)
+                            .frame(width: 280, height: 190)
+                    }
+            }
+        }
+
+        private func filesList(browser: LibraryBrowser, sections: [MediaSection<VideoItem>]) -> some View {
+            @Bindable var browser = browser
+            return List {
+                Section {
+                    filesHeader(browser: browser)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.items) { item in
+                            localFileRow(item, browser: browser)
+                                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                    if item.isAvailable, let url = item.fileURL {
+                                        ShareLink(item: url) {
+                                            Label("Share", systemImage: "square.and.arrow.up")
+                                        }
+                                        .tint(.blue)
+                                        Button("Open", systemImage: "eye") {
+                                            StudioHaptics.selection()
+                                            model.quickLook(clicked: item)
+                                        }
+                                        .tint(.indigo)
+                                        Button("Queue", systemImage: "plus.circle") {
+                                            StudioHaptics.lightImpact()
+                                            model.addToQueue(clicked: item)
+                                            toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
+                                        }
+                                        .tint(.green)
+                                        .disabled(!model.canAddToQueue(clicked: item))
+                                    }
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    Button("Remove", systemImage: "trash", role: .destructive) {
+                                        StudioHaptics.selection()
+                                        model.removeFromLibrary(clicked: item)
+                                        toast?.show(
+                                            "Removed from Files", systemImage: "minus.circle.fill", tint: .orange)
+                                    }
+                                }
+                        }
+                    } header: {
+                        if !section.title.isEmpty {
+                            HStack {
+                                Text(section.title)
+                                Spacer()
+                                Text(section.subtitle)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+        }
+
+        private func localFileRow(_ item: VideoItem, browser: LibraryBrowser) -> some View {
+            let isSelected = browser.selection.contains(item.id)
+            let url = item.fileURL ?? URL(filePath: "/\(item.name)")
+            return Button {
+                StudioHaptics.selection()
+                if isSelecting {
+                    if isSelected {
+                        browser.selection.remove(item.id)
+                    } else {
+                        browser.selection.insert(item.id)
+                    }
+                } else {
+                    browser.selection = [item.id]
+                    opened = item.id
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    JobThumbnail(
+                        url: url,
+                        thumbnails: model.thumbnailSource.cache,
+                        thumbnailSource: model.thumbnailSource
+                    )
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(ItemDescription.details(item))
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if !isSelecting {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.vertical, density.rowVerticalPadding / 2)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+
+        private func filesHeader(browser: LibraryBrowser) -> some View {
+            @Bindable var browser = browser
+            return VStack(spacing: 0) {
+                MediaKindPicker(selection: $browser.mediaFilter)
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                SavingsHeader(
+                    couldFree: model.couldFreeShown, totalBytes: browser.snapshot.totalBytes,
+                    availableCount: browser.snapshot.items.count(where: \.isAvailable)
+                ) {
+                    Menu {
+                        Picker("Resolution", selection: $model.advanced.resolution) {
+                            ForEach(AdvancedOptions.Resolution.allCases, id: \.self) {
+                                Text($0.title).tag($0)
+                            }
+                        }
+                    } label: {
+                        Label(model.advanced.resolution.title, systemImage: "slider.horizontal.3")
+                    }
+                }
             }
         }
 
@@ -152,6 +301,7 @@
         var body: some ToolbarContent {
             ToolbarItem(placement: .primaryAction) {
                 Button(isSelecting ? "Done" : "Select") {
+                    StudioHaptics.selection()
                     isSelecting.toggle()
                     if !isSelecting { browser.selection = [] }
                 }
@@ -177,10 +327,12 @@
                         }
                         Divider()
                         Button("Select All", systemImage: "checkmark.circle") {
+                            StudioHaptics.selection()
                             browser.selection = Set(browser.snapshot.items.map(\.id))
                         }
                         if !browser.selection.isEmpty {
                             Button("Deselect All", systemImage: "xmark.circle") {
+                                StudioHaptics.selection()
                                 browser.selection = []
                             }
                         }
@@ -200,25 +352,41 @@
     private struct IOSLocalFilesWelcome: View {
         let error: String?
         let addFiles: () -> Void
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            VStack {
-                WelcomeState(
-                    "Add Media from Files", systemImage: "photo.on.rectangle.angled",
-                    lines: [
-                        "Nothing changes until you add items to the queue.",
-                        "Converted copies keep the date, location and camera details.",
-                        "Converted Files items are saved to \(DeviceCopy.filesAppLocation).",
-                    ]
-                ) {
-                    Button("Add Files…", action: addFiles)
-                        .buttonStyle(.borderedProminent)
+            ScrollView {
+                VStack(spacing: density.sectionSpacing) {
+                    StudioHeroDropCanvas(
+                        title: "Add Media from Files",
+                        subtitle:
+                            "Pick videos, photos, or folders. Originals stay untouched, metadata stays intact, "
+                            + "and copies save to \(DeviceCopy.filesAppLocation).",
+                        systemImage: "photo.on.rectangle.angled",
+                        tint: .blue,
+                        badges: ["4K", "HEVC", "MOV", "MP4", "HEIC", "RAW"],
+                        primaryButtonTitle: "Add Files…",
+                        onPrimaryAction: addFiles
+                    )
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Nothing changes until you start a conversion.", systemImage: "checkmark.shield")
+                        Label("Keeps capture date, location, and camera details.", systemImage: "tag")
+                        Label("Saved to \(DeviceCopy.filesAppLocation).", systemImage: "folder")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(density.cardPadding)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+
+                    if let error {
+                        IOSProblemNote(text: error)
+                    }
                 }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                        .padding()
-                }
+                .padding(density.cardPadding)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -226,24 +394,37 @@
     private struct IOSTileMenu: View {
         let model: ConvertModel
         let item: VideoItem
+        @Environment(\.studioToast) private var toast
 
         var body: some View {
-            Button("Add to Queue", systemImage: "plus") { model.addToQueue(clicked: item) }
-                .disabled(!model.canAddToQueue(clicked: item))
+            Button("Add to Queue", systemImage: "plus") {
+                StudioHaptics.lightImpact()
+                model.addToQueue(clicked: item)
+                toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
+            }
+            .disabled(!model.canAddToQueue(clicked: item))
             Divider()
-            Button("Quick Look", systemImage: "eye") { model.quickLook(clicked: item) }
-                .disabled(!item.isAvailable)
+            Button("Quick Look", systemImage: "eye") {
+                StudioHaptics.selection()
+                model.quickLook(clicked: item)
+            }
+            .disabled(!item.isAvailable)
             ShareLink(items: model.shareURLs(clicked: item)) {
                 Label("Share…", systemImage: "square.and.arrow.up")
             }
             .disabled(!item.isAvailable)
             Divider()
-            Button("Remove from Library", systemImage: "minus.circle") { model.removeFromLibrary(clicked: item) }
+            Button("Remove from Library", systemImage: "minus.circle") {
+                StudioHaptics.selection()
+                model.removeFromLibrary(clicked: item)
+                toast?.show("Removed from Files", systemImage: "minus.circle.fill", tint: .orange)
+            }
         }
     }
 
     struct IOSProblemNote: View {
         let text: String
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             Label {
@@ -252,9 +433,12 @@
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
             }
             .font(.caption)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .orange)
+            .padding(.horizontal)
+            .padding(.bottom, 4)
             .accessibilityElement(children: .combine)
         }
     }

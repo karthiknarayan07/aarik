@@ -15,6 +15,7 @@
         let job: Job
         let existing: ConvertJobSettings
         @Environment(\.dismiss) private var dismiss
+        @Environment(\.studioToast) private var toast
 
         @State private var options: AdvancedOptions
         @State private var imageOptions: ImageAdvancedOptions
@@ -83,6 +84,18 @@
             } ?? false
         }
 
+        private var quickPresetBinding: Binding<Preset?> {
+            Binding {
+                options.matchingQuickPreset
+            } set: { chosen in
+                guard let chosen else { return }
+                StudioHaptics.selection()
+                var updated = options
+                updated.apply(quickPreset: chosen)
+                options = updated
+            }
+        }
+
         private var canSave: Bool {
             if existing.videoAction != nil {
                 if isPhotos {
@@ -125,6 +138,7 @@
                         }
                         if existing.videoAction == nil, !model.photos.items.isEmpty || !model.library.items.isEmpty {
                             Button("Change Selected Item…", systemImage: "arrow.triangle.2.circlepath") {
+                                StudioHaptics.selection()
                                 isPickingVideo = true
                             }
                         }
@@ -141,13 +155,17 @@
                         Section("Video Action") {
                             Text(action.title)
                             Text(
-                                "The action and its reviewed changes are kept. Remove this job to choose a different action."
+                                "The action and its reviewed changes are kept. "
+                                    + "Remove this job to choose a different action."
                             )
                             .font(.caption).foregroundStyle(.secondary)
                         }
                     } else {
+                        Section("Quick Preset") {
+                            QuickPresetPillsView(selection: quickPresetBinding)
+                        }
                         Section("Share-Ready Size") {
-                            ShareTargetPicker(options: $options)
+                            IOSVideoTargetSizePills(options: $options)
                         }
                         IOSQualitySections(
                             resolution: $options.resolution,
@@ -178,7 +196,9 @@
 
                     Section {
                         Button("Remove from Queue", systemImage: "trash", role: .destructive) {
+                            StudioHaptics.selection()
                             model.remove(job)
+                            toast?.show("Removed from Queue", systemImage: "minus.circle.fill", tint: .orange)
                             dismiss()
                         }
                     }
@@ -187,10 +207,14 @@
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button("Cancel") {
+                            StudioHaptics.selection()
+                            dismiss()
+                        }
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
+                            StudioHaptics.success()
                             if isImage {
                                 model.updateQueuedImageJob(
                                     job, existing: existing, options: imageOptions,
@@ -204,6 +228,7 @@
                                     fileSaveLocation: fileSaveLocation,
                                     replacement: replacement)
                             }
+                            toast?.show("Queue Item Updated", systemImage: "checkmark.circle.fill", tint: .green)
                             dismiss()
                         }
                         .disabled(!canSave)

@@ -1,4 +1,5 @@
 #if os(iOS)
+    import AppCore
     import AppUI
     import Convert
     import SwiftUI
@@ -8,6 +9,7 @@
         @Binding var review: LossReview
         let cancel: () -> Void
         let convert: () -> Void
+        @Environment(\.studioDensity) private var density
 
         private var title: String {
             if review.settings.videoAction != nil { return "Review Changes to the Copy" }
@@ -30,12 +32,14 @@
                                         .font(.caption)
                                 }
                             }
+                            .padding(.vertical, density == .compact ? 0 : 2)
                             .accessibilityLabel("Skip \(entry.name). \(lostText)")
                         }
                     } header: {
                         Text(
                             review.settings.videoAction == nil
-                                ? "Converting can't keep everything in these videos. Turn on Skip for any you'd rather leave as they are."
+                                ? "Converting can't keep everything in these videos. "
+                                    + "Turn on Skip for any you'd rather leave as they are."
                                 : "The original stays unchanged. These items won't be included in the copy."
                         )
                         .textCase(nil)
@@ -45,11 +49,17 @@
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel", role: .cancel, action: cancel)
+                        Button("Cancel", role: .cancel) {
+                            StudioHaptics.selection()
+                            cancel()
+                        }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Convert Anyway", action: convert)
-                            .buttonStyle(.glassProminent)
+                        Button("Convert Anyway") {
+                            StudioHaptics.lightImpact()
+                            convert()
+                        }
+                        .buttonStyle(.glassProminent)
                     }
                 }
             }

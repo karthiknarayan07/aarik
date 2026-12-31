@@ -1,4 +1,5 @@
 #if os(iOS)
+    import AppCore
     import AppServices
     import AppUI
     import Convert
@@ -16,35 +17,52 @@
         var onQueued: (() -> Void)? = nil
         let dismiss: () -> Void
 
+        @Environment(\.studioDensity) private var density
+        @Environment(\.studioToast) private var toast
+        @State private var compareTarget: IOSCompareTarget?
+
         var body: some View {
-            if isCompact {
-                NavigationStack {
+            Group {
+                if isCompact {
+                    NavigationStack {
+                        content
+                            .navigationTitle("Conversion Options")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("Cancel") {
+                                        StudioHaptics.selection()
+                                        dismiss()
+                                    }
+                                }
+                            }
+                            .safeAreaInset(edge: .bottom) {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 12) { compactButtons }
+                                    VStack(spacing: 8) { compactButtons }
+                                }
+                                .controlSize(.large)
+                                .disabled(!model.canAddSelectionToQueue)
+                                .padding(density.cardPadding)
+                                .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+                                .padding(.horizontal)
+                                .padding(.bottom, 4)
+                            }
+                    }
+                } else {
                     content
-                        .navigationTitle("Conversion Options")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Cancel", action: dismiss)
-                            }
-                        }
-                        .safeAreaInset(edge: .bottom) {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 12) { compactButtons }
-                                VStack(spacing: 8) { compactButtons }
-                            }
-                            .controlSize(.large)
-                            .disabled(!model.canAddSelectionToQueue)
-                            .padding(.horizontal)
-                            .padding(.bottom, 4)
-                        }
                 }
-            } else {
-                content
+            }
+            .sheet(item: $compareTarget) { target in
+                IOSCompareResultSheet(target: target) {
+                    model.host.reveal([target.outcome.output])
+                }
             }
         }
 
         @ViewBuilder private var compactButtons: some View {
             Button {
+                StudioHaptics.lightImpact()
                 queue(startsQueue: false)
             } label: {
                 Text("Add to Queue").frame(maxWidth: .infinity)
@@ -52,6 +70,7 @@
             .buttonStyle(.glass)
             .accessibilityIdentifier("addSelectionToQueue")
             Button {
+                StudioHaptics.lightImpact()
                 queue(startsQueue: true)
             } label: {
                 Text("Convert Now").frame(maxWidth: .infinity)
@@ -67,9 +86,37 @@
                 try? await Task.sleep(for: .milliseconds(250))
                 model.requestAddSelectionToQueue(startsQueue: startsQueue)
                 if model.lossReview == nil && !model.isConfirmingReplace {
+                    toast?.show(
+                        startsQueue ? "Conversion Started" : "Added to Queue",
+                        systemImage: startsQueue ? "bolt.circle.fill" : "plus.circle.fill",
+                        tint: startsQueue ? .green : .blue
+                    )
                     onQueued?()
                 }
             }
+        }
+
+        private func quickStartNow() {
+            if isCompact {
+                queue(startsQueue: true)
+            } else {
+                model.convertSelectionNow()
+                if model.lossReview == nil && !model.isConfirmingReplace {
+                    toast?.show("Conversion Started", systemImage: "bolt.circle.fill", tint: .green)
+                }
+            }
+        }
+
+        private func completedTarget(for item: VideoItem) -> IOSCompareTarget? {
+            guard let url = item.fileURL?.standardizedFileURL else { return nil }
+            guard
+                let match = model.completedJobs.first(where: { entry in
+                    entry.outcome.output.isFileURL
+                        && (entry.job.source.standardizedFileURL == url
+                            || entry.outcome.source?.standardizedFileURL == url)
+                })
+            else { return nil }
+            return IOSCompareTarget(job: match.job, outcome: match.outcome)
         }
 
         private var selectedItems: [VideoItem] {
@@ -100,6 +147,7 @@
                 optionsBinding.wrappedValue.matchingQuickPreset
             } set: { chosen in
                 guard let chosen else { return }
+                StudioHaptics.selection()
                 var updated = optionsBinding.wrappedValue
                 updated.apply(quickPreset: chosen)
                 optionsBinding.wrappedValue = updated
@@ -169,6 +217,11 @@
                             } else if let imageDecision {
                                 IOSImageEstimateCard(decision: imageDecision, originalBytes: single.byteSize)
                             }
+                            if let completed = completedTarget(for: single) {
+                                IOSInlineCompletedCompareCard(target: completed) {
+                                    compareTarget = completed
+                                }
+                            }
                         } else {
                             IOSBulkSummaryCard(
                                 videoSources: videoSources,
@@ -196,7 +249,8 @@
                             sourceUTI: singleImage?.imageSourceUTI ?? images[0].imageSourceUTI,
                             showsLivePhotoOption: images.contains { $0.badges.contains(.livePhoto) },
                             sectionTitle: isMixed ? "Image Resolution" : "Resolution",
-                            previewImageURL: singleImage?.isAvailable == true ? singleImage?.fileURL : nil)
+                            previewImageURL: singleImage?.isAvailable == true ? singleImage?.fileURL : nil,
+                            onQuickStart: model.canAddSelectionToQueue ? quickStartNow : nil)
                     }
 
                     if !videos.isEmpty || model.videoActionOptions.mode != .convert {
@@ -216,7 +270,9 @@
                             )
                         }
                         Section("Share-Ready Size") {
-                            ShareTargetPicker(options: optionsBinding)
+                            IOSVideoTargetSizePills(
+                                options: optionsBinding,
+                                onQuickStart: model.canAddSelectionToQueue ? quickStartNow : nil)
                         }
                         IOSQualitySections(
                             resolution: optionsBinding.resolution,
@@ -254,6 +310,7 @@
     struct IOSSingleEstimateCard: View {
         let decision: PlanDecision
         let originalBytes: Int64
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             switch decision {
@@ -262,7 +319,7 @@
                     estimate >= originalBytes * 98 / 100
                     ? "Similar size" : ByteFormat.savedPercent(before: originalBytes, after: estimate)
                 let afterFraction = originalBytes > 0 ? min(max(Double(estimate) / Double(originalBytes), 0), 1) : 1
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(ByteFormat.string(originalBytes)) → About \(ByteFormat.string(estimate))")
                             .font(.subheadline.weight(.semibold))
@@ -271,6 +328,7 @@
                         if let savedPercent {
                             Text(savedPercent)
                                 .font(.caption.weight(.semibold))
+                                .monospacedDigit()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(.green.opacity(0.16), in: .capsule)
@@ -284,7 +342,8 @@
                     .tint(.accentColor)
                     .accessibilityHidden(true)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, density.rowVerticalPadding / 2)
+                .accessibilityElement(children: .combine)
             case .keptAsIs(let reason, _):
                 Label("Kept as is: \(reason)", systemImage: "equal.circle")
                     .foregroundStyle(.secondary)
@@ -298,6 +357,7 @@
         let imageItems: [VideoItem]
         let customVideo: DownscaleSpec?
         let imageSpec: ImageSpec
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
             let availableVideos = videoSources.filter(\.isAvailable)
@@ -342,13 +402,15 @@
                     availableCount == 1 ? "1 Item" : "\(availableCount) Items"
                 }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(noun)
                         .font(.headline)
+                        .monospacedDigit()
                     Spacer()
                     Text(freed > 0 ? "Could free ~\(ByteFormat.string(freed))" : "No space saved")
                         .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
                         .foregroundStyle(freed > 0 ? Color.green : Color.secondary)
                 }
                 if total > 0 {
@@ -366,7 +428,8 @@
                     }
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, density.rowVerticalPadding / 2)
+            .accessibilityElement(children: .combine)
             if losing > 0 {
                 StatusLabel(
                     losing == 1 ? "1 item will lose metadata" : "\(losing) items will lose metadata",

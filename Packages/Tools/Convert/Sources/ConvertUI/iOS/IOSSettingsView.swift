@@ -12,6 +12,8 @@
     public struct IOSSettingsView: View {
         @Bindable var model: ConvertModel
         @Environment(\.dismiss) private var dismiss
+        @Environment(\.studioDensity) private var density
+        @Environment(\.studioToast) private var toast
 
         @AppStorage(AppSettings.Keys.defaultResolution) private var resolution = AdvancedOptions.Resolution.p1080
         @AppStorage(AppSettings.Keys.defaultBitRateMbps) private var bitRateMbps = AdvancedOptions.suggestedHEVCMbps
@@ -38,6 +40,7 @@
             Binding {
                 saveTo == .folder ? .folder : .documents
             } set: { newValue in
+                StudioHaptics.selection()
                 if newValue == .folder, saveFolder == nil {
                     isChoosingFolder = true
                 } else {
@@ -46,9 +49,37 @@
             }
         }
 
+        private var activeDefaultsSummary: String {
+            let codecLabel = codec == .hevcKeepHDR ? "HEVC" : "H.264"
+            return "\(resolution.title) · \(codecLabel) · \(speed.title)"
+        }
+
         public var body: some View {
             NavigationStack {
                 Form {
+                    Section {
+                        HStack(spacing: 10) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.blue)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Active Defaults")
+                                    .font(.subheadline.weight(.semibold))
+                                Text(activeDefaultsSummary)
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .padding(density.cardPadding)
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
+                        .accessibilityElement(children: .combine)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+
                     IOSQualitySections(
                         resolution: $resolution,
                         bitRateMbps: $bitRateMbps,
@@ -113,6 +144,7 @@
                                     buttonTitle: "Choose…",
                                     accessibilityLabel: "Choose the output folder"
                                 ) {
+                                    StudioHaptics.selection()
                                     isChoosingFolder = true
                                 }
                             }
@@ -126,6 +158,7 @@
                     }
                     Section {
                         Button("Open Settings…") {
+                            StudioHaptics.selection()
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
@@ -140,7 +173,10 @@
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+                        Button("Done") {
+                            StudioHaptics.selection()
+                            dismiss()
+                        }
                     }
                 }
                 .studioFileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
@@ -151,6 +187,8 @@
                     guard (try? location.setFolder(url)) != nil else { return }
                     saveFolder = location.folderBookmark
                     saveTo = .folder
+                    StudioHaptics.success()
+                    toast?.show("Output Folder Updated", systemImage: "folder.fill", tint: .blue)
                 }
                 .onChange(of: resolution) { oldValue, newValue in
                     syncBitRateForResolutionChange(from: oldValue, to: newValue)
@@ -169,6 +207,7 @@
                 .onChange(of: imageLossless) { model.applyDefaultAdvancedOptions() }
                 .onChange(of: livePhotoMode) { model.applyDefaultAdvancedOptions() }
                 .onChange(of: speed) { _, newValue in
+                    StudioHaptics.selection()
                     if model.services.speed != newValue { model.services.speed = newValue }
                 }
                 .onChange(of: saveTo) { model.applyDefaultSaveLocation() }

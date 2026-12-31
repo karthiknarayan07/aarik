@@ -12,8 +12,10 @@
     struct IOSSavingsHero: View {
         let snapshot: OverviewCharts?
         let activity: ActivitySummary
+        @Environment(\.studioDensity) private var density
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @ScaledMetric(relativeTo: .largeTitle) private var ringSize: CGFloat = 190
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+        @ScaledMetric(relativeTo: .largeTitle) private var ringSize: CGFloat = 186
 
         private struct Part: Identifiable {
             let name: String
@@ -33,19 +35,29 @@
 
         private var hasData: Bool { !parts.isEmpty }
 
+        private var heroTint: Color {
+            guard let snapshot else { return .blue }
+            return snapshot.couldFree > 0 ? .blue : .green
+        }
+
         var body: some View {
-            VStack(spacing: 20) {
+            VStack(spacing: density == .compact ? 14 : 18) {
                 ring
-                    .frame(width: ringSize, height: ringSize)
+                    .frame(
+                        width: density == .compact ? min(ringSize, 164) : ringSize,
+                        height: density == .compact ? min(ringSize, 164) : ringSize
+                    )
                 VStack(spacing: 6) {
                     Text(headline)
-                        .font(.title.bold())
+                        .font(density == .compact ? .title2.bold() : .title.bold())
                         .multilineTextAlignment(.center)
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(Motion.animation(reduceMotion: reduceMotion), value: headline)
                         .accessibilityAddTraits(.isHeader)
                     Text(detail)
-                        .font(.body)
+                        .font(density == .compact ? .subheadline : .body)
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(Motion.animation(reduceMotion: reduceMotion), value: detail)
                         .foregroundStyle(.secondary)
@@ -53,7 +65,9 @@
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(density.cardPadding + 4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: heroTint)
+            .shadow(color: .black.opacity(reduceTransparency ? 0.04 : 0.08), radius: 12, y: 4)
             .accessibilityIdentifier("overview.hero")
         }
 
@@ -79,6 +93,7 @@
                     VStack(spacing: 2) {
                         Text(ByteFormat.string(snapshot?.savedBytes ?? 0))
                             .font(.title2.bold())
+                            .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .contentTransition(.numericText())
@@ -127,14 +142,19 @@
         let identifier: String
         let open: () -> Void
         @ViewBuilder var chart: Chart
+        @Environment(\.studioDensity) private var density
 
         var body: some View {
-            Button(action: open) {
-                VStack(alignment: .leading, spacing: 8) {
+            Button {
+                StudioHaptics.selection()
+                open()
+            } label: {
+                VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                     HStack {
                         Label(title, systemImage: systemImage)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(tint)
+                            .lineLimit(1)
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
@@ -142,21 +162,28 @@
                     }
                     Text(value)
                         .font(.title2.bold())
+                        .monospacedDigit()
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                     Text(caption)
                         .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                     chart
-                        .frame(height: 44)
+                        .frame(height: density == .compact ? 38 : 44)
                         .accessibilityHidden(true)
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity, alignment: .topLeading)
-                .background(.background.secondary, in: .rect(cornerRadius: 20))
-                .contentShape(.rect(cornerRadius: 20))
+                .padding(density.cardPadding)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: density == .compact ? 136 : 150,
+                    maxHeight: .infinity,
+                    alignment: .topLeading
+                )
+                .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint, interactive: true)
+                .contentShape(.rect(cornerRadius: density.cardCornerRadius))
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
@@ -173,6 +200,7 @@
         let activity: ActivitySummary
         var groupsPage: IOSPage = .photos
         let open: (IOSPage) -> Void
+        @Environment(\.studioDensity) private var density
 
         private struct Count: Identifiable {
             let name: String
@@ -196,7 +224,10 @@
         }
 
         var body: some View {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12)], spacing: 12) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 155), spacing: density.gridSpacing)],
+                spacing: density.gridSpacing
+            ) {
                 IOSInsightCard(
                     title: "Space Saved", systemImage: "arrow.down.circle.fill", tint: .green,
                     value: ByteFormat.string(snapshot?.savedBytes ?? 0),
@@ -310,6 +341,7 @@
     /// Full-size charts with axes, for the Overview's Trends section.
     struct IOSTrendCharts: View {
         let snapshot: OverviewCharts?
+        @Environment(\.studioDensity) private var density
 
         private var history: [OverviewCharts.DayThroughput] { snapshot?.throughput ?? [] }
 
@@ -317,7 +349,7 @@
 
         var body: some View {
             if !history.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                     Text("Space Saved by Day")
                         .font(.headline)
                     Chart(history) { day in
@@ -335,11 +367,14 @@
                         AxisMarks { value in
                             AxisGridLine()
                             AxisValueLabel {
-                                if let raw = value.as(Double.self) { Text(ByteFormat.string(Int64(raw.rounded()))) }
+                                if let raw = value.as(Double.self) {
+                                    Text(ByteFormat.string(Int64(raw.rounded())))
+                                        .monospacedDigit()
+                                }
                             }
                         }
                     }
-                    .frame(height: 160)
+                    .frame(height: density == .compact ? 140 : 160)
                     .accessibilityChartDescriptor(
                         BarChartDescriptor(
                             title: "Space Saved by Day",
@@ -347,10 +382,10 @@
                             xTitle: "Day", yTitle: "Saved",
                             points: history.map { ($0.day.formatted(Self.dayFormat), Double($0.savedBytes)) }))
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, density.rowVerticalPadding / 2)
             }
             if let groups = snapshot?.groups, !groups.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                     Text("Savings by Group")
                         .font(.headline)
                     let visibleGroups = Array(groups.prefix(6))
@@ -375,13 +410,16 @@
                         AxisMarks { value in
                             AxisGridLine()
                             AxisValueLabel {
-                                if let raw = value.as(Double.self) { Text(ByteFormat.string(Int64(raw.rounded()))) }
+                                if let raw = value.as(Double.self) {
+                                    Text(ByteFormat.string(Int64(raw.rounded())))
+                                        .monospacedDigit()
+                                }
                             }
                         }
                     }
                     .chartYAxis(.hidden)
                     .chartPlotStyle { $0.padding(.top, 22).padding(.bottom, 6) }
-                    .frame(height: CGFloat(visibleGroups.count) * 58 + 44)
+                    .frame(height: CGFloat(visibleGroups.count) * (density == .compact ? 52 : 58) + 44)
                     .accessibilityChartDescriptor(
                         BarChartDescriptor(
                             title: "Savings by Group",
