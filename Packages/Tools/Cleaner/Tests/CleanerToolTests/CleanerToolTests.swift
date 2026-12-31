@@ -250,4 +250,105 @@ private func makePhotoScene(at url: URL, width: Int, height: Int, format: UTType
         #expect(report.rawPhotosCount == 1)
         #expect(report.findings.count == 3)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func duplicateFinderParallelHashingIsDeterministicAcrossDuplicateBasenames() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let folderA = dir.appending(path: "folder-a", directoryHint: .isDirectory)
+        let folderB = dir.appending(path: "folder-b", directoryHint: .isDirectory)
+        let folderC = dir.appending(path: "folder-c", directoryHint: .isDirectory)
+        for folder in [folderA, folderB, folderC] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+
+        let payloadLarge = Data(repeating: 0x3A, count: 8192)
+        let payloadSmall = Data(repeating: 0x5C, count: 4096)
+        let uniqueLarge = Data(repeating: 0x7E, count: 8192)
+        let uniqueSmall = Data(repeating: 0x9F, count: 4096)
+
+        try payloadLarge.write(to: folderA.appending(path: "shared.bin"))
+        try payloadLarge.write(to: folderB.appending(path: "shared.bin"))
+        try payloadLarge.write(to: folderC.appending(path: "shared.bin"))
+
+        try payloadSmall.write(to: folderA.appending(path: "data.bin"))
+        try payloadSmall.write(to: folderB.appending(path: "data.bin"))
+
+        try uniqueLarge.write(to: folderC.appending(path: "unique-large.bin"))
+        try uniqueSmall.write(to: folderC.appending(path: "unique-small.bin"))
+
+        let serialClusters = try await DuplicateFinder.scan(
+            urls: [dir],
+            sensitivity: .exactOnly,
+            policy: StudioBatchPolicy(maxConcurrency: 1)
+        )
+        let parallelClusters = try await DuplicateFinder.scan(
+            urls: [dir],
+            sensitivity: .exactOnly,
+            policy: StudioBatchPolicy(maxConcurrency: 3)
+        )
+
+        #expect(serialClusters.count == 2)
+        #expect(parallelClusters.count == 2)
+        #expect(parallelClusters.map(\.estimatedSavingsBytes) == [16_384, 4096])
+        #expect(parallelClusters.map(\.recommendedKeepID) == serialClusters.map(\.recommendedKeepID))
+        #expect(
+            parallelClusters.map { $0.items.map(\.id) } == serialClusters.map { $0.items.map(\.id) }
+        )
+        #expect(parallelClusters[0].items.count == 3)
+        #expect(parallelClusters[1].items.count == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func duplicateFinderParallelScanRespectsCancellation() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let payload = Data(repeating: 0x42, count: 8192)
+        try payload.write(to: dir.appending(path: "copy-1.bin"))
+        try payload.write(to: dir.appending(path: "copy-2.bin"))
+        try payload.write(to: dir.appending(path: "copy-3.bin"))
+
+        let cancelledTask = Task {
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            return try await DuplicateFinder.scan(
+                urls: [dir],
+                sensitivity: .exactOnly,
+                policy: StudioBatchPolicy(maxConcurrency: 3)
+            )
+        }
+        cancelledTask.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledTask.value
+        }
+
+        final class CheckpointCounter: Sendable {
+            private let count = Mutex<Int>(0)
+
+            func increment() -> Int {
+                count.withLock { current in
+                    current += 1
+                    return current
+                }
+            }
+        }
+
+        let counter = CheckpointCounter()
+        await #expect(throws: CancellationError.self) {
+            _ = try await DuplicateFinder.scan(
+                urls: [dir],
+                sensitivity: .exactOnly,
+                policy: StudioBatchPolicy(maxConcurrency: 3),
+                checkpoint: {
+                    if counter.increment() >= 2 {
+                        throw CancellationError()
+                    }
+                }
+            )
+        }
+    }
 }

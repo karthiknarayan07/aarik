@@ -1,3 +1,4 @@
+import AppCore
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -5,6 +6,7 @@ import MediaEngine
 import PDFKit
 import UniformTypeIdentifiers
 import Vision
+import os
 
 /// Recognition accuracy level for offline batch Vision OCR.
 public enum BatchOCRAccuracy: String, CaseIterable, Identifiable, Sendable {
@@ -274,6 +276,7 @@ public struct BatchOCRProgress: Equatable, Sendable {
 /// Offline batch Vision OCR engine supporting images and PDFs, entity extraction, and atomic non-overwriting exports.
 public enum BatchVisionOCRService: Sendable {
     public static let maxBatchFiles = 50
+    public static let maxVisionConcurrency = 3
     private static let pdfRenderScale: CGFloat = 2.0
     private static let maxRenderDimension: CGFloat = 4096
     private static let maxCollisionAttempts = 10_000
@@ -285,28 +288,76 @@ public enum BatchVisionOCRService: Sendable {
         return type.conforms(to: .pdf) || type.conforms(to: .image)
     }
 
-    /// Processes up to `maxBatchFiles` image and PDF URLs off the main actor using Apple Vision OCR.
+    /// Processes up to `maxBatchFiles` image and PDF URLs in bounded parallel off the main actor using Apple Vision OCR
+    /// via `StudioBatchExecutor.mapResilient`, capping concurrency for Vision memory safety while preserving order.
+    @concurrent
     public static func process(
         urls: [URL],
         accuracy: BatchOCRAccuracy = .accurate,
         usesLanguageCorrection: Bool = true,
+        policy: StudioBatchPolicy = .recommended(),
         onProgress: @escaping @Sendable (BatchOCRProgress) -> Void = { _ in }
     ) async throws -> [BatchOCRDocumentResult] {
+        try Task.checkCancellation()
         let limitedURLs = Array(urls.prefix(maxBatchFiles))
         guard !limitedURLs.isEmpty else { return [] }
 
-        let worker = Task.detached(priority: .userInitiated) { () throws -> [BatchOCRDocumentResult] in
-            try processSync(
-                urls: limitedURLs,
-                accuracy: accuracy,
-                usesLanguageCorrection: usesLanguageCorrection,
-                onProgress: onProgress
+        let effectivePolicy = StudioBatchPolicy(
+            maxConcurrency: min(policy.maxConcurrency, maxVisionConcurrency)
+        )
+        let total = limitedURLs.count
+        let firstFileName = limitedURLs[0].lastPathComponent
+        let lastFileName = OSAllocatedUnfairLock(initialState: firstFileName)
+
+        onProgress(
+            BatchOCRProgress(
+                completedCount: 0,
+                totalCount: total,
+                currentFileName: firstFileName,
+                fraction: 0
             )
+        )
+
+        let outcomes = try await StudioBatchExecutor.mapResilient(
+            limitedURLs,
+            policy: effectivePolicy,
+            onProgress: { update in
+                let fileName = lastFileName.withLock { $0 }
+                onProgress(
+                    BatchOCRProgress(
+                        completedCount: update.completed,
+                        totalCount: update.total,
+                        currentFileName: fileName,
+                        fraction: update.fraction
+                    )
+                )
+            }
+        ) { _, url in
+            defer { lastFileName.withLock { $0 = url.lastPathComponent } }
+            return try autoreleasepool {
+                try processOneDocumentStrict(
+                    url: url,
+                    accuracy: accuracy,
+                    usesLanguageCorrection: usesLanguageCorrection
+                )
+            }
         }
-        return try await withTaskCancellationHandler {
-            try await worker.value
-        } onCancel: {
-            worker.cancel()
+
+        return zip(limitedURLs, outcomes).map { url, outcome in
+            switch outcome {
+            case .success(let documentResult):
+                return documentResult
+            case .failure(let message):
+                return BatchOCRDocumentResult(
+                    sourceURL: url,
+                    fileName: url.lastPathComponent,
+                    pageCount: 0,
+                    extractedText: "",
+                    wordCount: 0,
+                    entities: .empty,
+                    errorMessage: message
+                )
+            }
         }
     }
 
@@ -374,107 +425,43 @@ public enum BatchVisionOCRService: Sendable {
 
     // MARK: Processing Pipeline
 
-    private static func processSync(
-        urls: [URL],
-        accuracy: BatchOCRAccuracy,
-        usesLanguageCorrection: Bool,
-        onProgress: @Sendable (BatchOCRProgress) -> Void
-    ) throws -> [BatchOCRDocumentResult] {
-        let total = urls.count
-        var results: [BatchOCRDocumentResult] = []
-        results.reserveCapacity(total)
-
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
-            let fileName = url.lastPathComponent
-            onProgress(
-                BatchOCRProgress(
-                    completedCount: index,
-                    totalCount: total,
-                    currentFileName: fileName,
-                    fraction: Double(index) / Double(total)
-                )
-            )
-
-            let documentResult = try processOneDocument(
-                url: url,
-                fileIndex: index,
-                totalFiles: total,
-                accuracy: accuracy,
-                usesLanguageCorrection: usesLanguageCorrection,
-                onProgress: onProgress
-            )
-            results.append(documentResult)
-
-            onProgress(
-                BatchOCRProgress(
-                    completedCount: index + 1,
-                    totalCount: total,
-                    currentFileName: fileName,
-                    fraction: Double(index + 1) / Double(total)
-                )
-            )
-        }
-        return results
-    }
-
-    private static func processOneDocument(
+    private static func processOneDocumentStrict(
         url: URL,
-        fileIndex: Int,
-        totalFiles: Int,
         accuracy: BatchOCRAccuracy,
-        usesLanguageCorrection: Bool,
-        onProgress: @Sendable (BatchOCRProgress) -> Void
+        usesLanguageCorrection: Bool
     ) throws -> BatchOCRDocumentResult {
+        try Task.checkCancellation()
         let fileName = url.lastPathComponent
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
-        do {
-            let isPDF = isPDFURL(url)
-            let extracted: (pageCount: Int, text: String)
-            if isPDF {
-                extracted = try processPDF(
-                    at: url,
-                    fileName: fileName,
-                    fileIndex: fileIndex,
-                    totalFiles: totalFiles,
-                    accuracy: accuracy,
-                    usesLanguageCorrection: usesLanguageCorrection,
-                    onProgress: onProgress
-                )
-            } else {
-                extracted = try processImage(
-                    at: url,
-                    accuracy: accuracy,
-                    usesLanguageCorrection: usesLanguageCorrection
-                )
-            }
-
-            let trimmed = extracted.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let entities = BatchOCREntities.extract(from: trimmed)
-            return BatchOCRDocumentResult(
-                sourceURL: url,
-                fileName: fileName,
-                pageCount: extracted.pageCount,
-                extractedText: trimmed,
-                wordCount: BatchOCRDocumentResult.countWords(in: trimmed),
-                entities: entities,
-                errorMessage: nil
+        let isPDF = isPDFURL(url)
+        let extracted: (pageCount: Int, text: String)
+        if isPDF {
+            extracted = try processPDF(
+                at: url,
+                accuracy: accuracy,
+                usesLanguageCorrection: usesLanguageCorrection
             )
-        } catch let error as CancellationError {
-            throw error
-        } catch {
-            return BatchOCRDocumentResult(
-                sourceURL: url,
-                fileName: fileName,
-                pageCount: 0,
-                extractedText: "",
-                wordCount: 0,
-                entities: .empty,
-                errorMessage: error.localizedDescription
+        } else {
+            extracted = try processImage(
+                at: url,
+                accuracy: accuracy,
+                usesLanguageCorrection: usesLanguageCorrection
             )
         }
+
+        let trimmed = extracted.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entities = BatchOCREntities.extract(from: trimmed)
+        return BatchOCRDocumentResult(
+            sourceURL: url,
+            fileName: fileName,
+            pageCount: extracted.pageCount,
+            extractedText: trimmed,
+            wordCount: BatchOCRDocumentResult.countWords(in: trimmed),
+            entities: entities,
+            errorMessage: nil
+        )
     }
 
     private static func isPDFURL(_ url: URL) -> Bool {
@@ -487,12 +474,8 @@ public enum BatchVisionOCRService: Sendable {
 
     private static func processPDF(
         at url: URL,
-        fileName: String,
-        fileIndex: Int,
-        totalFiles: Int,
         accuracy: BatchOCRAccuracy,
-        usesLanguageCorrection: Bool,
-        onProgress: @Sendable (BatchOCRProgress) -> Void
+        usesLanguageCorrection: Bool
     ) throws -> (pageCount: Int, text: String) {
         guard let document = PDFDocument(url: url) else {
             throw BatchVisionOCRError.unreadableDocument
@@ -544,16 +527,6 @@ public enum BatchVisionOCRService: Sendable {
             if !pageText.isEmpty {
                 pageTexts.append(pageText)
             }
-
-            let subFraction = (Double(fileIndex) + Double(pageIndex + 1) / Double(pageCount)) / Double(totalFiles)
-            onProgress(
-                BatchOCRProgress(
-                    completedCount: fileIndex,
-                    totalCount: totalFiles,
-                    currentFileName: fileName,
-                    fraction: subFraction
-                )
-            )
         }
 
         return (pageCount, pageTexts.joined(separator: "\n\n"))

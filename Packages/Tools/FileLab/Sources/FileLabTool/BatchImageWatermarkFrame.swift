@@ -1,9 +1,11 @@
+import AppCore
 import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
 import MediaEngine
 import UniformTypeIdentifiers
+import os
 
 public struct PhotoEXIFStampInfo: Equatable, Hashable, Sendable {
     public var cameraModel: String?
@@ -590,12 +592,25 @@ public enum BatchImageWatermarkEngine: Sendable {
         return cgImage
     }
 
-    /// Processes a batch of photos off the main actor, writing collision-free atomic outputs into `directory`.
+    private struct PlannedWatermarkInput: Sendable {
+        let url: URL
+        let baseName: String
+        let startingAttempt: Int
+    }
+
+    private struct SingleWatermarkOutput: Sendable {
+        let url: URL
+        let bytes: Int64
+    }
+
+    /// Processes a batch of photos in bounded parallel off the main actor via `StudioBatchExecutor`,
+    /// preserving input order and writing collision-free atomic outputs into `directory`.
     @concurrent
     public static func processBatch(
         urls: [URL],
         options: BatchWatermarkFrameOptions,
         into directory: URL,
+        policy: StudioBatchPolicy = .recommended(),
         onProgress: @escaping @Sendable (WatermarkBatchProgress) -> Void = { _ in }
     ) async throws -> WatermarkBatchResult {
         try Task.checkCancellation()
@@ -609,40 +624,91 @@ public enum BatchImageWatermarkEngine: Sendable {
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let total = boundedURLs.count
-        var outputURLs: [URL] = []
-        outputURLs.reserveCapacity(total)
-        var totalBytes: Int64 = 0
+        let ext = options.outputFormat.fileExtension
+        let plannedInputs = planInputs(urls: boundedURLs, ext: ext, directory: directory)
+        let total = plannedInputs.count
+        let firstFileName = boundedURLs[0].lastPathComponent
+        let lastFileName = OSAllocatedUnfairLock(initialState: firstFileName)
 
-        for (index, url) in boundedURLs.enumerated() {
-            try Task.checkCancellation()
-            let fileName = url.lastPathComponent
-            onProgress(
-                WatermarkBatchProgress(
-                    completed: index,
-                    total: total,
-                    currentFileName: fileName,
-                    fraction: Double(index) / Double(total)
-                )
+        onProgress(
+            WatermarkBatchProgress(
+                completed: 0,
+                total: total,
+                currentFileName: firstFileName,
+                fraction: 0
             )
+        )
 
-            let itemResult = try autoreleasepool {
-                try processSingleImage(url: url, options: options, into: directory)
+        let itemResults = try await StudioBatchExecutor.mapOrdered(
+            plannedInputs,
+            policy: policy,
+            onProgress: { update in
+                let fileName = lastFileName.withLock { $0 }
+                onProgress(
+                    WatermarkBatchProgress(
+                        completed: update.completed,
+                        total: update.total,
+                        currentFileName: fileName,
+                        fraction: update.fraction
+                    )
+                )
             }
-            outputURLs.append(itemResult.url)
-            totalBytes += itemResult.bytes
-
-            onProgress(
-                WatermarkBatchProgress(
-                    completed: index + 1,
-                    total: total,
-                    currentFileName: fileName,
-                    fraction: Double(index + 1) / Double(total)
-                )
-            )
+        ) { _, item in
+            let output = try autoreleasepool {
+                try processSingleImage(item: item, options: options, into: directory)
+            }
+            lastFileName.withLock { $0 = item.url.lastPathComponent }
+            return output
         }
 
+        let outputURLs = itemResults.map(\.url)
+        let totalBytes = itemResults.reduce(Int64(0)) { $0 + $1.bytes }
         return WatermarkBatchResult(outputURLs: outputURLs, totalBytes: totalBytes)
+    }
+
+    private static func planInputs(
+        urls: [URL],
+        ext: String,
+        directory: URL
+    ) -> [PlannedWatermarkInput] {
+        let existing = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        var reserved = Set(existing.map { $0.lowercased() })
+        var planned: [PlannedWatermarkInput] = []
+        planned.reserveCapacity(urls.count)
+
+        for url in urls {
+            let stem = sanitizedStem(url.deletingPathExtension().lastPathComponent)
+            let baseName = "\(stem)-framed"
+            let startingAttempt = reserveAttempt(
+                baseName: baseName,
+                ext: ext,
+                directory: directory,
+                reservedLowercasedNames: &reserved
+            )
+            planned.append(
+                PlannedWatermarkInput(url: url, baseName: baseName, startingAttempt: startingAttempt)
+            )
+        }
+        return planned
+    }
+
+    private static func reserveAttempt(
+        baseName: String,
+        ext: String,
+        directory: URL,
+        reservedLowercasedNames: inout Set<String>
+    ) -> Int {
+        for attempt in 1...maxCollisionAttempts {
+            let fileName = attempt == 1 ? "\(baseName).\(ext)" : "\(baseName)-\(attempt).\(ext)"
+            let key = fileName.lowercased()
+            if !reservedLowercasedNames.contains(key),
+                !FileManager.default.fileExists(atPath: directory.appending(path: fileName).path)
+            {
+                reservedLowercasedNames.insert(key)
+                return attempt
+            }
+        }
+        return 1
     }
 
     // MARK: - Frame & Typography Helpers
@@ -966,12 +1032,13 @@ public enum BatchImageWatermarkEngine: Sendable {
     // MARK: - Single-Image Batch Pipeline
 
     private static func processSingleImage(
-        url: URL,
+        item: PlannedWatermarkInput,
         options: BatchWatermarkFrameOptions,
         into directory: URL
-    ) throws -> (url: URL, bytes: Int64) {
+    ) throws -> SingleWatermarkOutput {
         try Task.checkCancellation()
 
+        let url = item.url
         let accessedInput = url.startAccessingSecurityScopedResource()
         defer { if accessedInput { url.stopAccessingSecurityScopedResource() } }
 
@@ -983,9 +1050,8 @@ public enum BatchImageWatermarkEngine: Sendable {
         let rendered = try render(sourceImage, exif: exif, options: options)
         try Task.checkCancellation()
 
-        let stem = sanitizedStem(url.deletingPathExtension().lastPathComponent)
         let ext = options.outputFormat.fileExtension
-        let baseName = "\(stem)-framed"
+        let baseName = item.baseName
         let tempURL = directory.appending(path: ".\(baseName).partial-\(UUID().uuidString).\(ext)")
         var committed = false
         defer {
@@ -1002,12 +1068,13 @@ public enum BatchImageWatermarkEngine: Sendable {
             directory: directory,
             baseName: baseName,
             ext: ext,
+            startingAttempt: item.startingAttempt,
             displayName: displayName
         )
         committed = true
 
         let bytes = (try? finalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        return (finalURL, bytes)
+        return SingleWatermarkOutput(url: finalURL, bytes: bytes)
     }
 
     private static func writeImage(
@@ -1077,9 +1144,14 @@ public enum BatchImageWatermarkEngine: Sendable {
         directory: URL,
         baseName: String,
         ext: String,
+        startingAttempt: Int,
         displayName: String
     ) throws -> URL {
-        for attempt in 1...maxCollisionAttempts {
+        let firstAttempt = max(1, startingAttempt)
+        guard firstAttempt <= maxCollisionAttempts else {
+            throw BatchImageWatermarkError.outputCollisionLimitReached(displayName)
+        }
+        for attempt in firstAttempt...maxCollisionAttempts {
             let fileName = attempt == 1 ? "\(baseName).\(ext)" : "\(baseName)-\(attempt).\(ext)"
             let candidate = directory.appending(path: fileName)
             do {

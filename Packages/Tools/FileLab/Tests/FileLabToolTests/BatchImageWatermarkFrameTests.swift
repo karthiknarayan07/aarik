@@ -476,4 +476,109 @@ private func pixelColor(atX x: Int, y: Int, width: Int, in buffer: [UInt8]) -> (
         #expect(model.previewImage == nil)
         #expect(model.lastResult == nil)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func processBatchParallelPreservesOrderAndHandlesDuplicateBasenamesSafely() async throws {
+        let dir = try makeWatermarkTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let roll1 = dir.appending(path: "roll-1", directoryHint: .isDirectory)
+        let roll2 = dir.appending(path: "roll-2", directoryHint: .isDirectory)
+        let roll3 = dir.appending(path: "roll-3", directoryHint: .isDirectory)
+        let outputDir = dir.appending(path: "outputs", directoryHint: .isDirectory)
+        for folder in [roll1, roll2, roll3] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+
+        let shot1 = roll1.appending(path: "frame.png")
+        let shot2 = roll2.appending(path: "frame.png")
+        let shot3 = roll3.appending(path: "frame.png")
+        let extra = roll3.appending(path: "extra.png")
+
+        try writeTempImage(to: shot1, width: 220, height: 120, r: 210, g: 70, b: 60, utType: .png)
+        try writeTempImage(to: shot2, width: 120, height: 220, r: 60, g: 180, b: 90, utType: .png)
+        try writeTempImage(to: shot3, width: 160, height: 160, r: 60, g: 110, b: 220, utType: .png)
+        try writeTempImage(to: extra, width: 200, height: 140, r: 180, g: 150, b: 60, utType: .png)
+
+        let options = BatchWatermarkFrameOptions(
+            frameStyle: .none,
+            showCameraEXIF: false,
+            watermarkPlacement: .bottomRight,
+            watermarkText: "PROOF",
+            outputFormat: .png
+        )
+
+        let progressUpdates = OSAllocatedUnfairLock(initialState: [WatermarkBatchProgress]())
+        let result = try await BatchImageWatermarkEngine.processBatch(
+            urls: [shot1, shot2, shot3, extra],
+            options: options,
+            into: outputDir,
+            policy: StudioBatchPolicy(maxConcurrency: 3)
+        ) { update in
+            progressUpdates.withLock { $0.append(update) }
+        }
+
+        #expect(result.outputURLs.count == 4)
+        #expect(result.totalBytes > 0)
+        #expect(
+            result.outputURLs.map(\.lastPathComponent)
+                == ["frame-framed.png", "frame-framed-2.png", "frame-framed-3.png", "extra-framed.png"]
+        )
+        #expect(Set(result.outputURLs).count == 4)
+
+        let dims = try result.outputURLs.map { url -> (width: Int, height: Int) in
+            let image = try BatchImageWatermarkEngine.loadOrientedImage(from: url)
+            return (image.width, image.height)
+        }
+        #expect(dims[0].width == 220 && dims[0].height == 120)
+        #expect(dims[1].width == 120 && dims[1].height == 220)
+        #expect(dims[2].width == 160 && dims[2].height == 160)
+        #expect(dims[3].width == 200 && dims[3].height == 140)
+
+        let updates = progressUpdates.withLock { $0 }
+        #expect(updates.map(\.completed) == [0, 1, 2, 3, 4])
+        #expect(updates.last?.fraction == 1.0)
+
+        let entries = try FileManager.default.contentsOfDirectory(at: outputDir, includingPropertiesForKeys: nil)
+        #expect(entries.count == 4)
+        #expect(!entries.contains { $0.lastPathComponent.contains(".partial-") })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func processBatchParallelRespectsCancellationAndLeavesNoPartials() async throws {
+        let dir = try makeWatermarkTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let inputDir = dir.appending(path: "inputs", directoryHint: .isDirectory)
+        let outputDir = dir.appending(path: "outputs", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: inputDir, withIntermediateDirectories: true)
+
+        var inputs: [URL] = []
+        for idx in 1...3 {
+            let file = inputDir.appending(path: "photo-\(idx).png")
+            try writeTempImage(to: file, width: 160, height: 120, r: 90, g: 130, b: 190, utType: .png)
+            inputs.append(file)
+        }
+
+        let batchTask = Task {
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            return try await BatchImageWatermarkEngine.processBatch(
+                urls: inputs,
+                options: BatchWatermarkFrameOptions(frameStyle: .galleryWhite, outputFormat: .png),
+                into: outputDir,
+                policy: StudioBatchPolicy(maxConcurrency: 3)
+            )
+        }
+        batchTask.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await batchTask.value
+        }
+
+        let leftovers =
+            (try? FileManager.default.contentsOfDirectory(at: outputDir, includingPropertiesForKeys: nil)) ?? []
+        #expect(leftovers.isEmpty)
+    }
 }

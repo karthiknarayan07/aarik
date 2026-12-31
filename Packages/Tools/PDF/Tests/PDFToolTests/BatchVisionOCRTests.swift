@@ -434,4 +434,89 @@ struct BatchVisionOCRTests {
         model.cancelAndCleanUp()
         await coordinator.cancelAllAndWait()
     }
+
+    // MARK: Parallel Execution & Cancellation
+
+    @Test(.timeLimit(.minutes(1)))
+    func processParallelPreservesOrderIsolatesErrorsAndHandlesDuplicateBasenames() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let folderA = dir.appending(path: "batch-a", directoryHint: .isDirectory)
+        let folderB = dir.appending(path: "batch-b", directoryHint: .isDirectory)
+        let exportDir = dir.appending(path: "exports", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+
+        let receiptA = folderA.appending(path: "receipt.png")
+        let corrupt = folderA.appending(path: "corrupt.png")
+        let receiptB = folderB.appending(path: "receipt.png")
+        let statement = folderB.appending(path: "statement.pdf")
+
+        try makeTextPNG(at: receiptA, lines: ["ALPHA RECEIPT 1001"])
+        try Data("not-a-png".utf8).write(to: corrupt)
+        try makeTextPNG(at: receiptB, lines: ["GAMMA RECEIPT 3003"])
+        try makeTextPDF(at: statement, pages: [["DELTA STATEMENT 4004"]])
+
+        let inputs = [receiptA, corrupt, receiptB, statement]
+        let recordedProgress = OSAllocatedUnfairLock<[BatchOCRProgress]>(initialState: [])
+
+        let results = try await BatchVisionOCRService.process(
+            urls: inputs,
+            accuracy: .fast,
+            usesLanguageCorrection: false,
+            policy: StudioBatchPolicy(maxConcurrency: 3)
+        ) { progress in
+            recordedProgress.withLock { $0.append(progress) }
+        }
+
+        #expect(results.count == 4)
+        #expect(results.map(\.sourceURL) == inputs)
+        #expect(results[0].errorMessage == nil)
+        #expect(results[0].extractedText.contains("1001"))
+        #expect(results[1].errorMessage != nil)
+        #expect(results[2].errorMessage == nil)
+        #expect(results[2].extractedText.contains("3003"))
+        #expect(results[3].errorMessage == nil)
+        #expect(results[3].extractedText.contains("4004"))
+
+        let updates = recordedProgress.withLock { $0 }
+        #expect(updates.map(\.completedCount) == [0, 1, 2, 3, 4])
+        #expect(updates.allSatisfy { $0.totalCount == 4 })
+        #expect(updates.last?.fraction == 1.0)
+
+        let exported = try BatchVisionOCRService.writePerFileTextExports(results, into: exportDir)
+        #expect(
+            exported.map(\.lastPathComponent)
+                == ["receipt.txt", "corrupt.txt", "receipt-2.txt", "statement.txt"]
+        )
+        #expect(Set(exported).count == 4)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func processParallelRespectsCancellation() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let png1 = dir.appending(path: "doc-1.png")
+        let png2 = dir.appending(path: "doc-2.png")
+        try makeTextPNG(at: png1, lines: ["CANCEL TEST 1"])
+        try makeTextPNG(at: png2, lines: ["CANCEL TEST 2"])
+
+        let batchTask = Task {
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            return try await BatchVisionOCRService.process(
+                urls: [png1, png2],
+                accuracy: .fast,
+                policy: StudioBatchPolicy(maxConcurrency: 3)
+            )
+        }
+        batchTask.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await batchTask.value
+        }
+    }
 }

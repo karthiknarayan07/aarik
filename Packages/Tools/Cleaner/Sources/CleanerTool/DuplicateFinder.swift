@@ -1,3 +1,4 @@
+import AppCore
 import CoreGraphics
 import CryptoKit
 import Foundation
@@ -79,22 +80,25 @@ public struct TrashBatchSummary: Equatable, Sendable {
 public enum DuplicateFinder {
     private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "tiff", "tif", "webp"]
 
-    /// Finds exact byte duplicates and (when sensitivity != `.exactOnly`) Vision feature-print visual clusters.
+    private struct SizeCandidate: Sendable {
+        let size: Int64
+        let url: URL
+    }
+
+    private struct DuplicateDigestKey: Hashable, Sendable {
+        let size: Int64
+        let digest: String
+    }
+
+    /// Finds exact byte duplicates and (when sensitivity != `.exactOnly`) Vision feature-print visual clusters,
+    /// hashing same-size candidates in bounded parallel via `StudioBatchExecutor.mapResilient`.
+    @concurrent
     public static func scan(
         urls: [URL],
         sensitivity: SimilaritySensitivity = .balanced,
+        policy: StudioBatchPolicy = .recommended(),
         checkpoint: @escaping @Sendable () throws -> Void = { try Task.checkCancellation() }
     ) async throws -> [DuplicateCluster] {
-        try await Task.detached(priority: .userInitiated) {
-            try scanSync(urls: urls, sensitivity: sensitivity, checkpoint: checkpoint)
-        }.value
-    }
-
-    private static func scanSync(
-        urls: [URL],
-        sensitivity: SimilaritySensitivity,
-        checkpoint: () throws -> Void
-    ) throws -> [DuplicateCluster] {
         let allFiles = expandFiles(urls)
         try checkpoint()
 
@@ -105,26 +109,56 @@ public enum DuplicateFinder {
             }
         }
 
-        // Phase 1: Exact byte-identical duplicates (only hash sizes shared by 2+ files for near-instant speed).
+        // Phase 1: Exact byte-identical duplicates (only hash sizes shared by 2+ files in bounded parallel).
+        let hashCandidates: [SizeCandidate] = sizeBuckets
+            .filter { $0.value.count >= 2 }
+            .sorted { $0.key > $1.key }
+            .flatMap { size, candidates in
+                candidates
+                    .sorted { $0.standardizedFileURL.path < $1.standardizedFileURL.path }
+                    .map { SizeCandidate(size: size, url: $0) }
+            }
+
         var clusters: [DuplicateCluster] = []
         var assignedPaths = Set<String>()
 
-        for (_, candidates) in sizeBuckets where candidates.count >= 2 {
+        if !hashCandidates.isEmpty {
             try checkpoint()
-            var byDigest: [String: [URL]] = [:]
-            for url in candidates {
-                if let digest = try? sha256Hex(of: url) {
-                    byDigest[digest, default: []].append(url)
-                }
+            let hashOutcomes = try await StudioBatchExecutor.mapResilient(
+                hashCandidates,
+                policy: policy
+            ) { _, candidate in
+                try checkpoint()
+                try Task.checkCancellation()
+                return try sha256Hex(of: candidate.url)
             }
-            for (_, matches) in byDigest where matches.count >= 2 {
-                let evaluated = matches.map(evaluateFile)
+            try checkpoint()
+
+            var byKey: [DuplicateDigestKey: [URL]] = [:]
+            var keyOrder: [DuplicateDigestKey] = []
+            for (candidate, outcome) in zip(hashCandidates, hashOutcomes) {
+                guard let digest = outcome.value else { continue }
+                let key = DuplicateDigestKey(size: candidate.size, digest: digest)
+                if byKey[key] == nil {
+                    keyOrder.append(key)
+                }
+                byKey[key, default: []].append(candidate.url)
+            }
+
+            for key in keyOrder {
+                guard let matches = byKey[key], matches.count >= 2 else { continue }
+                try checkpoint()
+                let evaluated = matches.map { url in
+                    autoreleasepool { evaluateFile(url) }
+                }
                 let keeper = chooseKeeper(from: evaluated)
                 clusters.append(
                     DuplicateCluster(
                         kind: .exactCopy,
                         items: sortedClusterItems(evaluated, keeperID: keeper.id),
-                        recommendedKeepID: keeper.id))
+                        recommendedKeepID: keeper.id
+                    )
+                )
                 for item in evaluated { assignedPaths.insert(item.id) }
             }
         }
@@ -139,8 +173,9 @@ public enum DuplicateFinder {
             var features: [(item: CleanableFileItem, print: ImageFingerprint)] = []
             for imageURL in unassignedImages {
                 try checkpoint()
-                if let observation = fingerprint(for: imageURL) {
-                    features.append((evaluateFile(imageURL), observation))
+                if let observation = autoreleasepool(invoking: { fingerprint(for: imageURL) }) {
+                    let evaluated = autoreleasepool { evaluateFile(imageURL) }
+                    features.append((evaluated, observation))
                 }
             }
 
@@ -165,12 +200,19 @@ public enum DuplicateFinder {
                         DuplicateCluster(
                             kind: .visualMatch,
                             items: sortedClusterItems(evaluated, keeperID: keeper.id),
-                            recommendedKeepID: keeper.id))
+                            recommendedKeepID: keeper.id
+                        )
+                    )
                 }
             }
         }
 
-        return clusters.sorted { $0.estimatedSavingsBytes > $1.estimatedSavingsBytes }
+        return clusters.sorted { lhs, rhs in
+            if lhs.estimatedSavingsBytes != rhs.estimatedSavingsBytes {
+                return lhs.estimatedSavingsBytes > rhs.estimatedSavingsBytes
+            }
+            return lhs.recommendedKeepID < rhs.recommendedKeepID
+        }
     }
 
     // MARK: - Sharpness & Selection Helpers
@@ -194,7 +236,8 @@ public enum DuplicateFinder {
         items.sorted { lhs, rhs in
             if lhs.id == keeperID { return true }
             if rhs.id == keeperID { return false }
-            return lhs.name < rhs.name
+            if lhs.name != rhs.name { return lhs.name < rhs.name }
+            return lhs.id < rhs.id
         }
     }
 
@@ -341,11 +384,16 @@ public enum DuplicateFinder {
     }
 
     static func sha256Hex(of url: URL) throws -> String {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
-            let chunk = try handle.read(upToCount: 256 * 1024) ?? Data()
+            try Task.checkCancellation()
+            let chunk = try autoreleasepool {
+                try handle.read(upToCount: 256 * 1024) ?? Data()
+            }
             if chunk.isEmpty { break }
             hasher.update(data: chunk)
         }

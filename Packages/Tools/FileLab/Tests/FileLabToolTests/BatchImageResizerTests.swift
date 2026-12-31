@@ -362,4 +362,110 @@ private func writeTestImage(
                 == workspace.batchResize.results.map { $0.outputURL.path(percentEncoded: false) }
         )
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func resizeBatchParallelPreservesOrderAndResolvesDuplicateBasenamesAcrossFolders() async throws {
+        let dir = try makeResizeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let folderA = dir.appending(path: "folder-a", directoryHint: .isDirectory)
+        let folderB = dir.appending(path: "folder-b", directoryHint: .isDirectory)
+        let folderC = dir.appending(path: "folder-c", directoryHint: .isDirectory)
+        let folderD = dir.appending(path: "folder-d", directoryHint: .isDirectory)
+        let outputDir = dir.appending(path: "outputs", directoryHint: .isDirectory)
+        for folder in [folderA, folderB, folderC, folderD] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+
+        let shotA = folderA.appending(path: "shot.png")
+        let shotB = folderB.appending(path: "shot.png")
+        let shotC = folderC.appending(path: "shot.png")
+        let uniqueD = folderD.appending(path: "unique.png")
+
+        try writeTestImage(to: shotA, width: 900, height: 600, utType: .png)
+        try writeTestImage(to: shotB, width: 600, height: 900, utType: .png)
+        try writeTestImage(to: shotC, width: 800, height: 800, utType: .png)
+        try writeTestImage(to: uniqueD, width: 1000, height: 500, utType: .png)
+
+        let inputs = [shotA, shotB, shotC, uniqueD]
+        let options = BatchResizeOptions(
+            preset: .custom,
+            customWidth: 400,
+            customHeight: 400,
+            mode: .fit,
+            format: .png,
+            stripMetadata: true,
+            allowUpscale: false
+        )
+
+        let progressUpdates = OSAllocatedUnfairLock(initialState: [(Int, Int)]())
+        let results = try await BatchImageResizer.resizeBatch(
+            urls: inputs,
+            options: options,
+            outputDirectory: outputDir,
+            policy: StudioBatchPolicy(maxConcurrency: 3),
+            progress: { completed, total in
+                progressUpdates.withLock { $0.append((completed, total)) }
+            }
+        )
+
+        #expect(results.count == 4)
+        #expect(results.map(\.sourceURL) == inputs)
+        #expect(
+            results.map(\.outputURL.lastPathComponent)
+                == ["shot_custom.png", "shot_custom-2.png", "shot_custom-3.png", "unique_custom.png"]
+        )
+        #expect(Set(results.map(\.outputURL)).count == 4)
+
+        #expect(results[0].outputWidth == 400 && results[0].outputHeight == 267)
+        #expect(results[1].outputWidth == 267 && results[1].outputHeight == 400)
+        #expect(results[2].outputWidth == 400 && results[2].outputHeight == 400)
+        #expect(results[3].outputWidth == 400 && results[3].outputHeight == 200)
+
+        let recorded = progressUpdates.withLock { $0 }
+        #expect(recorded.map(\.0) == [1, 2, 3, 4])
+        #expect(recorded.allSatisfy { $0.1 == 4 })
+
+        let entries = try FileManager.default.contentsOfDirectory(at: outputDir, includingPropertiesForKeys: nil)
+        #expect(entries.count == 4)
+        #expect(!entries.contains { $0.lastPathComponent.contains(".partial-") })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func resizeBatchParallelRespectsCancellationAndLeavesNoPartials() async throws {
+        let dir = try makeResizeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let inputDir = dir.appending(path: "inputs", directoryHint: .isDirectory)
+        let outputDir = dir.appending(path: "outputs", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: inputDir, withIntermediateDirectories: true)
+
+        var inputs: [URL] = []
+        for idx in 1...3 {
+            let file = inputDir.appending(path: "image-\(idx).png")
+            try writeTestImage(to: file, width: 320, height: 240, utType: .png)
+            inputs.append(file)
+        }
+
+        let batchTask = Task {
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            return try await BatchImageResizer.resizeBatch(
+                urls: inputs,
+                options: BatchResizeOptions(preset: .thumbnail800, format: .png),
+                outputDirectory: outputDir,
+                policy: StudioBatchPolicy(maxConcurrency: 3)
+            )
+        }
+        batchTask.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await batchTask.value
+        }
+
+        let leftovers =
+            (try? FileManager.default.contentsOfDirectory(at: outputDir, includingPropertiesForKeys: nil)) ?? []
+        #expect(leftovers.isEmpty)
+    }
 }

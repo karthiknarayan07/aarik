@@ -1,9 +1,12 @@
+import AppCore
 import CoreGraphics
 import CoreImage
+import Dispatch
 import Foundation
 import ImageIO
 import MediaEngine
 import UniformTypeIdentifiers
+import os
 
 public enum BatchResizePreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case webHD = "web-hd"
@@ -258,7 +261,25 @@ public enum BatchImageResizer {
         }
     }
 
-    /// Resizes and exports a batch of images atomically into `outputDirectory` without overwriting existing files.
+    private struct ResizeTargetSize: Sendable {
+        let width: Int
+        let height: Int
+    }
+
+    private struct PlannedResizeInput: Sendable {
+        let url: URL
+        let stem: String
+        let startingAttempt: Int
+    }
+
+    private struct SyncBatchState: Sendable {
+        var nextIndex = 0
+        var results: [BatchResizeResult?]
+        var firstError: (any Error)?
+    }
+
+    /// Resizes and exports a batch of images atomically into `outputDirectory` without overwriting existing files,
+    /// using pressure-aware bounded parallelism from `StudioBatchPolicy.recommended()`.
     public static func resizeBatch(
         urls: [URL],
         options: BatchResizeOptions,
@@ -266,6 +287,139 @@ public enum BatchImageResizer {
         progress: (@Sendable (Int, Int) -> Void)? = nil
     ) throws -> [BatchResizeResult] {
         try Task.checkCancellation()
+        let target = try validateTarget(urls: urls, options: options)
+
+        let accessedOutput = outputDirectory.startAccessingSecurityScopedResource()
+        defer { if accessedOutput { outputDirectory.stopAccessingSecurityScopedResource() } }
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+
+        let suffix = options.preset.fileTag
+        let ext = options.format.fileExtension
+        let plannedInputs = planInputs(urls: urls, suffix: suffix, ext: ext, outputDirectory: outputDirectory)
+        let total = plannedInputs.count
+        let activeConcurrency = min(StudioBatchPolicy.recommended().maxConcurrency, total)
+
+        if activeConcurrency <= 1 {
+            var results: [BatchResizeResult] = []
+            results.reserveCapacity(total)
+            for (index, item) in plannedInputs.enumerated() {
+                try Task.checkCancellation()
+                let result = try autoreleasepool {
+                    try resizeSingle(
+                        item: item,
+                        options: options,
+                        targetSize: target,
+                        outputDirectory: outputDirectory
+                    )
+                }
+                results.append(result)
+                progress?(index + 1, total)
+            }
+            return results
+        }
+
+        let stateLock = OSAllocatedUnfairLock(
+            initialState: SyncBatchState(results: [BatchResizeResult?](repeating: nil, count: total))
+        )
+        let progressLock = OSAllocatedUnfairLock(initialState: 0)
+
+        DispatchQueue.concurrentPerform(iterations: activeConcurrency) { _ in
+            while true {
+                let index: Int? = stateLock.withLock { state in
+                    if state.firstError != nil || state.nextIndex >= total {
+                        return nil
+                    }
+                    let current = state.nextIndex
+                    state.nextIndex += 1
+                    return current
+                }
+                guard let index else { break }
+
+                do {
+                    let result = try autoreleasepool {
+                        try resizeSingle(
+                            item: plannedInputs[index],
+                            options: options,
+                            targetSize: target,
+                            outputDirectory: outputDirectory
+                        )
+                    }
+                    stateLock.withLock { state in
+                        state.results[index] = result
+                    }
+                    progressLock.withLock { completed in
+                        completed += 1
+                        progress?(completed, total)
+                    }
+                } catch {
+                    stateLock.withLock { state in
+                        if state.firstError == nil {
+                            state.firstError = error
+                        }
+                    }
+                    break
+                }
+            }
+        }
+
+        let finalState = stateLock.withLock { $0 }
+        if let error = finalState.firstError {
+            throw error
+        }
+        try Task.checkCancellation()
+        return finalState.results.compactMap { $0 }
+    }
+
+    /// Resizes and exports a batch of images in bounded parallel off the main actor via `StudioBatchExecutor`,
+    /// preserving input order and writing collision-free atomic outputs into `outputDirectory`.
+    @concurrent
+    public static func resizeBatch(
+        urls: [URL],
+        options: BatchResizeOptions,
+        outputDirectory: URL,
+        policy: StudioBatchPolicy,
+        progress: (@Sendable (Int, Int) -> Void)? = nil
+    ) async throws -> [BatchResizeResult] {
+        try Task.checkCancellation()
+        let target = try validateTarget(urls: urls, options: options)
+
+        let accessedOutput = outputDirectory.startAccessingSecurityScopedResource()
+        defer { if accessedOutput { outputDirectory.stopAccessingSecurityScopedResource() } }
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+
+        let suffix = options.preset.fileTag
+        let ext = options.format.fileExtension
+        let plannedInputs = planInputs(urls: urls, suffix: suffix, ext: ext, outputDirectory: outputDirectory)
+
+        let progressBridge: (@Sendable (StudioBatchProgress) async -> Void)?
+        if let progress {
+            progressBridge = { update in
+                progress(update.completed, update.total)
+            }
+        } else {
+            progressBridge = nil
+        }
+
+        return try await StudioBatchExecutor.mapOrdered(
+            plannedInputs,
+            policy: policy,
+            onProgress: progressBridge
+        ) { _, item in
+            try autoreleasepool {
+                try resizeSingle(
+                    item: item,
+                    options: options,
+                    targetSize: target,
+                    outputDirectory: outputDirectory
+                )
+            }
+        }
+    }
+
+    private static func validateTarget(
+        urls: [URL],
+        options: BatchResizeOptions
+    ) throws -> ResizeTargetSize {
         guard !urls.isEmpty else {
             throw BatchResizeError.emptyInput
         }
@@ -278,42 +432,71 @@ public enum BatchImageResizer {
             throw BatchResizeError.invalidTargetDimensions
         }
 
-        let accessedOutput = outputDirectory.startAccessingSecurityScopedResource()
-        defer { if accessedOutput { outputDirectory.stopAccessingSecurityScopedResource() } }
-        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        return ResizeTargetSize(width: target.width, height: target.height)
+    }
 
-        let ciContext = CIContext()
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        var results: [BatchResizeResult] = []
-        results.reserveCapacity(urls.count)
+    private static func planInputs(
+        urls: [URL],
+        suffix: String,
+        ext: String,
+        outputDirectory: URL
+    ) -> [PlannedResizeInput] {
+        let existing = (try? FileManager.default.contentsOfDirectory(atPath: outputDirectory.path)) ?? []
+        var reserved = Set(existing.map { $0.lowercased() })
+        var planned: [PlannedResizeInput] = []
+        planned.reserveCapacity(urls.count)
 
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
-            let result = try resizeSingle(
-                url: url,
-                options: options,
-                targetSize: target,
+        for url in urls {
+            let stem = sanitizedStem(url.deletingPathExtension().lastPathComponent)
+            let startingAttempt = reserveAttempt(
+                stem: stem,
+                suffix: suffix,
+                ext: ext,
                 outputDirectory: outputDirectory,
-                ciContext: ciContext,
-                colorSpace: colorSpace
+                reservedLowercasedNames: &reserved
             )
-            results.append(result)
-            progress?(index + 1, urls.count)
+            planned.append(PlannedResizeInput(url: url, stem: stem, startingAttempt: startingAttempt))
         }
+        return planned
+    }
 
-        return results
+    private static func reserveAttempt(
+        stem: String,
+        suffix: String,
+        ext: String,
+        outputDirectory: URL,
+        reservedLowercasedNames: inout Set<String>
+    ) -> Int {
+        for attempt in 1...10_000 {
+            let fileName =
+                attempt == 1
+                ? "\(stem)_\(suffix).\(ext)"
+                : "\(stem)_\(suffix)-\(attempt).\(ext)"
+            let key = fileName.lowercased()
+            if !reservedLowercasedNames.contains(key),
+                !FileManager.default.fileExists(atPath: outputDirectory.appending(path: fileName).path)
+            {
+                reservedLowercasedNames.insert(key)
+                return attempt
+            }
+        }
+        return 1
     }
 
     private static func resizeSingle(
-        url: URL,
+        item: PlannedResizeInput,
         options: BatchResizeOptions,
-        targetSize: (width: Int, height: Int),
-        outputDirectory: URL,
-        ciContext: CIContext,
-        colorSpace: CGColorSpace
+        targetSize: ResizeTargetSize,
+        outputDirectory: URL
     ) throws -> BatchResizeResult {
+        try Task.checkCancellation()
+
+        let url = item.url
         let accessedInput = url.startAccessingSecurityScopedResource()
         defer { if accessedInput { url.stopAccessingSecurityScopedResource() } }
+
+        let ciContext = CIContext()
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
         let fileName = url.lastPathComponent
         let sourceImage = try loadUprightCGImage(from: url, ciContext: ciContext, displayName: fileName)
@@ -373,7 +556,7 @@ public enum BatchImageResizer {
         }
         try Task.checkCancellation()
 
-        let stem = sanitizedStem(url.deletingPathExtension().lastPathComponent)
+        let stem = item.stem
         let suffix = options.preset.fileTag
         let ext = options.format.fileExtension
         let tempURL = outputDirectory.appending(
@@ -423,6 +606,7 @@ public enum BatchImageResizer {
             stem: stem,
             suffix: suffix,
             ext: ext,
+            startingAttempt: item.startingAttempt,
             displayName: fileName
         )
         committed = true
@@ -477,9 +661,14 @@ public enum BatchImageResizer {
         stem: String,
         suffix: String,
         ext: String,
+        startingAttempt: Int,
         displayName: String
     ) throws -> URL {
-        for attempt in 1...10_000 {
+        let firstAttempt = max(1, startingAttempt)
+        guard firstAttempt <= 10_000 else {
+            throw BatchResizeError.encodeFailed(displayName)
+        }
+        for attempt in firstAttempt...10_000 {
             let fileName =
                 attempt == 1
                 ? "\(stem)_\(suffix).\(ext)"
