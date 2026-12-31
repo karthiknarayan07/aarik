@@ -363,12 +363,23 @@ public final class VideoCropWatermarkModel {
 }
 
 public struct VideoCropWatermarkView: View {
+    private enum CanvasMode: String, CaseIterable, Identifiable {
+        case cropFrame
+        case beforeAfter
+
+        var id: String { rawValue }
+    }
+
     private static let accentColor: Color = .teal
 
     @Bindable private var model: VideoCropWatermarkModel
     @Environment(\.studioDensity) private var density
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isImportingVideo = false
     @State private var isTargeted = false
+    @State private var canvasMode: CanvasMode = .cropFrame
+    @State private var splitFraction: CGFloat = 0.5
     @State private var dragStartCropRect: NormalizedCropRect?
     #if os(macOS)
         @State private var isInspectorPresented = true
@@ -379,6 +390,18 @@ public struct VideoCropWatermarkView: View {
 
     public init(model: VideoCropWatermarkModel) {
         self.model = model
+    }
+
+    private var hasActiveCrop: Bool {
+        model.options.cropRect != .full || model.options.aspectPreset != .free
+    }
+
+    private var hasActiveEdits: Bool {
+        hasActiveCrop || model.options.watermark.isEnabled
+    }
+
+    private var canCompare: Bool {
+        model.previewFrame != nil && hasActiveEdits
     }
 
     public var body: some View {
@@ -449,6 +472,15 @@ public struct VideoCropWatermarkView: View {
                 }
             }
         #endif
+        .onChange(of: canCompare) { _, available in
+            if !available && canvasMode != .cropFrame {
+                canvasMode = .cropFrame
+            }
+        }
+        .onChange(of: model.sourceURL) { _, _ in
+            canvasMode = .cropFrame
+            splitFraction = 0.5
+        }
     }
 
     private var emptyDropStage: some View {
@@ -482,6 +514,9 @@ public struct VideoCropWatermarkView: View {
     private var canvasWorkspace: some View {
         VStack(spacing: density.sectionSpacing) {
             sourceToolbarStrip
+            if canCompare {
+                canvasModeHeader
+            }
             visualCropStage
 
             if let info = model.sourceInfo {
@@ -501,6 +536,64 @@ public struct VideoCropWatermarkView: View {
             .padding(.bottom, 64)
         #endif
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var canvasModeHeader: some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            canvasModeToggle
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .trailing) {
+            if canvasMode == .beforeAfter && model.isLoadingPreview {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(6)
+                    .studioGlassSurface(cornerRadius: 999)
+                    .accessibilityLabel("Loading video frame")
+            }
+        }
+    }
+
+    private var canvasModeToggle: some View {
+        HStack(spacing: 3) {
+            canvasModeButton(.cropFrame, title: "Crop Frame", systemImage: "crop")
+            canvasModeButton(.beforeAfter, title: "Before & After", systemImage: "rectangle.split.2x1")
+        }
+        .padding(3)
+        .studioGlassSurface(cornerRadius: 999)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Preview mode")
+    }
+
+    private func canvasModeButton(_ mode: CanvasMode, title: String, systemImage: String) -> some View {
+        let isSelected = canvasMode == mode
+        return Button {
+            guard canvasMode != mode else { return }
+            StudioHaptics.selection()
+            if reduceMotion {
+                canvasMode = mode
+            } else {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                    canvasMode = mode
+                }
+            }
+        } label: {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(Self.accentColor.opacity(reduceTransparency ? 0.96 : 0.88))
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .contentShape(Capsule())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var sourceToolbarStrip: some View {
@@ -541,89 +634,201 @@ public struct VideoCropWatermarkView: View {
         .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
+    private var stageBackdropGradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.06, green: 0.07, blue: 0.10),
+                Color(red: 0.09, green: 0.11, blue: 0.15),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    @ViewBuilder
     private var visualCropStage: some View {
         let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
-        return ZStack {
-            shape
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.06, green: 0.07, blue: 0.10),
-                            Color(red: 0.09, green: 0.11, blue: 0.15),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-
-            if let frame = model.previewFrame {
-                interactiveCanvas(frame: frame)
-                    .padding(14)
-            } else {
-                loadingCanvasPlaceholder
+        if canvasMode == .beforeAfter, hasActiveEdits, let frame = model.previewFrame {
+            StudioBeforeAfterSlider(
+                splitFraction: $splitFraction,
+                metrics: comparisonMetrics(for: frame),
+                allowsZoom: true
+            ) {
+                comparisonBeforeLayer(frame: frame)
+            } after: {
+                comparisonAfterLayer(frame: frame)
             }
+            .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+            .overlay {
+                if isTargeted {
+                    shape
+                        .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                        .background(Self.accentColor.opacity(0.10), in: shape)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        } else {
+            ZStack {
+                shape
+                    .fill(stageBackdropGradient)
 
-            if let size = model.outputPixelSize, model.previewFrame != nil {
-                VStack {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Image(systemName: "aspectratio")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Self.accentColor)
-                            Text("\(size.width) × \(size.height) px")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.white)
-                            if model.options.aspectPreset != .free {
-                                Text("• \(model.options.aspectPreset.title)")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.white.opacity(0.78))
+                if let frame = model.previewFrame {
+                    interactiveCanvas(frame: frame)
+                        .padding(14)
+                } else {
+                    loadingCanvasPlaceholder
+                }
+
+                if let size = model.outputPixelSize, model.previewFrame != nil {
+                    VStack {
+                        HStack {
+                            HStack(spacing: 6) {
+                                Image(systemName: "aspectratio")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Self.accentColor)
+                                Text("\(size.width) × \(size.height) px")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                if model.options.aspectPreset != .free {
+                                    Text("• \(model.options.aspectPreset.title)")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.white.opacity(0.78))
+                                }
                             }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: .capsule)
+                            .overlay(
+                                Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                            )
+                            Spacer()
                         }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: .capsule)
-                        .overlay(
-                            Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
-                        )
                         Spacer()
                     }
-                    Spacer()
+                    .padding(14)
+                    .allowsHitTesting(false)
                 }
-                .padding(14)
-                .allowsHitTesting(false)
-            }
 
-            if model.isLoadingPreview {
-                VStack {
-                    HStack {
+                if model.isLoadingPreview {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(7)
+                                .background(.regularMaterial, in: .circle)
+                        }
                         Spacer()
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(7)
-                            .background(.regularMaterial, in: .circle)
                     }
-                    Spacer()
+                    .padding(14)
+                    .allowsHitTesting(false)
                 }
-                .padding(14)
-                .allowsHitTesting(false)
+            }
+            .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+            .clipShape(shape)
+            .overlay {
+                if isTargeted {
+                    shape
+                        .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                        .background(Self.accentColor.opacity(0.10), in: shape)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                } else {
+                    shape
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
-        .clipShape(shape)
-        .overlay {
-            if isTargeted {
-                shape
-                    .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
-                    .background(Self.accentColor.opacity(0.10), in: shape)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+    }
+
+    private func comparisonMetrics(for frame: CGImage) -> StudioBeforeAfterMetrics {
+        let beforeDimensions: String
+        if let info = model.sourceInfo {
+            beforeDimensions = "\(info.naturalWidth)×\(info.naturalHeight)"
+        } else {
+            beforeDimensions = "\(frame.width)×\(frame.height)"
+        }
+
+        let afterLabel: String
+        if hasActiveCrop && model.options.watermark.isEnabled {
+            afterLabel = "Reframed + Mark"
+        } else if hasActiveCrop {
+            afterLabel = "Reframed"
+        } else {
+            afterLabel = "Watermarked"
+        }
+
+        let afterDimensions: String?
+        if let size = model.outputPixelSize {
+            if model.options.aspectPreset != .free {
+                afterDimensions = "\(size.width)×\(size.height) · \(model.options.aspectPreset.title)"
             } else {
-                shape
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                afterDimensions = "\(size.width)×\(size.height)"
             }
+        } else {
+            afterDimensions = nil
         }
+
+        return StudioBeforeAfterMetrics(
+            beforeLabel: "Original",
+            afterLabel: afterLabel,
+            beforeDimensions: beforeDimensions,
+            afterDimensions: afterDimensions
+        )
+    }
+
+    private func comparisonBeforeLayer(frame: CGImage) -> some View {
+        ZStack {
+            stageBackdropGradient
+            Image(decorative: frame, scale: 1)
+                .resizable()
+                .scaledToFit()
+                .padding(14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func comparisonAfterLayer(frame: CGImage) -> some View {
+        let croppedFrame = Self.croppedPreviewImage(from: frame, cropRect: model.options.cropRect)
+        return ZStack {
+            stageBackdropGradient
+            GeometryReader { geometry in
+                let imageSize = CGSize(
+                    width: CGFloat(max(1, croppedFrame.width)),
+                    height: CGFloat(max(1, croppedFrame.height))
+                )
+                let fitRect = Self.fittedRect(imageSize: imageSize, in: geometry.size)
+                ZStack(alignment: .topLeading) {
+                    Image(decorative: croppedFrame, scale: 1)
+                        .resizable()
+                        .frame(width: fitRect.width, height: fitRect.height)
+                        .position(x: fitRect.midX, y: fitRect.midY)
+
+                    if model.options.watermark.isEnabled {
+                        watermarkLivePreview(in: fitRect)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private static func croppedPreviewImage(from frame: CGImage, cropRect: NormalizedCropRect) -> CGImage {
+        guard cropRect != .full else { return frame }
+        let pixelRect = cropRect.pixelRect(sourceWidth: frame.width, sourceHeight: frame.height)
+        let bounds = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+        let clamped = pixelRect.intersection(bounds).integral
+        guard !clamped.isNull, !clamped.isEmpty, clamped.width >= 1, clamped.height >= 1,
+            let cropped = frame.cropping(to: clamped)
+        else {
+            return frame
+        }
+        return cropped
     }
 
     private var loadingCanvasPlaceholder: some View {

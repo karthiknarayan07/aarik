@@ -34,6 +34,7 @@ public final class BatchImageWatermarkFrameModel {
 
     public private(set) var inputURLs: [URL] = []
     public private(set) var selectedIndex: Int = 0
+    public private(set) var originalPreviewImage: CGImage?
     public private(set) var previewImage: CGImage?
     public private(set) var selectedEXIF: PhotoEXIFStampInfo = PhotoEXIFStampInfo()
     public private(set) var thumbnails: [String: CGImage] = [:]
@@ -146,6 +147,7 @@ public final class BatchImageWatermarkFrameModel {
             selectedBasePath = nil
             selectedBaseImage = nil
             selectedEXIF = PhotoEXIFStampInfo()
+            originalPreviewImage = nil
             previewImage = nil
             isRenderingPreview = false
             return
@@ -188,6 +190,7 @@ public final class BatchImageWatermarkFrameModel {
         selectedBasePath = nil
         selectedBaseImage = nil
         selectedEXIF = PhotoEXIFStampInfo()
+        originalPreviewImage = nil
         previewImage = nil
         progress = nil
         isWorking = false
@@ -265,6 +268,7 @@ public final class BatchImageWatermarkFrameModel {
             selectedBasePath = nil
             selectedBaseImage = nil
             selectedEXIF = PhotoEXIFStampInfo()
+            originalPreviewImage = nil
             previewImage = nil
             isRenderingPreview = false
             return
@@ -284,6 +288,7 @@ public final class BatchImageWatermarkFrameModel {
                 self?.isRenderingPreview = false
             } catch {
                 self?.selectedEXIF = PhotoEXIFStampInfo()
+                self?.originalPreviewImage = nil
                 self?.previewImage = nil
                 self?.error = error.localizedDescription
                 self?.isRenderingPreview = false
@@ -322,6 +327,7 @@ public final class BatchImageWatermarkFrameModel {
                     options: currentOptions
                 )
                 guard !Task.isCancelled else { return }
+                self?.originalPreviewImage = baseImage
                 self?.previewImage = rendered
                 self?.isRenderingPreview = false
             } catch is CancellationError {
@@ -487,12 +493,23 @@ public final class BatchImageWatermarkFrameModel {
 }
 
 public struct BatchImageWatermarkFrameView: View {
+    private enum CanvasMode: String, CaseIterable, Identifiable {
+        case preview
+        case splitCompare
+
+        var id: String { rawValue }
+    }
+
     @Bindable private var model: BatchImageWatermarkFrameModel
     private let accentColor: Color = .orange
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isImportingPhotos = false
     @State private var isTargeted = false
+    @State private var canvasMode: CanvasMode = .preview
+    @State private var splitFraction: CGFloat = 0.5
     #if os(macOS)
         @State private var isInspectorPresented = true
         @State private var isPickingExportFolder = false
@@ -502,6 +519,10 @@ public struct BatchImageWatermarkFrameView: View {
 
     public init(model: BatchImageWatermarkFrameModel) {
         self.model = model
+    }
+
+    private var canCompare: Bool {
+        model.originalPreviewImage != nil && model.previewImage != nil
     }
 
     public var body: some View {
@@ -578,6 +599,12 @@ public struct BatchImageWatermarkFrameView: View {
             let message = count == 1 ? "Exported 1 framed photo" : "Exported \(count) framed photos"
             studioToast?.show(message)
         }
+        .onChange(of: model.inputURLs.isEmpty) { _, isEmpty in
+            if isEmpty {
+                canvasMode = .preview
+                splitFraction = 0.5
+            }
+        }
     }
 
     // MARK: - Empty Drop Stage
@@ -615,6 +642,7 @@ public struct BatchImageWatermarkFrameView: View {
 
     private var canvasWorkspace: some View {
         VStack(spacing: density.sectionSpacing) {
+            canvasHeaderBar
             previewStage
             thumbnailStripBar
 
@@ -633,69 +661,157 @@ public struct BatchImageWatermarkFrameView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var canvasHeaderBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                canvasBadgeSummary
+                Spacer(minLength: 8)
+                canvasHeaderTrailingControls
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                canvasBadgeSummary
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    canvasHeaderTrailingControls
+                }
+            }
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private var canvasBadgeSummary: some View {
+        HStack(spacing: 6) {
+            Image(systemName: model.options.frameStyle.systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accentColor)
+            Text(previewBadgeLabel)
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    private var canvasHeaderTrailingControls: some View {
+        HStack(spacing: 8) {
+            if model.isRenderingPreview {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Rendering preview")
+            }
+
+            if canCompare {
+                canvasModeToggle
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var canvasModeToggle: some View {
+        HStack(spacing: 3) {
+            canvasModeButton(.preview, title: "Preview", systemImage: "eye")
+            canvasModeButton(.splitCompare, title: "Split Compare", systemImage: "rectangle.split.2x1")
+        }
+        .padding(3)
+        .studioGlassSurface(cornerRadius: 999)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Canvas view mode")
+    }
+
+    private func canvasModeButton(_ mode: CanvasMode, title: String, systemImage: String) -> some View {
+        let isSelected = canvasMode == mode
+        return Button {
+            guard canvasMode != mode else { return }
+            StudioHaptics.selection()
+            if reduceMotion {
+                canvasMode = mode
+            } else {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                    canvasMode = mode
+                }
+            }
+        } label: {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(accentColor.opacity(reduceTransparency ? 0.96 : 0.88))
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .contentShape(Capsule())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
     private var previewStage: some View {
         let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
-        return ZStack {
-            shape
-                .fill(Color.secondary.opacity(0.08))
-
-            if let preview = model.previewImage {
-                Image(decorative: preview, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
-                    .padding(18)
-            } else {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("Preparing preview…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        if canvasMode == .splitCompare,
+            let originalImage = model.originalPreviewImage,
+            let renderedImage = model.previewImage
+        {
+            StudioBeforeAfterSlider(
+                splitFraction: $splitFraction,
+                metrics: StudioBeforeAfterMetrics(
+                    beforeLabel: "Original",
+                    afterLabel: "Framed & Watermarked",
+                    beforeDimensions: "\(originalImage.width)×\(originalImage.height)",
+                    afterDimensions: "\(renderedImage.width)×\(renderedImage.height)"
+                ),
+                allowsZoom: true
+            ) {
+                StudioComparisonImageLayer(image: originalImage, showsCheckerboard: true)
+            } after: {
+                StudioComparisonImageLayer(image: renderedImage, showsCheckerboard: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
+            .overlay {
+                if isTargeted {
+                    shape
+                        .strokeBorder(accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                        .background(accentColor.opacity(0.09), in: shape)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
-
-            VStack {
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.options.frameStyle.systemImage)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(accentColor)
-                        Text(previewBadgeLabel)
-                            .font(.caption.weight(.medium).monospacedDigit())
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: .capsule)
-                    .overlay(
-                        Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
-                    )
-
-                    Spacer()
-
-                    if model.isRenderingPreview {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(7)
-                            .background(.regularMaterial, in: .circle)
-                    }
-                }
-                Spacer()
-            }
-            .padding(14)
-            .allowsHitTesting(false)
-        }
-        .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
-        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
-        .overlay {
-            if isTargeted {
+        } else {
+            ZStack {
                 shape
-                    .strokeBorder(accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
-                    .background(accentColor.opacity(0.09), in: shape)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    .fill(Color.secondary.opacity(0.08))
+
+                if let preview = model.previewImage {
+                    Image(decorative: preview, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
+                        .padding(18)
+                } else {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Preparing preview…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            .overlay {
+                if isTargeted {
+                    shape
+                        .strokeBorder(accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                        .background(accentColor.opacity(0.09), in: shape)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
         }
     }

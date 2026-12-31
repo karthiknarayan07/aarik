@@ -402,14 +402,25 @@ public final class ImageStudioModel {
 }
 
 public struct ImageStudioActionView: View {
+    private enum CanvasMode: String, CaseIterable, Identifiable {
+        case preview
+        case compare
+
+        var id: String { rawValue }
+    }
+
     private static let accentColor: Color = FileLabAction.imageStudio.color
 
     @Bindable private var model: ImageStudioModel
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isPickingImage = false
     @State private var isPickingSaveFolder = false
     @State private var isDropTargeted = false
+    @State private var canvasMode: CanvasMode = .preview
+    @State private var splitFraction: CGFloat = 0.5
     @State private var dragStartPoint: CGPoint?
     @State private var dragCurrentPoint: CGPoint?
     #if os(macOS)
@@ -420,6 +431,10 @@ public struct ImageStudioActionView: View {
 
     public init(model: ImageStudioModel) {
         self.model = model
+    }
+
+    private var canCompare: Bool {
+        model.sourceImage != nil && model.previewImage != nil
     }
 
     public var body: some View {
@@ -491,6 +506,17 @@ public struct ImageStudioActionView: View {
                 studioToast?.show("Copied to clipboard")
             }
         }
+        .onChange(of: model.isRedacting) { _, isRedacting in
+            if isRedacting && canvasMode != .preview {
+                setCanvasMode(.preview)
+            }
+        }
+        .onChange(of: model.sourceImage == nil) { _, isEmpty in
+            if isEmpty {
+                canvasMode = .preview
+                splitFraction = 0.5
+            }
+        }
     }
 
     private var emptyDropStage: some View {
@@ -526,6 +552,9 @@ public struct ImageStudioActionView: View {
     private var canvasWorkspace: some View {
         VStack(spacing: density.sectionSpacing) {
             sourceToolbarStrip
+            if canCompare {
+                canvasModeHeader
+            }
             visualPreviewStage
 
             if let error = model.error {
@@ -541,6 +570,68 @@ public struct ImageStudioActionView: View {
             .padding(.bottom, 64)
         #endif
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var canvasModeHeader: some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            canvasModeToggle
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .trailing) {
+            if canvasMode == .compare && model.isRenderingPreview {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(6)
+                    .studioGlassSurface(cornerRadius: 999)
+                    .accessibilityLabel("Updating preview")
+            }
+        }
+    }
+
+    private var canvasModeToggle: some View {
+        HStack(spacing: 3) {
+            canvasModeButton(.preview, title: "Preview", systemImage: "eye")
+            canvasModeButton(.compare, title: "Compare", systemImage: "rectangle.split.2x1")
+        }
+        .padding(3)
+        .studioGlassSurface(cornerRadius: 999)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Canvas view mode")
+    }
+
+    private func canvasModeButton(_ mode: CanvasMode, title: String, systemImage: String) -> some View {
+        let isSelected = canvasMode == mode
+        return Button {
+            guard canvasMode != mode else { return }
+            StudioHaptics.selection()
+            setCanvasMode(mode)
+        } label: {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(Self.accentColor.opacity(reduceTransparency ? 0.96 : 0.88))
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .contentShape(Capsule())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func setCanvasMode(_ mode: CanvasMode) {
+        if reduceMotion {
+            canvasMode = mode
+        } else {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                canvasMode = mode
+            }
+        }
     }
 
     private var sourceToolbarStrip: some View {
@@ -596,80 +687,111 @@ public struct ImageStudioActionView: View {
         .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
+    @ViewBuilder
     private var visualPreviewStage: some View {
         let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
-        return ZStack {
-            CheckerboardBackground()
-
-            if let preview = model.previewImage {
-                interactivePreview(preview)
-                    .padding(14)
-            } else {
-                loadingCanvasPlaceholder
+        if canvasMode == .compare,
+            let originalImage = model.sourceImage,
+            let processedImage = model.previewImage
+        {
+            StudioBeforeAfterSlider(
+                splitFraction: $splitFraction,
+                metrics: StudioBeforeAfterMetrics(
+                    beforeLabel: "Original",
+                    afterLabel: "Edited",
+                    beforeDimensions: "\(originalImage.width)×\(originalImage.height)",
+                    afterDimensions: "\(processedImage.width)×\(processedImage.height)"
+                ),
+                allowsZoom: true
+            ) {
+                StudioComparisonImageLayer(image: originalImage, showsCheckerboard: true)
+            } after: {
+                StudioComparisonImageLayer(image: processedImage, showsCheckerboard: true)
             }
+            .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+            .overlay {
+                if isDropTargeted {
+                    shape
+                        .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                        .background(Self.accentColor.opacity(0.10), in: shape)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        } else {
+            ZStack {
+                CheckerboardBackground()
 
-            if let preview = model.previewImage {
-                VStack {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Image(systemName: model.isRedacting ? "eye.slash.fill" : "aspectratio")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Self.accentColor)
-                            Text("\(preview.width) × \(preview.height) px")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                            if model.isRedacting {
-                                Text("• Drag to redact")
-                                    .font(.caption.weight(.medium))
+                if let preview = model.previewImage {
+                    interactivePreview(preview)
+                        .padding(14)
+                } else {
+                    loadingCanvasPlaceholder
+                }
+
+                if let preview = model.previewImage {
+                    VStack {
+                        HStack {
+                            HStack(spacing: 6) {
+                                Image(systemName: model.isRedacting ? "eye.slash.fill" : "aspectratio")
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(Self.accentColor)
-                            } else if model.removeBackgroundEnabled {
-                                Text("• Cutout")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
+                                Text("\(preview.width) × \(preview.height) px")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                if model.isRedacting {
+                                    Text("• Drag to redact")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(Self.accentColor)
+                                } else if model.removeBackgroundEnabled {
+                                    Text("• Cutout")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: .capsule)
+                            .overlay(
+                                Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                            )
+                            Spacer()
                         }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: .capsule)
-                        .overlay(
-                            Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
-                        )
                         Spacer()
                     }
-                    Spacer()
+                    .padding(14)
+                    .allowsHitTesting(false)
                 }
-                .padding(14)
-                .allowsHitTesting(false)
-            }
 
-            if model.isRenderingPreview {
-                VStack {
-                    HStack {
+                if model.isRenderingPreview {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(7)
+                                .background(.regularMaterial, in: .circle)
+                        }
                         Spacer()
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(7)
-                            .background(.regularMaterial, in: .circle)
                     }
-                    Spacer()
+                    .padding(14)
+                    .allowsHitTesting(false)
                 }
-                .padding(14)
-                .allowsHitTesting(false)
             }
-        }
-        .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
-        .clipShape(shape)
-        .overlay {
-            if isDropTargeted {
-                shape
-                    .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
-                    .background(Self.accentColor.opacity(0.10), in: shape)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            } else {
-                shape
-                    .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 1)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+            .clipShape(shape)
+            .overlay {
+                if isDropTargeted {
+                    shape
+                        .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                        .background(Self.accentColor.opacity(0.10), in: shape)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                } else {
+                    shape
+                        .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
         }
     }
