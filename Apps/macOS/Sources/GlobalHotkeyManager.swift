@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import Foundation
 import Observation
@@ -92,6 +93,9 @@ final class GlobalHotkeyManager {
     @ObservationIgnored private var hotKeyRef: EventHotKeyRef?
     @ObservationIgnored private var eventHandlerRef: EventHandlerRef?
     @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var suspendCount = 0
+    @ObservationIgnored private var menuBeginObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var menuEndObserver: (any NSObjectProtocol)?
 
     var preset: QuickLauncherHotkeyPreset {
         didSet {
@@ -149,6 +153,7 @@ final class GlobalHotkeyManager {
         } else {
             self.customShortcut = nil
         }
+        installMenuTrackingObservers()
     }
 
     /// Reloads preset and custom shortcut from `UserDefaults` after a backup import or reset.
@@ -177,7 +182,7 @@ final class GlobalHotkeyManager {
         }
     }
 
-    /// Warns when a custom shortcut collides with reserved app window shortcuts.
+    /// Warns when a custom shortcut collides with reserved app window or active macOS system shortcuts.
     func conflictWarning(for shortcut: CustomGlobalShortcut) -> String? {
         let cmdOnly = UInt32(cmdKey)
         let cmdShift = UInt32(cmdKey | shiftKey)
@@ -198,10 +203,24 @@ final class GlobalHotkeyManager {
             default: break
             }
         }
+        let normalizedModifiers = shortcut.carbonModifiers & UInt32(cmdKey | optionKey | controlKey | shiftKey)
+        let symbolicEntry = SymbolicHotkeyEntry(
+            keyCode: shortcut.keyCode,
+            carbonModifiers: normalizedModifiers
+        )
+        if SystemSymbolicHotkeys.enabledShortcuts().contains(symbolicEntry) {
+            return "Conflicts with an active macOS system shortcut."
+        }
         return nil
     }
 
     isolated deinit {
+        if let menuBeginObserver {
+            NotificationCenter.default.removeObserver(menuBeginObserver)
+        }
+        if let menuEndObserver {
+            NotificationCenter.default.removeObserver(menuEndObserver)
+        }
         if let hotKeyRef {
             _ = UnregisterEventHotKey(hotKeyRef)
         }
@@ -231,8 +250,46 @@ final class GlobalHotkeyManager {
         }
     }
 
+    /// Temporarily unregisters the Carbon hotkey without mutating saved shortcut preferences.
+    func suspend() {
+        suspendCount += 1
+        if suspendCount == 1 {
+            unregisterHotKey()
+        }
+    }
+
+    /// Balances a prior `suspend()` call, re-registering the Carbon hotkey when the count returns to zero.
+    func resume() {
+        guard suspendCount > 0 else { return }
+        suspendCount -= 1
+        if suspendCount == 0, isStarted {
+            reregisterHotKey()
+        }
+    }
+
     static func dispatchTrigger() {
         activeManager?.onTrigger?()
+    }
+
+    private func installMenuTrackingObservers() {
+        menuBeginObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.suspend()
+            }
+        }
+        menuEndObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.resume()
+            }
+        }
     }
 
     private func installHandlerIfNeeded() {
@@ -242,6 +299,7 @@ final class GlobalHotkeyManager {
 
     private func reregisterHotKey() {
         unregisterHotKey()
+        guard suspendCount == 0 else { return }
         let keyCode: UInt32
         let modifiers: UInt32
         if let customShortcut, customShortcut.isValid {

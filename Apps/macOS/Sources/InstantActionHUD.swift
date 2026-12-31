@@ -84,6 +84,12 @@ final class InstantActionHUDController: NSObject, NSWindowDelegate {
         }
         let newPanel = OverlayPanel.makeHUDPanel(size: Self.panelSize)
         newPanel.delegate = self
+        newPanel.dismissOnSpaceOrScreenChange = true
+        newPanel.dismissOnClickOutside = true
+        newPanel.shouldDismissOnOutsideClick = { [weak self] in
+            guard let self else { return false }
+            return !self.model.isRunning && !self.model.isPickingFiles
+        }
         newPanel.onCancel = { [weak self] in
             guard let self else { return }
             if self.model.isRunning {

@@ -19,6 +19,8 @@ struct CommandPaletteItem: Identifiable {
     let run: @MainActor () -> Void
 }
 
+private let commandPaletteScrollSpace = "commandPaletteScroll"
+
 /// Spotlight-style `⌘K` Command Palette + Workflow Recipes launcher across all tools and app surfaces.
 struct CommandPaletteView: View {
     let shell: MacShell
@@ -26,6 +28,8 @@ struct CommandPaletteView: View {
     @State private var query = ""
     @State private var selectedIndex = 0
     @State private var cachedRecipes: [WorkflowRecipe] = []
+    @State private var scrollViewportHeight: CGFloat = 0
+    @State private var rowFrames: [String: CGRect] = [:]
     @FocusState private var searchFocused: Bool
 
     private var entries: [CommandPaletteItem] {
@@ -317,13 +321,31 @@ struct CommandPaletteView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .id(item.id)
+                                .onGeometryChange(for: CGRect.self) { geometry in
+                                    geometry.frame(in: .named(commandPaletteScrollSpace))
+                                } action: { newFrame in
+                                    rowFrames[item.id] = newFrame
+                                }
+                                .onDisappear {
+                                    rowFrames.removeValue(forKey: item.id)
+                                }
                             }
                         }
                         .padding(8)
                     }
-                    .onChange(of: selectedIndex) { _, newIndex in
+                    .coordinateSpace(.named(commandPaletteScrollSpace))
+                    .onGeometryChange(for: CGRect.self) { geometry in
+                        geometry.frame(in: .local)
+                    } action: { newFrame in
+                        scrollViewportHeight = newFrame.height
+                    }
+                    .onChange(of: selectedIndex) { oldIndex, newIndex in
                         guard items.indices.contains(newIndex) else { return }
-                        proxy.scrollTo(items[newIndex].id, anchor: .center)
+                        scrollRowIntoViewIfNeeded(
+                            proxy: proxy,
+                            itemID: items[newIndex].id,
+                            movingDown: newIndex >= oldIndex
+                        )
                     }
                 }
             }
@@ -338,6 +360,19 @@ struct CommandPaletteView: View {
             guard !items.isEmpty else { return .ignored }
             selectedIndex = max(selectedIndex - 1, 0)
             return .handled
+        }
+    }
+
+    private func scrollRowIntoViewIfNeeded(proxy: ScrollViewProxy, itemID: String, movingDown: Bool) {
+        guard scrollViewportHeight > 0 else { return }
+        guard let rowFrame = rowFrames[itemID] else {
+            proxy.scrollTo(itemID, anchor: movingDown ? .bottom : .top)
+            return
+        }
+        if rowFrame.minY < 0 {
+            proxy.scrollTo(itemID, anchor: .top)
+        } else if rowFrame.maxY > scrollViewportHeight {
+            proxy.scrollTo(itemID, anchor: .bottom)
         }
     }
 

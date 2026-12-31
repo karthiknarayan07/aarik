@@ -459,10 +459,26 @@ struct StudioGeneralSettingsPage: View {
                     Divider()
 
                     SettingsRow(
+                        systemImage: "arrow.down.circle",
+                        tint: .blue,
+                        title: "Download Updates Automatically",
+                        caption: "Downloads verified updates in the background so installation is ready when idle."
+                    ) {
+                        Toggle(
+                            "Download Updates Automatically",
+                            isOn: $updater.automaticallyDownloadsUpdates
+                        )
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                    }
+
+                    Divider()
+
+                    SettingsRow(
                         systemImage: "icloud.and.arrow.down",
                         tint: .blue,
                         title: "Software Updates",
-                        caption: "Look for a newer signed build right now."
+                        caption: lastCheckedCaption
                     ) {
                         Button("Check for Updates…") {
                             updater.checkForUpdates()
@@ -480,6 +496,13 @@ struct StudioGeneralSettingsPage: View {
                 )
             }
         }
+    }
+
+    private var lastCheckedCaption: String {
+        guard let date = updater.lastUpdateCheckDate else {
+            return "Look for a newer signed build right now."
+        }
+        return "Last checked \(date.formatted(date: .abbreviated, time: .shortened))."
     }
 
     private var launchAtLoginBadge: String? {

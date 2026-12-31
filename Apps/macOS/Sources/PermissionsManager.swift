@@ -84,10 +84,14 @@ enum StudioPermissionStatus: Equatable, Sendable {
 @Observable
 final class PermissionsManager {
     private(set) var statuses: [StudioPermissionKind: StudioPermissionStatus] = [:]
+    /// Whether the permissions portal is currently polling for live permission changes.
+    private(set) var isLiveWatching = false
 
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var lastWatchedFolderCount = 0
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var liveWatchTask: Task<Void, Never>?
+    @ObservationIgnored private var grantWatchTask: Task<Void, Never>?
 
     init() {
         activationObserver = NotificationCenter.default.addObserver(
@@ -104,6 +108,8 @@ final class PermissionsManager {
 
     isolated deinit {
         refreshTask?.cancel()
+        liveWatchTask?.cancel()
+        grantWatchTask?.cancel()
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
         }
@@ -118,29 +124,40 @@ final class PermissionsManager {
     func refresh(watchedFolderCount: Int) {
         lastWatchedFolderCount = watchedFolderCount
         let watchedStatus: StudioPermissionStatus = watchedFolderCount > 0 ? .granted : .notDetermined
-        statuses[.watchedFolders] = watchedStatus
+        if statuses[.watchedFolders] != watchedStatus {
+            statuses[.watchedFolders] = watchedStatus
+        }
 
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
-            let snapshot = await Task.detached(priority: .utility) { () -> PermissionSnapshot in
-                let photos = Self.mapPhotosStatus(PHPhotoLibrary.authorizationStatus(for: .readWrite))
-                let speech = Self.mapSpeechStatus(SFSpeechRecognizer.authorizationStatus())
-                let notificationSettings = await UNUserNotificationCenter.current().notificationSettings()
-                let notifications = Self.mapNotificationStatus(notificationSettings.authorizationStatus)
-                return PermissionSnapshot(
-                    photos: photos,
-                    notifications: notifications,
-                    speechRecognition: speech
-                )
-            }.value
-            guard let self, !Task.isCancelled else { return }
-            self.statuses = [
-                .photos: snapshot.photos,
-                .notifications: snapshot.notifications,
-                .speechRecognition: snapshot.speechRecognition,
-                .watchedFolders: watchedStatus,
-            ]
+            guard let self else { return }
+            _ = await self.fetchAndApplyStatuses(watchedFolderCount: watchedFolderCount)
         }
+    }
+
+    /// Starts periodic permission refreshes while the permissions page is visible; idempotent and cleanly cancellable.
+    func startLiveWatching(watchedFolderCount: Int, interval: Duration = .seconds(1)) {
+        lastWatchedFolderCount = watchedFolderCount
+        liveWatchTask?.cancel()
+        isLiveWatching = true
+
+        let pollInterval = interval > .zero ? interval : .seconds(1)
+        refresh(watchedFolderCount: watchedFolderCount)
+
+        liveWatchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: pollInterval)
+                guard let self, !Task.isCancelled else { break }
+                self.refresh(watchedFolderCount: self.lastWatchedFolderCount)
+            }
+        }
+    }
+
+    /// Stops periodic permission polling immediately so background CPU and battery usage stay zero.
+    func stopLiveWatching() {
+        liveWatchTask?.cancel()
+        liveWatchTask = nil
+        isLiveWatching = false
     }
 
     /// Returns `true` when `kind` is granted or limited even though every tool that uses it is disabled.
@@ -158,6 +175,68 @@ final class PermissionsManager {
     func openSystemSettings(for kind: StudioPermissionKind) {
         guard let url = Self.systemSettingsURL(for: kind) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// Opens the System Settings pane for `kind` and watches for up to 60 seconds for it to become granted or limited,
+    /// activating the app as soon as access is granted.
+    func openSystemSettingsAndWatch(_ kind: StudioPermissionKind, watchedFolderCount: Int) {
+        lastWatchedFolderCount = watchedFolderCount
+        openSystemSettings(for: kind)
+        grantWatchTask?.cancel()
+        grantWatchTask = nil
+
+        guard !status(for: kind).isGrantedOrLimited else { return }
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        grantWatchTask = Task { [weak self] in
+            defer {
+                if !Task.isCancelled {
+                    self?.grantWatchTask = nil
+                }
+            }
+            while !Task.isCancelled, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !Task.isCancelled else { return }
+                let updated = await self.fetchAndApplyStatuses(watchedFolderCount: self.lastWatchedFolderCount)
+                guard !Task.isCancelled else { return }
+                if let state = updated[kind], state.isGrantedOrLimited {
+                    NSApp.activate()
+                    return
+                }
+            }
+        }
+    }
+
+    private func fetchAndApplyStatuses(
+        watchedFolderCount: Int
+    ) async -> [StudioPermissionKind: StudioPermissionStatus] {
+        let watchedStatus: StudioPermissionStatus = watchedFolderCount > 0 ? .granted : .notDetermined
+        let snapshot = await Task.detached(priority: .utility) { () -> PermissionSnapshot in
+            await Self.fetchSnapshot()
+        }.value
+        guard !Task.isCancelled else { return statuses }
+        let updated: [StudioPermissionKind: StudioPermissionStatus] = [
+            .photos: snapshot.photos,
+            .notifications: snapshot.notifications,
+            .speechRecognition: snapshot.speechRecognition,
+            .watchedFolders: watchedStatus,
+        ]
+        if statuses != updated {
+            statuses = updated
+        }
+        return updated
+    }
+
+    private nonisolated static func fetchSnapshot() async -> PermissionSnapshot {
+        let photos = mapPhotosStatus(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+        let speech = mapSpeechStatus(SFSpeechRecognizer.authorizationStatus())
+        let notificationSettings = await UNUserNotificationCenter.current().notificationSettings()
+        let notifications = mapNotificationStatus(notificationSettings.authorizationStatus)
+        return PermissionSnapshot(
+            photos: photos,
+            notifications: notifications,
+            speechRecognition: speech
+        )
     }
 
     private static func systemSettingsURL(for kind: StudioPermissionKind) -> URL? {

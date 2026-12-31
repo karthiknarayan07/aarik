@@ -42,6 +42,7 @@ final class MacShell {
     let launchAtLogin: LaunchAtLoginManager
     let permissions: PermissionsManager
     let storageInspector: AppStorageInspector
+    let appMovementMonitor = AppMovementMonitor()
     let queryMemory = CommandBarQueryMemoryStore()
     let highlightsTracker: ReleaseHighlightsTracker
     let declarativeConfigURL: URL
@@ -107,8 +108,21 @@ final class MacShell {
         let declarativeURL = SettingsBackupService.defaultDeclarativeConfigURL()
         _ = SettingsBackupService.applyDeclarativeConfigIfPresent(at: declarativeURL, to: defaults)
         self.declarativeConfigURL = declarativeURL
+        let migrationReport = SettingsMigrationRunner.run(in: defaults)
 
         let services = AppServices(directory: directory, defaults: defaults, photoStore: photoStore)
+        if !migrationReport.failures.isEmpty {
+            let errorLog = services.errorLog
+            let failures = migrationReport.failures
+            Task {
+                for failure in failures {
+                    await errorLog.record(
+                        source: "SettingsMigration",
+                        message: "\(failure.stepID): \(failure.message)"
+                    )
+                }
+            }
+        }
         let convert = ConvertModel(services: services)
         self.services = services
         self.convert = convert
@@ -180,6 +194,7 @@ final class MacShell {
         globalHotkey.start { [weak self] in
             self?.toggleQuickLauncher()
         }
+        appMovementMonitor.start(relaunchGate: services.relaunchGate)
         launchAtLogin.repairAtStartup()
         permissions.refresh(watchedFolderCount: folderWatcher.rules.count)
         storageInspector.refresh()
@@ -191,6 +206,7 @@ final class MacShell {
     }
 
     func prepareForTermination() async {
+        appMovementMonitor.stop()
         globalHotkey.stop()
         quickLauncher.hide()
         instantHUD.hide()
@@ -250,6 +266,25 @@ final class MacShell {
         highlightsTracker.markSeen(version: AppInfo.version)
         showMainWindow()
         isShowingWhatsNew = true
+    }
+
+    /// Builds a privacy-redacted offline diagnostics report for copying or saving in Settings.
+    func buildDiagnosticsReport(redactUserPaths: Bool = true) async -> String {
+        let errors = await services.errorLog.entries()
+        let activities = services.activityLog.entries
+        let enabledIDs = visibleTools.map(\.id)
+        let disabledIDs = tools.map(\.id).filter { !toolAvailability.isEnabled($0) }
+        let osLines = await Task.detached(priority: .utility) {
+            DiagnosticsExporter.collectRecentOSLogLines()
+        }.value
+        let snapshot = DiagnosticsSnapshot(
+            enabledToolIDs: enabledIDs,
+            disabledToolIDs: disabledIDs,
+            recentErrors: errors,
+            recentActivities: activities,
+            osLogLines: osLines
+        )
+        return DiagnosticsExporter.renderReport(snapshot, redactUserPaths: redactUserPaths)
     }
 
     /// Re-reads in-memory stores after importing a settings backup or resetting portable preferences.

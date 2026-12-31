@@ -55,6 +55,8 @@ final class QuickLauncherController: NSObject, NSWindowDelegate {
         }
         let newPanel = OverlayPanel.makeHUDPanel(size: Self.panelSize)
         newPanel.delegate = self
+        newPanel.dismissOnSpaceOrScreenChange = true
+        newPanel.dismissOnClickOutside = true
         newPanel.onCancel = { [weak self] in self?.hide() }
         panel = newPanel
         return newPanel

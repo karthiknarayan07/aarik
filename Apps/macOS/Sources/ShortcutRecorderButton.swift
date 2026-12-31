@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import Observation
 import SwiftUI
 
 /// User-recorded global keyboard shortcut backed by Carbon virtual key codes and modifier masks.
@@ -56,8 +55,76 @@ struct CustomGlobalShortcut: Codable, Equatable, Hashable, Sendable {
         return mask
     }
 
-    /// Maps a Carbon HIToolbox virtual key code to a concise display label.
+    /// Maps a Carbon HIToolbox virtual key code to a concise, layout-aware display label.
     static func keyLabel(for keyCode: UInt32) -> String {
+        if let special = specialKeyLabel(for: keyCode) {
+            return special
+        }
+        if let layoutLabel = SystemSymbolicHotkeys.printableKeyLabel(for: keyCode) {
+            return layoutLabel
+        }
+        return fallbackANSIKeyLabel(for: keyCode)
+    }
+
+    private static func specialKeyLabel(for keyCode: UInt32) -> String? {
+        switch Int(keyCode) {
+        case kVK_Space: "Space"
+        case kVK_Return: "↩"
+        case kVK_Tab: "⇥"
+        case kVK_Delete: "⌫"
+        case kVK_ForwardDelete: "⌦"
+        case kVK_Escape: "⎋"
+        case kVK_LeftArrow: "←"
+        case kVK_RightArrow: "→"
+        case kVK_UpArrow: "↑"
+        case kVK_DownArrow: "↓"
+        case kVK_Home: "↖"
+        case kVK_End: "↘"
+        case kVK_PageUp: "⇞"
+        case kVK_PageDown: "⇟"
+        case kVK_F1: "F1"
+        case kVK_F2: "F2"
+        case kVK_F3: "F3"
+        case kVK_F4: "F4"
+        case kVK_F5: "F5"
+        case kVK_F6: "F6"
+        case kVK_F7: "F7"
+        case kVK_F8: "F8"
+        case kVK_F9: "F9"
+        case kVK_F10: "F10"
+        case kVK_F11: "F11"
+        case kVK_F12: "F12"
+        case kVK_F13: "F13"
+        case kVK_F14: "F14"
+        case kVK_F15: "F15"
+        case kVK_F16: "F16"
+        case kVK_F17: "F17"
+        case kVK_F18: "F18"
+        case kVK_F19: "F19"
+        case kVK_F20: "F20"
+        case kVK_ANSI_Keypad0: "Num 0"
+        case kVK_ANSI_Keypad1: "Num 1"
+        case kVK_ANSI_Keypad2: "Num 2"
+        case kVK_ANSI_Keypad3: "Num 3"
+        case kVK_ANSI_Keypad4: "Num 4"
+        case kVK_ANSI_Keypad5: "Num 5"
+        case kVK_ANSI_Keypad6: "Num 6"
+        case kVK_ANSI_Keypad7: "Num 7"
+        case kVK_ANSI_Keypad8: "Num 8"
+        case kVK_ANSI_Keypad9: "Num 9"
+        case kVK_ANSI_KeypadDecimal: "Num ."
+        case kVK_ANSI_KeypadMultiply: "Num *"
+        case kVK_ANSI_KeypadPlus: "Num +"
+        case kVK_ANSI_KeypadClear: "⌧"
+        case kVK_ANSI_KeypadDivide: "Num /"
+        case kVK_ANSI_KeypadEnter: "⌤"
+        case kVK_ANSI_KeypadMinus: "Num -"
+        case kVK_ANSI_KeypadEquals: "Num ="
+        default: nil
+        }
+    }
+
+    private static func fallbackANSIKeyLabel(for keyCode: UInt32) -> String {
         switch Int(keyCode) {
         case kVK_ANSI_A: "A"
         case kVK_ANSI_B: "B"
@@ -95,40 +162,6 @@ struct CustomGlobalShortcut: Codable, Equatable, Hashable, Sendable {
         case kVK_ANSI_7: "7"
         case kVK_ANSI_8: "8"
         case kVK_ANSI_9: "9"
-        case kVK_Space: "Space"
-        case kVK_Return: "↩"
-        case kVK_Tab: "⇥"
-        case kVK_Delete: "⌫"
-        case kVK_ForwardDelete: "⌦"
-        case kVK_Escape: "⎋"
-        case kVK_LeftArrow: "←"
-        case kVK_RightArrow: "→"
-        case kVK_UpArrow: "↑"
-        case kVK_DownArrow: "↓"
-        case kVK_Home: "↖"
-        case kVK_End: "↘"
-        case kVK_PageUp: "⇞"
-        case kVK_PageDown: "⇟"
-        case kVK_F1: "F1"
-        case kVK_F2: "F2"
-        case kVK_F3: "F3"
-        case kVK_F4: "F4"
-        case kVK_F5: "F5"
-        case kVK_F6: "F6"
-        case kVK_F7: "F7"
-        case kVK_F8: "F8"
-        case kVK_F9: "F9"
-        case kVK_F10: "F10"
-        case kVK_F11: "F11"
-        case kVK_F12: "F12"
-        case kVK_F13: "F13"
-        case kVK_F14: "F14"
-        case kVK_F15: "F15"
-        case kVK_F16: "F16"
-        case kVK_F17: "F17"
-        case kVK_F18: "F18"
-        case kVK_F19: "F19"
-        case kVK_F20: "F20"
         case kVK_ANSI_Minus: "-"
         case kVK_ANSI_Equal: "="
         case kVK_ANSI_LeftBracket: "["
@@ -140,24 +173,6 @@ struct CustomGlobalShortcut: Codable, Equatable, Hashable, Sendable {
         case kVK_ANSI_Period: "."
         case kVK_ANSI_Slash: "/"
         case kVK_ANSI_Grave: "`"
-        case kVK_ANSI_Keypad0: "Num 0"
-        case kVK_ANSI_Keypad1: "Num 1"
-        case kVK_ANSI_Keypad2: "Num 2"
-        case kVK_ANSI_Keypad3: "Num 3"
-        case kVK_ANSI_Keypad4: "Num 4"
-        case kVK_ANSI_Keypad5: "Num 5"
-        case kVK_ANSI_Keypad6: "Num 6"
-        case kVK_ANSI_Keypad7: "Num 7"
-        case kVK_ANSI_Keypad8: "Num 8"
-        case kVK_ANSI_Keypad9: "Num 9"
-        case kVK_ANSI_KeypadDecimal: "Num ."
-        case kVK_ANSI_KeypadMultiply: "Num *"
-        case kVK_ANSI_KeypadPlus: "Num +"
-        case kVK_ANSI_KeypadClear: "⌧"
-        case kVK_ANSI_KeypadDivide: "Num /"
-        case kVK_ANSI_KeypadEnter: "⌤"
-        case kVK_ANSI_KeypadMinus: "Num -"
-        case kVK_ANSI_KeypadEquals: "Num ="
         default: "Key \(keyCode)"
         }
     }
@@ -168,18 +183,22 @@ struct ShortcutRecorderButton: View {
     @Binding var shortcut: CustomGlobalShortcut?
     let placeholder: String
     let onConflictCheck: ((CustomGlobalShortcut) -> String?)?
+    var onRecordingChanged: ((Bool) -> Void)?
 
-    @State private var keyMonitor = LocalKeyMonitor()
+    @State private var eventMonitor: EventMonitor?
+    @State private var isRecording = false
     @State private var conflictMessage: String?
 
     init(
         shortcut: Binding<CustomGlobalShortcut?>,
         placeholder: String = "Record Shortcut",
-        onConflictCheck: ((CustomGlobalShortcut) -> String?)? = nil
+        onConflictCheck: ((CustomGlobalShortcut) -> String?)? = nil,
+        onRecordingChanged: ((Bool) -> Void)? = nil
     ) {
         _shortcut = shortcut
         self.placeholder = placeholder
         self.onConflictCheck = onConflictCheck
+        self.onRecordingChanged = onRecordingChanged
     }
 
     private var displayedConflict: String? {
@@ -187,7 +206,7 @@ struct ShortcutRecorderButton: View {
     }
 
     private var buttonLabel: String {
-        if keyMonitor.isRecording {
+        if isRecording {
             "Press shortcut…"
         } else if let shortcut {
             shortcut.displayString
@@ -197,7 +216,7 @@ struct ShortcutRecorderButton: View {
     }
 
     private var buttonForegroundColor: Color {
-        if keyMonitor.isRecording {
+        if isRecording {
             .accentColor
         } else if shortcut == nil {
             .secondary
@@ -207,7 +226,7 @@ struct ShortcutRecorderButton: View {
     }
 
     private var accessibilityHintText: String {
-        if keyMonitor.isRecording {
+        if isRecording {
             "Press a shortcut with Command, Option, or Control, Escape to cancel, or Delete to clear."
         } else {
             "Click to record a keyboard shortcut."
@@ -222,7 +241,7 @@ struct ShortcutRecorderButton: View {
                 } label: {
                     Text(buttonLabel)
                         .font(
-                            keyMonitor.isRecording || shortcut == nil
+                            isRecording || shortcut == nil
                                 ? .callout
                                 : .callout.monospaced().weight(.medium)
                         )
@@ -232,7 +251,7 @@ struct ShortcutRecorderButton: View {
                         .padding(.vertical, 4)
                         .frame(minWidth: 132)
                         .background(
-                            keyMonitor.isRecording
+                            isRecording
                                 ? Color.accentColor.opacity(0.12)
                                 : Color.secondary.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -240,10 +259,10 @@ struct ShortcutRecorderButton: View {
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(
-                                    keyMonitor.isRecording
+                                    isRecording
                                         ? Color.accentColor
                                         : Color.primary.opacity(0.15),
-                                    lineWidth: keyMonitor.isRecording ? 1.5 : 1
+                                    lineWidth: isRecording ? 1.5 : 1
                                 )
                         )
                 }
@@ -252,7 +271,7 @@ struct ShortcutRecorderButton: View {
                 .accessibilityValue(buttonLabel)
                 .accessibilityHint(accessibilityHintText)
 
-                if shortcut != nil, !keyMonitor.isRecording {
+                if shortcut != nil, !isRecording {
                     Button {
                         clearShortcut()
                     } label: {
@@ -272,23 +291,47 @@ struct ShortcutRecorderButton: View {
             }
         }
         .onDisappear {
-            keyMonitor.stop()
+            stopRecording()
         }
     }
 
     private func toggleRecording() {
-        if keyMonitor.isRecording {
-            keyMonitor.stop()
+        if isRecording {
+            stopRecording()
         } else {
-            conflictMessage = nil
-            keyMonitor.start { keyCode, modifiers, captured in
-                handleCapturedKey(keyCode: keyCode, modifiers: modifiers, captured: captured)
-            }
+            startRecording()
+        }
+    }
+
+    private func startRecording() {
+        stopRecording()
+        conflictMessage = nil
+        let monitor = EventMonitor(scope: .local, mask: .keyDown) { event in
+            let keyCode = UInt32(event.keyCode)
+            let modifiers = CustomGlobalShortcut.carbonModifiers(from: event.modifierFlags)
+            let captured = CustomGlobalShortcut.from(event: event)
+            let consumed = handleCapturedKey(keyCode: keyCode, modifiers: modifiers, captured: captured)
+            return consumed ? nil : event
+        }
+        monitor.start()
+        guard monitor.isRunning else { return }
+        eventMonitor = monitor
+        isRecording = true
+        onRecordingChanged?(true)
+    }
+
+    private func stopRecording() {
+        let wasRecording = isRecording
+        eventMonitor?.stop()
+        eventMonitor = nil
+        isRecording = false
+        if wasRecording {
+            onRecordingChanged?(false)
         }
     }
 
     private func clearShortcut() {
-        keyMonitor.stop()
+        stopRecording()
         shortcut = nil
         conflictMessage = nil
     }
@@ -299,7 +342,7 @@ struct ShortcutRecorderButton: View {
         captured: CustomGlobalShortcut?
     ) -> Bool {
         if modifiers == 0 && keyCode == UInt32(kVK_Escape) {
-            keyMonitor.stop()
+            stopRecording()
             conflictMessage = nil
             return true
         }
@@ -311,7 +354,7 @@ struct ShortcutRecorderButton: View {
             NSSound.beep()
             return true
         }
-        keyMonitor.stop()
+        stopRecording()
         if let conflict = onConflictCheck?(captured) {
             conflictMessage = conflict
             return true
@@ -319,40 +362,5 @@ struct ShortcutRecorderButton: View {
         conflictMessage = nil
         shortcut = captured
         return true
-    }
-}
-
-@MainActor
-@Observable
-private final class LocalKeyMonitor {
-    @ObservationIgnored private var monitor: Any?
-    private(set) var isRecording = false
-
-    func start(handler: @escaping @MainActor (UInt32, UInt32, CustomGlobalShortcut?) -> Bool) {
-        stop()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let keyCode = UInt32(event.keyCode)
-            let modifiers = CustomGlobalShortcut.carbonModifiers(from: event.modifierFlags)
-            let captured = CustomGlobalShortcut.from(event: event)
-            let consumed = MainActor.assumeIsolated {
-                handler(keyCode, modifiers, captured)
-            }
-            return consumed ? nil : event
-        }
-        isRecording = monitor != nil
-    }
-
-    func stop() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-        isRecording = false
-    }
-
-    isolated deinit {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
     }
 }

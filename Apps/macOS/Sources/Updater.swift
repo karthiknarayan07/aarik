@@ -1,4 +1,5 @@
 import AppCore
+import AppKit
 import Foundation
 import Observation
 import Sparkle
@@ -12,6 +13,8 @@ final class Updater {
     let isConfigured: Bool
     /// False while a check or an update is already under way, and always false when the updater isn't configured.
     private(set) var canCheckForUpdates = false
+    /// When Sparkle last checked for updates, if ever.
+    private(set) var lastUpdateCheckDate: Date?
     /// Sparkle keeps the choice in the app's defaults; the build's default is on (`SUEnableAutomaticChecks`).
     var automaticallyChecksForUpdates: Bool {
         didSet {
@@ -20,31 +23,80 @@ final class Updater {
             controller.updater.automaticallyChecksForUpdates = automaticallyChecksForUpdates
         }
     }
+    /// Whether Sparkle automatically downloads available updates in the background.
+    var automaticallyDownloadsUpdates: Bool {
+        didSet {
+            guard isConfigured, controller.updater.automaticallyDownloadsUpdates != automaticallyDownloadsUpdates
+            else { return }
+            controller.updater.automaticallyDownloadsUpdates = automaticallyDownloadsUpdates
+        }
+    }
 
     @ObservationIgnored private let controller: SPUStandardUpdaterController
     @ObservationIgnored private var canCheckObservation: NSKeyValueObservation?
+    @ObservationIgnored private var lastCheckDateObservation: NSKeyValueObservation?
 
     @ObservationIgnored private let delegate: RelaunchDelegate
+    @ObservationIgnored private let userDriverDelegate: UserDriverDelegate
 
     /// `relaunchGate` decides when an installed update may relaunch the app: not while the queue is working.
-    init(relaunchGate: RelaunchGate, bundle: Bundle = .main) {
+    init(
+        relaunchGate: RelaunchGate,
+        bundle: Bundle = .main,
+        isWindowOnScreen: @escaping @MainActor () -> Bool = { false },
+        onPostGentleUpdateReminder: (@MainActor (_ version: String) -> Void)? = nil,
+        onClearUpdateReminder: (@MainActor () -> Void)? = nil
+    ) {
         let configured = Self.hasValue(bundle, "SUFeedURL") && Self.hasValue(bundle, "SUPublicEDKey")
         isConfigured = configured
         delegate = RelaunchDelegate(gate: relaunchGate)
-        // A renamed Sparkle callback would silently stop holding the relaunch; fail loudly in development.
+        userDriverDelegate = UserDriverDelegate(
+            isWindowOnScreen: isWindowOnScreen,
+            onPostGentleUpdateReminder: onPostGentleUpdateReminder,
+            onClearUpdateReminder: onClearUpdateReminder
+        )
+        // A renamed Sparkle callback would silently stop holding the relaunch or gentle reminders; fail loudly in
+        // development.
         assert(
             delegate.responds(
                 to: NSSelectorFromString("updater:shouldPostponeRelaunchForUpdate:untilInvokingBlock:")),
             "RelaunchDelegate no longer implements Sparkle's postpone-relaunch callback")
+        assert(
+            userDriverDelegate.responds(
+                to: NSSelectorFromString("supportsGentleScheduledUpdateReminders")),
+            "UserDriverDelegate no longer implements Sparkle's gentle reminder capability")
+        assert(
+            userDriverDelegate.responds(
+                to: NSSelectorFromString(
+                    "standardUserDriverShouldHandleShowingScheduledUpdate:andInImmediateFocus:")),
+            "UserDriverDelegate no longer implements Sparkle's scheduled update visibility callback")
+        assert(
+            userDriverDelegate.responds(
+                to: NSSelectorFromString("standardUserDriverWillHandleShowingUpdate:forUpdate:state:")),
+            "UserDriverDelegate no longer implements Sparkle's update presentation callback")
+        assert(
+            userDriverDelegate.responds(
+                to: NSSelectorFromString("standardUserDriverDidReceiveUserAttentionForUpdate:")),
+            "UserDriverDelegate no longer implements Sparkle's user attention callback")
         controller = SPUStandardUpdaterController(
-            startingUpdater: configured, updaterDelegate: delegate, userDriverDelegate: nil)
+            startingUpdater: configured,
+            updaterDelegate: delegate,
+            userDriverDelegate: userDriverDelegate
+        )
         automaticallyChecksForUpdates = configured && controller.updater.automaticallyChecksForUpdates
+        automaticallyDownloadsUpdates = configured && controller.updater.automaticallyDownloadsUpdates
         guard configured else { return }
         canCheckObservation = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) {
             [weak self] _, change in
             // Sparkle changes the property on the main thread.
             let canCheck = change.newValue ?? false
             MainActor.assumeIsolated { self?.canCheckForUpdates = canCheck }
+        }
+        lastCheckDateObservation = controller.updater.observe(\.lastUpdateCheckDate, options: [.initial, .new]) {
+            [weak self] _, change in
+            // Sparkle changes the property on the main thread.
+            let lastCheck: Date? = change.newValue ?? nil
+            MainActor.assumeIsolated { self?.lastUpdateCheckDate = lastCheck }
         }
     }
 
@@ -75,6 +127,65 @@ final class RelaunchDelegate: NSObject, SPUUpdaterDelegate {
         let handler = UncheckedSendable(installHandler)
         return MainActor.assumeIsolated {
             gate.postpone { handler.value() }
+        }
+    }
+}
+
+/// Sparkle's standard user driver delegate (it keeps only a weak reference, so `Updater` owns it). Defers scheduled
+/// update alerts to a gentle notification whenever the app is inactive or its main window is off screen.
+@MainActor
+final class UserDriverDelegate: NSObject, SPUStandardUserDriverDelegate {
+    private let isWindowOnScreen: @MainActor () -> Bool
+    private let onPostGentleUpdateReminder: (@MainActor (_ version: String) -> Void)?
+    private let onClearUpdateReminder: (@MainActor () -> Void)?
+
+    init(
+        isWindowOnScreen: @escaping @MainActor () -> Bool,
+        onPostGentleUpdateReminder: (@MainActor (_ version: String) -> Void)?,
+        onClearUpdateReminder: (@MainActor () -> Void)?
+    ) {
+        self.isWindowOnScreen = isWindowOnScreen
+        self.onPostGentleUpdateReminder = onPostGentleUpdateReminder
+        self.onClearUpdateReminder = onClearUpdateReminder
+    }
+
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem,
+        andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+        MainActor.assumeIsolated {
+            UpdateReminderPolicy.presentationMode(
+                userInitiated: immediateFocus,
+                appIsActive: NSApp.isActive,
+                windowOnScreen: isWindowOnScreen()
+            ) == .presentWindowImmediately
+        }
+    }
+
+    nonisolated func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool,
+        forUpdate update: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        let version = update.displayVersionString
+        let userInitiated = state.userInitiated
+        guard !userInitiated && !handleShowingUpdate else { return }
+        MainActor.assumeIsolated {
+            onPostGentleUpdateReminder?(version)
+        }
+    }
+
+    nonisolated func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        MainActor.assumeIsolated {
+            onClearUpdateReminder?()
+        }
+    }
+
+    nonisolated func standardUserDriverWillFinishUpdateSession() {
+        MainActor.assumeIsolated {
+            onClearUpdateReminder?()
         }
     }
 }

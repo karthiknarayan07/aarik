@@ -1,13 +1,14 @@
 import AppCore
+import AppUI
 import SwiftUI
 
-/// Clean keyboard shortcut reference sheet (`⌘/`) showing every global and window shortcut in one glance.
+/// Clean keyboard shortcut reference sheet (`⌘/`) backed by the shared `StudioShortcutRegistry`.
 struct KeyboardShortcutsView: View {
     let shell: MacShell
     let onDismiss: () -> Void
 
     private var globalShortcutLabel: String {
-        shell.globalHotkey.preset == .off ? "Off (Settings)" : shell.globalHotkey.preset.title
+        shell.globalHotkey.isEnabled ? shell.globalHotkey.activeShortcutTitle : "Off (Settings)"
     }
 
     var body: some View {
@@ -37,28 +38,27 @@ struct KeyboardShortcutsView: View {
                             )
                         ]
                     )
-                    shortcutSection("Quick Access & Floating Tools", items: [
-                        ("Quick Launcher / Command Palette", "⌘K", "Search every tool, action, and workflow recipe"),
-                        ("Instant Action HUD", "⇧⌘E", "Convert, compress, or scrub without opening the window"),
-                        ("Toggle Floating Drop Shelf", "⇧⌘D", "Collect files across Finder windows and run actions"),
-                        ("Workflow Recipes Studio", "⇧⌘R", "Create, edit, and run multi-step pipelines"),
-                    ])
-                    shortcutSection("Window & Navigation", items: [
-                        ("Show / Hide Sidebar", "⌃⌘S", "Toggle the tool navigation sidebar"),
-                        ("Show / Hide Inspector", "⌥⌘I", "Toggle conversion presets and details"),
-                        ("Settings", "⌘,", "Configure presets, global shortcut, and Autopilot"),
-                        ("Keyboard Shortcuts", "⌘/", "Show this shortcut reference"),
-                    ])
-                    shortcutSection("Quick Launcher Navigation", items: [
-                        ("Move Selection", "↑ / ↓", "Highlight matching tools or recipes"),
-                        ("Run Selected Item", "↩", "Open tool or execute action immediately"),
-                        ("Dismiss Launcher", "Esc", "Close floating HUD"),
-                    ])
+
+                    ForEach(StudioShortcutRegistry.grouped(for: .macOS), id: \.category) { group in
+                        shortcutSection(
+                            group.category.title,
+                            items: group.items.map { ($0.title, $0.keyDisplay, $0.detail) }
+                        )
+                    }
+
+                    shortcutSection(
+                        "Quick Launcher Navigation",
+                        items: [
+                            ("Move Selection", "↑ / ↓", "Highlight matching tools or recipes"),
+                            ("Run Selected Item", "↩", "Open tool or execute action immediately"),
+                            ("Dismiss Launcher", "Esc", "Close floating HUD"),
+                        ]
+                    )
                 }
                 .padding(16)
             }
         }
-        .frame(width: 480, height: 460)
+        .frame(width: 480, height: 480)
     }
 
     private func shortcutSection(

@@ -283,7 +283,14 @@ private struct QuickLauncherShortcutCard: View {
                     ShortcutRecorderButton(
                         shortcut: $hotkey.customShortcut,
                         placeholder: "Record Shortcut",
-                        onConflictCheck: { hotkey.conflictWarning(for: $0) }
+                        onConflictCheck: { hotkey.conflictWarning(for: $0) },
+                        onRecordingChanged: { isRecording in
+                            if isRecording {
+                                hotkey.suspend()
+                            } else {
+                                hotkey.resume()
+                            }
+                        }
                     )
                 }
             }
@@ -372,10 +379,13 @@ struct PermissionsSettingsPage: View {
             .padding(20)
         }
         .onAppear {
-            refreshPermissions()
+            shell.permissions.startLiveWatching(watchedFolderCount: shell.folderWatcher.rules.count)
         }
-        .onChange(of: shell.folderWatcher.rules.count) { _, _ in
-            refreshPermissions()
+        .onDisappear {
+            shell.permissions.stopLiveWatching()
+        }
+        .onChange(of: shell.folderWatcher.rules.count) { _, newCount in
+            shell.permissions.startLiveWatching(watchedFolderCount: newCount)
         }
     }
 
@@ -398,7 +408,10 @@ struct PermissionsSettingsPage: View {
                     caption: kind.summary
                 ) {
                     Button("Open System Settings") {
-                        shell.permissions.openSystemSettings(for: kind)
+                        shell.permissions.openSystemSettingsAndWatch(
+                            kind,
+                            watchedFolderCount: shell.folderWatcher.rules.count
+                        )
                     }
                     .controlSize(.small)
                 }
@@ -481,6 +494,9 @@ struct BackupAndAdvancedPage: View {
     @State private var isConfirmingImport = false
     @State private var isConfirmingReset = false
     @State private var declarativeConfigPresent = false
+    @State private var errorLogCount = 0
+    @State private var isBuildingDiagnostics = false
+    @State private var diagnosticsMessage: String?
 
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -502,6 +518,7 @@ struct BackupAndAdvancedPage: View {
 
                 backupCard
                 storageCard
+                diagnosticsCard
                 updatesAndResetCard
             }
             .padding(20)
@@ -509,6 +526,9 @@ struct BackupAndAdvancedPage: View {
         .onAppear {
             refreshDeclarativeConfigPresence()
             shell.storageInspector.refresh()
+        }
+        .task {
+            errorLogCount = await shell.services.errorLog.entries().count
         }
         .alert("Import Settings?", isPresented: $isConfirmingImport) {
             Button("Import", role: .destructive) {
@@ -651,6 +671,107 @@ struct BackupAndAdvancedPage: View {
                         .font(.caption)
                 }
             }
+        }
+    }
+
+    private var diagnosticsCard: some View {
+        SettingsCard(
+            title: "Diagnostics & Logs",
+            caption: "Offline error and activity summary with local usernames redacted for privacy-safe bug reports."
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    storageMetricTile(
+                        title: "Recorded Errors",
+                        value: "\(errorLogCount)",
+                        systemImage: "exclamationmark.bubble",
+                        tint: errorLogCount > 0 ? .orange : .secondary
+                    )
+                    storageMetricTile(
+                        title: "Recent Activities",
+                        value: "\(shell.services.activityLog.entries.count)",
+                        systemImage: "list.bullet.clipboard",
+                        tint: .teal
+                    )
+                }
+
+                HStack(spacing: 8) {
+                    Button("Copy Redacted Report") {
+                        copyDiagnosticsReport()
+                    }
+                    .controlSize(.small)
+                    .disabled(isBuildingDiagnostics)
+
+                    Button("Export Diagnostics…") {
+                        exportDiagnosticsReport()
+                    }
+                    .controlSize(.small)
+                    .disabled(isBuildingDiagnostics)
+
+                    Button("Clear Logs") {
+                        clearDiagnosticsLogs()
+                    }
+                    .controlSize(.small)
+                    .disabled(errorLogCount == 0 && shell.services.activityLog.entries.isEmpty)
+
+                    Spacer()
+
+                    if isBuildingDiagnostics {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+
+                if let diagnosticsMessage {
+                    StatusLabel(diagnosticsMessage, systemImage: "checkmark.circle", tint: .green)
+                        .font(.caption)
+                }
+            }
+        }
+    }
+
+    private func copyDiagnosticsReport() {
+        isBuildingDiagnostics = true
+        diagnosticsMessage = nil
+        Task {
+            let report = await shell.buildDiagnosticsReport(redactUserPaths: true)
+            errorLogCount = await shell.services.errorLog.entries().count
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(report, forType: .string)
+            isBuildingDiagnostics = false
+            diagnosticsMessage = "Copied privacy-redacted diagnostics report to the clipboard."
+        }
+    }
+
+    private func exportDiagnosticsReport() {
+        isBuildingDiagnostics = true
+        diagnosticsMessage = nil
+        Task {
+            let report = await shell.buildDiagnosticsReport(redactUserPaths: true)
+            errorLogCount = await shell.services.errorLog.entries().count
+            isBuildingDiagnostics = false
+
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.plainText]
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = "studio-diagnostics.txt"
+            panel.prompt = "Export"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            do {
+                try Data(report.utf8).write(to: url, options: .atomic)
+                diagnosticsMessage = "Saved diagnostics report to \(url.lastPathComponent)."
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func clearDiagnosticsLogs() {
+        Task {
+            await shell.services.errorLog.clear()
+            shell.services.activityLog.clear()
+            errorLogCount = 0
+            diagnosticsMessage = "Cleared recorded errors and activity history."
         }
     }
 

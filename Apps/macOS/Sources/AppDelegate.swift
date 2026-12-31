@@ -47,9 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             identifier: QuickRunNotice.reviewAction, title: QuickRunNotice.reviewActionTitle, options: [.foreground])
         let showQueue = UNNotificationAction(
             identifier: QueueNotice.showQueueAction, title: QueueNotice.showQueueTitle, options: [.foreground])
+        let viewUpdate = UNNotificationAction(
+            identifier: UpdateNotice.viewAction, title: UpdateNotice.viewActionTitle, options: [.foreground])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: QuickRunNotice.category, actions: [review], intentIdentifiers: []),
             UNNotificationCategory(identifier: QueueNotice.category, actions: [showQueue], intentIdentifiers: []),
+            UNNotificationCategory(identifier: UpdateNotice.category, actions: [viewUpdate], intentIdentifiers: []),
         ])
     }
 
@@ -59,7 +62,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         assert(
             shell.tools.contains { $0.id == shell.scene.tool.id },
             "The Mac app hosts a tool that is not for macOS")
-        updater = Updater(relaunchGate: shell.services.relaunchGate)
+        updater = Updater(
+            relaunchGate: shell.services.relaunchGate,
+            isWindowOnScreen: { [weak shell] in shell?.isMainWindowVisible ?? false },
+            onPostGentleUpdateReminder: { [weak shell] version in
+                shell?.notifier.postUpdateReminder(version: version)
+            },
+            onClearUpdateReminder: { [weak shell] in
+                shell?.notifier.clearUpdateReminder()
+            }
+        )
         super.init()
         shell.intentRunHandler = { [weak self] in _ = self?.intentRuns.receive([true]) }
     }
@@ -188,12 +200,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc private func dockAddVideos() { shell.convert.perform(.addVideos) }
 
+    /// Opts into macOS 14+ secure window restoration, avoiding AppKit console warnings.
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
     /// A click on a quick run's notification (or its Review action) shows the skipped files; one on the queue's
-    /// "Queue finished" notification (or its Show Queue action) shows the queue.
+    /// "Queue finished" notification (or its Show Queue action) shows the queue; an update reminder opens Sparkle.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         let content = response.notification.request.content
+        if content.categoryIdentifier == UpdateNotice.category {
+            await MainActor.run {
+                NSApp.activate()
+                updater.checkForUpdates()
+            }
+            return
+        }
         if content.categoryIdentifier == QueueNotice.category {
             await showQueueFromNotification()
             return

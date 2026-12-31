@@ -1,3 +1,4 @@
+import AppCore
 import AppKit
 import Foundation
 import UserNotifications
@@ -40,5 +41,28 @@ final class QueueNotifier {
         Task {
             try? await UNUserNotificationCenter.current().add(request)
         }
+    }
+
+    /// Posts a gentle background notification when a scheduled Sparkle update is ready.
+    func postUpdateReminder(version: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "\(AppInfo.displayName) \(version) is available"
+        content.body = "Click to review release notes and install when ready."
+        content.categoryIdentifier = UpdateNotice.category
+        let request = UNNotificationRequest(
+            identifier: UpdateNotice.notificationIdentifier,
+            content: content,
+            trigger: nil
+        )
+        Task {
+            try? await UNUserNotificationCenter.current().add(request)
+        }
+    }
+
+    /// Clears any delivered gentle update reminder once the user interacts with the update prompt.
+    func clearUpdateReminder() {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(
+            withIdentifiers: [UpdateNotice.notificationIdentifier]
+        )
     }
 }
