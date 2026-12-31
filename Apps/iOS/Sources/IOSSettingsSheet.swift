@@ -32,6 +32,7 @@ struct IOSSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var searchText = ""
+    @State private var fileImporter = FileImporterCoordinator()
 
     @State private var isExporting = false
     @State private var exportDocument: JSONSettingsDocument?
@@ -66,7 +67,10 @@ struct IOSSettingsSheet: View {
     }
 
     private var showAppearanceSection: Bool {
-        matchesSearch(["appearance", "theme", "system", "light", "dark", "color"])
+        matchesSearch([
+            "appearance", "theme", "system", "light", "dark", "color",
+            "density", "compact", "comfortable",
+        ])
     }
 
     private var matchingToolScenes: [AnyIOSToolScene] {
@@ -153,7 +157,7 @@ struct IOSSettingsSheet: View {
             ) { result in
                 handleExportResult(result)
             }
-            .fileImporter(
+            .studioFileImporter(
                 isPresented: $isImporting,
                 allowedContentTypes: [.json]
             ) { result in
@@ -182,6 +186,7 @@ struct IOSSettingsSheet: View {
                 storageScanTask = nil
             }
         }
+        .studioFileImporterHost(fileImporter)
     }
 
     // MARK: - Sections
@@ -195,6 +200,21 @@ struct IOSSettingsSheet: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("settings.appearance")
+
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Interface Density", selection: $shell.density) {
+                    ForEach(StudioDensity.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.density")
+
+                Text(shell.density.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
         } header: {
             Text("Appearance")
         } footer: {

@@ -42,6 +42,15 @@ final class IOSShell {
             services.defaults.set(appearance.rawValue, forKey: AppAppearance.defaultsKey)
         }
     }
+    /// User-selected interface density (Comfortable or Compact).
+    var density: StudioDensity {
+        didSet {
+            guard density != oldValue else { return }
+            StudioDensity.save(density, in: services.defaults)
+        }
+    }
+    /// Unified cross-tool activity model powering the floating studio pill and drawer.
+    let globalActivity: StudioGlobalActivityModel
     /// Whether the iOS Settings sheet is presented.
     var isShowingSettings = false
     /// Whether the What’s New release highlights sheet is presented.
@@ -72,6 +81,8 @@ final class IOSShell {
     @ObservationIgnored private var memoryWarningObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var recordedJobIDs: Set<UUID> = []
     @ObservationIgnored private var hasSeededRecordedJobs = false
+    @ObservationIgnored private var jobFinishedDates: [UUID: Date] = [:]
+    @ObservationIgnored private var hasSeededGlobalActivity = false
 
     /// Scenes currently enabled by `toolAvailability`, preserving registration order.
     var visibleScenes: [AnyIOSToolScene] {
@@ -106,6 +117,8 @@ final class IOSShell {
             defaults: defaults, protectedToolIDs: [convert.tool.id])
         self.highlightsTracker = ReleaseHighlightsTracker(defaults: defaults)
         self.appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
+        self.density = StudioDensity.current(in: defaults)
+        self.globalActivity = StudioGlobalActivityModel(linkedActivityLog: services.activityLog)
         let recentOutputs = RecentOutputsStore(defaults: defaults)
         self.recentOutputs = recentOutputs
         let tools = ToolRegistry.tools(
@@ -133,6 +146,7 @@ final class IOSShell {
         self.liveActivity = LiveActivityController(services: services)
         services.observeJobs { [weak self] jobs in
             self?.recordCompletedJobs(jobs)
+            self?.syncGlobalActivity(jobs: jobs)
         }
         self.memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -240,6 +254,7 @@ final class IOSShell {
     func reloadPreferencesAfterBackupChange() {
         let defaults = services.defaults
         appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
+        density = StudioDensity.current(in: defaults)
         toolAvailability.reloadFromDefaults()
         services.speed = services.settings.speed
         convert.applyDefaultAdvancedOptions()
@@ -269,6 +284,81 @@ final class IOSShell {
                 bytesSaved: max(0, outcome.bytesBefore - outcome.bytesAfter)
             )
         }
+    }
+
+    private func syncGlobalActivity(jobs: [Job]) {
+        let isPaused = services.queuePause.isPaused
+        let pauseStatus = services.queuePause.statusText
+        let isInitialSeed = !hasSeededGlobalActivity
+        hasSeededGlobalActivity = true
+
+        let activeIDs = Set(jobs.map(\.id))
+        jobFinishedDates = jobFinishedDates.filter { activeIDs.contains($0.key) }
+
+        let mapped: [StudioGlobalTask] = jobs.map { job in
+            let state: StudioTaskState
+            let detail: String?
+            let progress: Double?
+            let outputURLs: [URL]
+
+            switch job.state {
+            case .queued:
+                state = isPaused ? .paused : .running
+                detail = isPaused ? (pauseStatus ?? "Paused") : "Waiting in queue"
+                progress = nil
+                outputURLs = []
+            case .running(let value):
+                state = .running
+                detail = job.phase
+                progress = value
+                outputURLs = []
+            case .completed(let outcome):
+                state = .completed
+                detail =
+                    outcome.savedBytes > 0
+                    ? "Saved \(ByteFormat.string(outcome.savedBytes))"
+                    : "Completed"
+                progress = 1.0
+                outputURLs = outcome.output.isFileURL ? [outcome.output] : []
+            case .keptAsIs(let reason, _):
+                state = .completed
+                detail = reason
+                progress = 1.0
+                outputURLs = []
+            case .failed(let reason, _):
+                state = .failed
+                detail = reason
+                progress = nil
+                outputURLs = []
+            }
+
+            let timestamp: Date
+            if state.isFinished {
+                if let recorded = jobFinishedDates[job.id] {
+                    timestamp = recorded
+                } else {
+                    let resolved = isInitialSeed ? job.createdAt : Date.now
+                    jobFinishedDates[job.id] = resolved
+                    timestamp = resolved
+                }
+            } else {
+                jobFinishedDates.removeValue(forKey: job.id)
+                timestamp = job.createdAt
+            }
+
+            return StudioGlobalTask(
+                id: job.id.uuidString,
+                source: StudioGlobalActivityModel.queueSource,
+                title: job.displayName,
+                detail: detail,
+                progress: progress,
+                state: state,
+                outputURLs: outputURLs,
+                timestamp: timestamp
+            )
+        }
+
+        globalActivity.syncQueueTasks(mapped, isPaused: services.isQueuePaused)
     }
 
     private func observeStagedHandoffs() {
@@ -349,6 +439,7 @@ final class IOSShell {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 widgetSync.sync(activity: services.activity, isPausedByUser: services.isQueuePaused)
+                syncGlobalActivity(jobs: services.jobs)
                 trackPause()
             }
         }

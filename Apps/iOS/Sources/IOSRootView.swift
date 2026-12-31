@@ -23,21 +23,27 @@ struct IOSRootView: View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house.fill", value: IOSTab.home) {
                 NavigationStack {
-                    if let scene = shell.scenes.first {
-                        scene.summary()
-                            .toolbar {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    Button {
-                                        shell.openSettings()
-                                    } label: {
-                                        Label("Settings", systemImage: "gearshape")
-                                    }
-                                    .accessibilityIdentifier("home.settings")
+                    IOSStudioHomeView(shell: shell, onOpen: open)
+                        .navigationTitle("Home")
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button {
+                                    shell.openSettings()
+                                } label: {
+                                    Label("Settings", systemImage: "gearshape")
                                 }
+                                .accessibilityIdentifier("home.settings")
                             }
-                    } else {
-                        ContentUnavailableView("Nothing Here Yet", systemImage: "house")
-                    }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button {
+                                    StudioHaptics.selection()
+                                    shell.openContinuityDrop()
+                                } label: {
+                                    Label("Continuity Drop", systemImage: "antenna.radiowaves.left.and.right")
+                                }
+                                .accessibilityIdentifier("home.continuityDrop")
+                            }
+                        }
                 }
             }
             Tab("Browse", systemImage: "square.grid.2x2.fill", value: IOSTab.browse) {
@@ -90,6 +96,7 @@ struct IOSRootView: View {
         }
         .animation(.smooth, value: hasOnboarded)
         .preferredColorScheme(shell.appearance.preferredColorScheme)
+        .environment(\.studioDensity, shell.density)
         .studioFileImporterHost(shell.fileImporter)
         .modifier(SheetsModifier(scenes: shell.scenes))
         .background {
@@ -140,9 +147,15 @@ struct IOSRootView: View {
             .preferredColorScheme(shell.appearance.preferredColorScheme)
         }
         .overlay(alignment: .top) {
-            ActivityBannerPill(entry: shell.services.activityLog.activeBannerEntry) {
-                shell.openDiagnostics()
-            }
+            StudioActivityDrawerPill(
+                model: shell.globalActivity,
+                fallbackEntry: shell.services.activityLog.activeBannerEntry,
+                onTogglePause: { shell.services.toggleQueuePaused() },
+                onOpenQueue: {
+                    open(ToolRoute(toolID: shell.convert.tool.id, page: IOSPage.queue.rawValue))
+                },
+                onOpenDiagnostics: { shell.openDiagnostics() }
+            )
             .padding(.top, 8)
             .padding(.horizontal, 16)
         }
@@ -201,11 +214,11 @@ enum IOSTab: String, Hashable {
     case home, browse, ask, search
 }
 
-/// The Browse tab: a launchpad with recent quick-jump pills, pinned-first tool cards, and universal file import.
+/// The Browse tab: a launchpad with recent quick-jump pills, pinned-first Bento tool cards, and universal file import.
 private struct IOSToolsGrid: View {
     let shell: IOSShell
     let onOpen: (ToolRoute) -> Void
-    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 34
+    @Environment(\.studioDensity) private var density
     @State private var isImporterPresented = false
 
     private var orderedScenes: [AnyIOSToolScene] {
@@ -224,11 +237,14 @@ private struct IOSToolsGrid: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 if !recentPills.isEmpty {
                     recentBar
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 14) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 155), spacing: density.gridSpacing)],
+                    spacing: density.gridSpacing
+                ) {
                     ForEach(orderedScenes) { scene in
                         toolCard(for: scene)
                     }
@@ -237,7 +253,7 @@ private struct IOSToolsGrid: View {
                     recentOutputsSection
                 }
             }
-            .padding()
+            .padding(density.cardPadding)
         }
         .navigationTitle("Browse")
         .toolbar {
@@ -272,7 +288,7 @@ private struct IOSToolsGrid: View {
                 .accessibilityIdentifier("browse.quickImport")
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isImporterPresented,
             allowedContentTypes: [.movie, .image, .pdf, .audio],
             allowsMultipleSelection: true
@@ -293,6 +309,7 @@ private struct IOSToolsGrid: View {
                     ForEach(recentPills, id: \.entry.id) { item in
                         let route = ToolRoute(toolID: item.entry.toolID, page: item.entry.page)
                         Button {
+                            StudioHaptics.selection()
                             onOpen(route)
                         } label: {
                             Label(
@@ -302,52 +319,48 @@ private struct IOSToolsGrid: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(IOSTint.color(for: item.scene.id).opacity(0.14), in: .capsule)
+                            .padding(.vertical, density.rowVerticalPadding + 2)
+                            .studioGlassSurface(
+                                cornerRadius: 18,
+                                tint: IOSTint.color(for: item.scene.id),
+                                interactive: true
+                            )
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("recent.\(item.entry.id)")
                     }
                 }
+                .padding(.vertical, 2)
             }
         }
     }
 
     private func toolCard(for scene: AnyIOSToolScene) -> some View {
         let isPinned = shell.toolUsage.isPinned(scene.id)
+        let badge =
+            scene.id == shell.convert.tool.id && shell.convert.activity.queue > 0
+            ? "\(shell.convert.activity.queue)"
+            : nil
         return NavigationLink(value: ToolRoute(toolID: scene.id)) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    Image(systemName: scene.tool.systemImage)
-                        .font(.system(size: symbolSize))
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, IOSTint.color(for: scene.id))
-                        .accessibilityHidden(true)
-                    Spacer(minLength: 0)
-                    if isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(IOSTint.color(for: scene.id))
-                            .accessibilityLabel("Pinned")
-                    }
-                }
-                Text(scene.tool.title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
-            .padding(16)
-            .background(IOSTint.color(for: scene.id).opacity(0.14), in: .rect(cornerRadius: 24))
-            .contentShape(.rect(cornerRadius: 24))
+            StudioBentoCard(
+                title: scene.tool.title,
+                subtitle: IOSTint.subtitle(for: scene.id),
+                systemImage: scene.tool.systemImage,
+                tint: IOSTint.color(for: scene.id),
+                badge: badge,
+                isPinned: isPinned
+            )
         }
         .buttonStyle(.plain)
         .contextMenu {
             Button {
+                StudioHaptics.selection()
                 onOpen(ToolRoute(toolID: scene.id))
             } label: {
                 Label("Open", systemImage: "arrow.up.right.square")
             }
             Button {
+                StudioHaptics.selection()
                 shell.toolUsage.togglePin(toolID: scene.id)
             } label: {
                 Label(
@@ -381,7 +394,7 @@ private struct IOSToolsGrid: View {
             }
             .padding(.horizontal, 4)
 
-            VStack(spacing: 8) {
+            VStack(spacing: density == .compact ? 6 : 8) {
                 ForEach(items) { record in
                     let existing = shell.recentOutputs.existingURLs(for: record)
                     HStack(spacing: 12) {
@@ -419,17 +432,17 @@ private struct IOSToolsGrid: View {
                                 .foregroundStyle(.tertiary)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.secondary.opacity(0.1), in: .rect(cornerRadius: 14))
+                    .padding(.horizontal, density.cardPadding - 2)
+                    .padding(.vertical, density.rowVerticalPadding + 2)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius)
                 }
             }
         }
     }
 }
 
-/// A system color per tool, aligned with the Mac sidebar tints and free of hash collisions.
-private enum IOSTint {
+/// System tints and concise descriptions per tool, aligned with the Mac sidebar and free of hash collisions.
+enum IOSTint {
     static func color(for id: String) -> Color {
         switch id {
         case "pdf": .orange
@@ -438,6 +451,17 @@ private enum IOSTint {
         case "cleaner": .pink
         case "filelab": .indigo
         default: .blue
+        }
+    }
+
+    static func subtitle(for id: String) -> String {
+        switch id {
+        case "pdf": "Merge, organize, OCR & compare"
+        case "audio": "Transcribe, trim & export audio"
+        case "metadata": "Audit, scrub & batch rename"
+        case "cleaner": "Storage audit, diff & duplicates"
+        case "filelab": "Image studio, archives & utilities"
+        default: "Video & photo media optimization"
         }
     }
 }
