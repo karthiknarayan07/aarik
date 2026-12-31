@@ -38,7 +38,10 @@ public struct FileLabOverviewView: View {
             case .all:
                 Self.groupedSections.flatMap(\.actions)
             case .imageMediaStudio:
-                [.imageStudio, .batchResize, .colorPalette, .photoCollage, .videoStoryboard, .videoCrop]
+                [
+                    .imageStudio, .batchResize, .watermarkFrame, .colorPalette,
+                    .photoCollage, .videoStoryboard, .videoCrop,
+                ]
             case .fileUtilities:
                 [.archive, .qrStudio, .checksum]
             case .developerUtilities:
@@ -51,8 +54,8 @@ public struct FileLabOverviewView: View {
             case .all:
                 ""
             case .imageMediaStudio:
-                "Remove backgrounds, batch resize, extract palettes & icons, compose collages, "
-                    + "build video storyboards, or crop & watermark videos offline."
+                "Remove backgrounds, batch resize, add camera EXIF frames & watermarks, extract palettes & icons, "
+                    + "compose collages, build video storyboards, or crop & watermark videos offline."
             case .fileUtilities:
                 "Clean archives, QR tools, and streaming SHA-256/512 verification run offline on your device."
             case .developerUtilities:

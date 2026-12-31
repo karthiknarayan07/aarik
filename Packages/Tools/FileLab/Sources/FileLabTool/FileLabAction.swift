@@ -27,6 +27,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case videoCrop = "video-crop"
     case colorPalette = "color-palette"
     case photoCollage = "photo-collage"
+    case watermarkFrame = "watermark-frame"
 
     public var id: String { rawValue }
 
@@ -42,6 +43,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .videoCrop: "Video Crop & Watermark"
         case .colorPalette: "Palette & Asset Slicer"
         case .photoCollage: "Photo Collage Studio"
+        case .watermarkFrame: "EXIF Frame & Watermark"
         }
     }
 
@@ -57,6 +59,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .videoCrop: "crop"
         case .colorPalette: "paintpalette.fill"
         case .photoCollage: "rectangle.grid.2x2.fill"
+        case .watermarkFrame: "photo.artframe"
         }
     }
 
@@ -72,6 +75,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .videoCrop: .teal
         case .colorPalette: .pink
         case .photoCollage: .orange
+        case .watermarkFrame: .orange
         }
     }
 
@@ -103,6 +107,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .videoCrop: "Reframe videos to 9:16, 1:1, or custom crops with optional watermark"
         case .colorPalette: "Extract color palettes, audit WCAG contrast & slice app icons"
         case .photoCollage: "Arrange photos into clean grids, bento layouts & polaroid sheets"
+        case .watermarkFrame: "Add gallery EXIF camera frames and tiled watermarks across batches"
         }
     }
 

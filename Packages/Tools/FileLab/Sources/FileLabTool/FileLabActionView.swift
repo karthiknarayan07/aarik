@@ -33,6 +33,8 @@ public struct FileLabActionView: View {
             ColorPaletteAndSlicerView(model: workspace.colorPalette)
         case .photoCollage:
             PhotoCollageView(model: workspace.photoCollage, accentColor: FileLabAction.photoCollage.color)
+        case .watermarkFrame:
+            BatchImageWatermarkFrameView(model: workspace.watermarkFrame)
         case .archive, .qrStudio, .checksum:
             FileLabActionContent(model: workspace.model(for: action))
         }
@@ -61,7 +63,8 @@ private struct FileLabActionContent: View {
                 qrSection
             case .checksum:
                 checksumSection
-            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .colorPalette, .photoCollage:
+            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .colorPalette,
+                .photoCollage, .watermarkFrame:
                 EmptyView()
             }
             if let error = model.error {
