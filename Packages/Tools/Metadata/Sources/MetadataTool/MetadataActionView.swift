@@ -38,6 +38,8 @@ private struct MetadataActionContent: View {
     let workspace: MetadataWorkspace
     @Bindable var model: MetadataToolModel
     let onOpenAction: ((MetadataAction) -> Void)?
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     #if os(iOS)
         @Environment(\.openToolRoute) private var openToolRoute
     #endif
@@ -63,7 +65,7 @@ private struct MetadataActionContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(model.action.color)
         .safeAreaBar(edge: .bottom) {
-            if !isEmpty { bottomBar.padding(.horizontal).padding(.vertical, 12) }
+            if !isEmpty { bottomBar.padding(.horizontal, density.cardPadding).padding(.vertical, 12) }
         }
         .overlay { dropHighlight }
         .dropDestination(for: URL.self) { urls, _ in
@@ -119,17 +121,77 @@ private struct MetadataActionContent: View {
         } message: {
             Text("Renames the matched files in place using the previewed names. You can undo right afterward.")
         }
+        .onChange(of: model.scrubResults) { oldValue, newValue in
+            guard !newValue.isEmpty, newValue != oldValue else { return }
+            let count = newValue.count
+            let word = count == 1 ? "clean copy" : "clean copies"
+            StudioHaptics.success()
+            studioToast?.show("Created \(count) \(word)", systemImage: "checkmark.shield.fill", tint: .green)
+        }
+        .onChange(of: model.lastDateUndoReceipt) { oldValue, newValue in
+            if let receipt = newValue {
+                StudioHaptics.success()
+                studioToast?.show(
+                    receipt.appliedDateDescription,
+                    systemImage: "calendar.badge.checkmark",
+                    tint: .green
+                )
+            } else if oldValue != nil {
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Restored previous file dates",
+                    systemImage: "arrow.uturn.backward.circle.fill",
+                    tint: .green
+                )
+            }
+        }
+        .onChange(of: model.lastRenameUndoReceipt) { oldValue, newValue in
+            if let receipt = newValue {
+                let count = receipt.moves.count
+                let message = count == 1 ? "Renamed 1 file" : "Renamed \(count) files"
+                StudioHaptics.success()
+                studioToast?.show(message, systemImage: "checkmark.circle.fill", tint: .green)
+            } else if oldValue != nil {
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Restored original filenames",
+                    systemImage: "arrow.uturn.backward.circle.fill",
+                    tint: .green
+                )
+            }
+        }
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label(model.action.title, systemImage: model.action.systemImage)
-        } description: {
-            Text(model.action.summary)
-        } actions: {
-            Button("Choose Files…") { isImporting = true }
-                .buttonStyle(.borderedProminent)
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: model.action.title,
+                    subtitle: model.action.summary,
+                    systemImage: model.action.systemImage,
+                    tint: model.action.color,
+                    badges: ["EXIF", "GPS", "PDF", "MP4"],
+                    primaryButtonTitle: "Choose Files…",
+                    isTargeted: isTargeted,
+                    onPrimaryAction: { isImporting = true }
+                )
+                .frame(maxWidth: 620)
+
+                if let error = model.error {
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: 620, alignment: .leading)
+                        .background(Color.red.opacity(0.1), in: .rect(cornerRadius: 10))
+                }
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var mainForm: some View {
@@ -141,6 +203,7 @@ private struct MetadataActionContent: View {
                 scrubRiskSection
                 scrubOptionsSection
                 if !model.scrubResults.isEmpty {
+                    scrubResultBarSection
                     scrubResultsSection
                 }
             case .inspect:
@@ -155,11 +218,17 @@ private struct MetadataActionContent: View {
                 EmptyView()
             case .fixDates:
                 dateOptionsSection
+                if let receipt = model.lastDateUndoReceipt, !receipt.entries.isEmpty {
+                    dateFixResultBarSection(receipt)
+                }
                 if !model.datePreviews.isEmpty {
                     datePreviewSection
                 }
             case .rename:
                 renameOptionsSection
+                if let receipt = model.lastRenameUndoReceipt, !receipt.moves.isEmpty {
+                    renameResultBarSection(receipt)
+                }
                 if !model.renamePlan.isEmpty {
                     renamePreviewSection
                 }
@@ -223,6 +292,7 @@ private struct MetadataActionContent: View {
                         ForEach(MetadataPrivacyProfile.allCases) { profile in
                             let isSelected = model.activePrivacyProfile == profile
                             Button {
+                                StudioHaptics.selection()
                                 model.applyPrivacyProfile(profile)
                             } label: {
                                 Label(profile.title, systemImage: profile.systemImage)
@@ -251,6 +321,47 @@ private struct MetadataActionContent: View {
             Toggle("Author, Creator App & Keywords", isOn: $model.scrubOptions.stripAuthorAndDocument)
             Toggle("Creation & Capture Timestamps", isOn: $model.scrubOptions.stripDates)
         }
+    }
+
+    private var scrubResultBarSection: some View {
+        let outputURLs = model.scrubResults.map(\.outputURL)
+        let count = outputURLs.count
+        let totalStripped = model.scrubResults.reduce(0) { $0 + $1.removedItems.count }
+        let tagWord = totalStripped == 1 ? "tag" : "tags"
+        let title = count == 1 ? outputURLs[0].lastPathComponent : "\(count) Clean Copies Ready"
+        let subtitle = "\(totalStripped) \(tagWord) stripped · Originals unchanged"
+
+        return Section {
+            StudioResultBar(
+                title: title,
+                subtitle: subtitle,
+                tint: .green,
+                outputURLs: outputURLs
+            ) {
+                Button("Save All…", systemImage: "folder.badge.plus") {
+                    exportURLs = outputURLs
+                    isExportingFolder = true
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                #if os(macOS)
+                    Button("Reveal", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(outputURLs)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                #else
+                    ShareLink(items: outputURLs) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                #endif
+            }
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(.init())
     }
 
     private var scrubResultsSection: some View {
@@ -334,7 +445,7 @@ private struct MetadataActionContent: View {
                 }
                 .controlSize(.small)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, density.rowVerticalPadding / 2)
         }
     }
 
@@ -354,6 +465,8 @@ private struct MetadataActionContent: View {
     @ViewBuilder private var copyExportButtons: some View {
         Button {
             model.copyInspectedMetadata(as: .json)
+            StudioHaptics.selection()
+            studioToast?.show("Copied JSON metadata", systemImage: "curlybraces", tint: .green)
         } label: {
             let copied = model.copiedExportFormat == .json
             Label(copied ? "Copied JSON" : "Copy JSON", systemImage: copied ? "checkmark" : "curlybraces")
@@ -364,6 +477,8 @@ private struct MetadataActionContent: View {
 
         Button {
             model.copyInspectedMetadata(as: .csv)
+            StudioHaptics.selection()
+            studioToast?.show("Copied CSV metadata", systemImage: "tablecells", tint: .green)
         } label: {
             let copied = model.copiedExportFormat == .csv
             Label(copied ? "Copied CSV" : "Copy CSV", systemImage: copied ? "checkmark" : "tablecells")
@@ -391,7 +506,7 @@ private struct MetadataActionContent: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(density.cardPadding - 4)
         .background(color.opacity(0.12), in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .combine)
     }
@@ -409,7 +524,24 @@ private struct MetadataActionContent: View {
                 .font(.caption)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
+            Spacer(minLength: 4)
+            Button {
+                copyMetadataValue(value, label: label, tint: color)
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("Copy \(label)")
+            .accessibilityLabel("Copy \(label)")
         }
+    }
+
+    private func copyMetadataValue(_ value: String, label: String, tint: Color) {
+        SystemPasteboard().copy(text: value)
+        StudioHaptics.selection()
+        studioToast?.show("Copied \(label)", systemImage: "doc.on.doc.fill", tint: tint)
     }
 
     private func riskColor(_ level: PrivacyRiskLevel) -> Color {
@@ -436,7 +568,7 @@ private struct MetadataActionContent: View {
         Section {
             if let inventory = model.inspectedInventory {
                 ForEach(inventory.items, id: \.key) { item in
-                    HStack(alignment: .firstTextBaseline) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(item.displayName).font(.callout.weight(.medium))
@@ -457,6 +589,21 @@ private struct MetadataActionContent: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.trailing)
                             .textSelection(.enabled)
+                        Button {
+                            copyMetadataValue(item.value, label: item.displayName, tint: model.action.color)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Copy \(item.displayName)")
+                        .accessibilityLabel("Copy \(item.displayName)")
+                    }
+                    .contextMenu {
+                        Button("Copy Value", systemImage: "doc.on.doc") {
+                            copyMetadataValue(item.value, label: item.displayName, tint: model.action.color)
+                        }
                     }
                 }
             } else if model.isWorking {
@@ -524,6 +671,43 @@ private struct MetadataActionContent: View {
         }
     }
 
+    private func dateFixResultBarSection(_ receipt: CaptureDateUndoReceipt) -> some View {
+        let updatedURLs = receipt.entries.map(\.url)
+        let count = updatedURLs.count
+        let title = count == 1 ? updatedURLs[0].lastPathComponent : "\(count) Dates Updated"
+
+        return Section {
+            StudioResultBar(
+                title: title,
+                subtitle: receipt.appliedDateDescription,
+                tint: .green,
+                outputURLs: updatedURLs
+            ) {
+                #if os(macOS)
+                    Button("Reveal", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(updatedURLs)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                #else
+                    ShareLink(items: updatedURLs) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                #endif
+
+                Button("Undo", systemImage: "arrow.uturn.backward") {
+                    model.undoLastDateFix()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(.init())
+    }
+
     private var datePreviewSection: some View {
         Section("Date Preview") {
             ForEach(model.datePreviews) { item in
@@ -578,6 +762,44 @@ private struct MetadataActionContent: View {
                 Button("Undo Last Rename") { model.undoLastRename() }
             }
         }
+    }
+
+    private func renameResultBarSection(_ receipt: RenameUndoReceipt) -> some View {
+        let renamedURLs = receipt.moves.map(\.toURL)
+        let count = renamedURLs.count
+        let title = count == 1 ? renamedURLs[0].lastPathComponent : "\(count) Files Renamed"
+        let subtitle = model.renameStatusMessage ?? (count == 1 ? "Renamed 1 file." : "Renamed \(count) files.")
+
+        return Section {
+            StudioResultBar(
+                title: title,
+                subtitle: subtitle,
+                tint: .green,
+                outputURLs: renamedURLs
+            ) {
+                #if os(macOS)
+                    Button("Reveal", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(renamedURLs)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                #else
+                    ShareLink(items: renamedURLs) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                #endif
+
+                Button("Undo", systemImage: "arrow.uturn.backward") {
+                    model.undoLastRename()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(.init())
     }
 
     private var renamePreviewSection: some View {
@@ -644,10 +866,12 @@ private struct MetadataActionContent: View {
     }
 
     @ViewBuilder private var dropHighlight: some View {
-        if isTargeted {
+        if isTargeted && !isEmpty {
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(model.action.color, lineWidth: 3)
                 .padding(8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -675,7 +899,10 @@ private struct MetadataActionContent: View {
                     return written
                 }.value
                 let word = saved.count == 1 ? "copy" : "copies"
-                exportStatusMessage = "Saved \(saved.count) clean \(word) to \(folder.lastPathComponent)."
+                let message = "Saved \(saved.count) clean \(word) to \(folder.lastPathComponent)."
+                exportStatusMessage = message
+                StudioHaptics.success()
+                studioToast?.show(message, systemImage: "checkmark.circle.fill", tint: .green)
                 #if os(macOS)
                     if !saved.isEmpty {
                         NSWorkspace.shared.activateFileViewerSelecting(saved)

@@ -1,5 +1,4 @@
 import AppCore
-import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -31,11 +30,15 @@ public struct PDFActionView: View {
 
 struct PDFActionContent: View {
     @Bindable var model: PDFToolModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImporting = false
     @State private var isExporting = false
     @State private var isExportingFolder = false
     @State private var isTargeted = false
-    @State private var previewURL: URL?
+    @State private var replacement: PDFDocumentItem?
+    @State private var isConfirmingReplacement = false
+    @State private var didCopyText = false
 
     private var isEmpty: Bool {
         let noInputs: Bool
@@ -59,7 +62,7 @@ struct PDFActionContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(model.action.color)
         .safeAreaBar(edge: .bottom) {
-            if !isEmpty { bottomBar.padding(.horizontal).padding(.vertical, 12) }
+            if !isEmpty { bottomBar.padding(.horizontal, density.cardPadding).padding(.vertical, 12) }
         }
         .overlay { dropHighlight }
         .dropDestination(for: URL.self) { urls, _ in
@@ -95,15 +98,41 @@ struct PDFActionContent: View {
             isPresented: $isExporting, document: PDFCopyDocument(url: model.result?.url), contentType: .pdf,
             defaultFilename: model.result?.url.deletingPathExtension().lastPathComponent
         ) {
-            if case .failure(let failure) = $0, (failure as? CocoaError)?.code != .userCancelled {
-                model.error = "The copy could not be saved: \(failure.localizedDescription)"
+            switch $0 {
+            case .success:
+                StudioHaptics.success()
+                studioToast?.show("Saved PDF copy", systemImage: "checkmark.circle.fill", tint: .green)
+            case .failure(let failure):
+                if (failure as? CocoaError)?.code != .userCancelled {
+                    model.error = "The copy could not be saved: \(failure.localizedDescription)"
+                }
             }
         }
-        .quickLookPreview($previewURL)
         .sheet(isPresented: $model.isShowingConsent) {
             PDFConsentSheet(
                 startsCopy: model.startsAfterConsent, onContinue: { model.consentContinue() },
                 onCancel: { model.consentCancel() })
+        }
+        .confirmationDialog("Replace Original?", isPresented: $isConfirmingReplacement, titleVisibility: .visible) {
+            Button("Replace Original", role: .destructive) {
+                if let replacement { model.replaceOriginal(replacement) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let replacement {
+                Text("Move \(replacement.name) to Trash or Recently Deleted and put the verified copy in its place?")
+            }
+        }
+        .onChange(of: model.result) { _, newValue in
+            didCopyText = false
+            guard newValue != nil else { return }
+            StudioHaptics.success()
+            studioToast?.show(model.action.resultSentence, systemImage: "checkmark.circle.fill", tint: .green)
+        }
+        .onChange(of: model.replacedOriginal) { _, newValue in
+            guard let name = newValue else { return }
+            StudioHaptics.success()
+            studioToast?.show("Replaced \(name)", systemImage: "checkmark.circle.fill", tint: .green)
         }
     }
 
@@ -119,44 +148,48 @@ struct PDFActionContent: View {
         }
     }
 
-    private var dropPromptText: String {
+    private var emptyFormatBadges: [String] {
         switch model.action {
-        case .imagesToPDF: "You can also drop images here."
-        case .docToPDF: "You can also drop Markdown, HTML, RTF, or text files here."
-        default: "You can also drop PDFs here."
+        case .imagesToPDF: ["PNG", "JPEG", "HEIC"]
+        case .docToPDF: ["MD", "HTML", "RTF", "TXT"]
+        default: ["PDF"]
         }
     }
 
     // MARK: Empty
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text(model.action.emptyTitle)
-            } icon: {
-                Image(systemName: model.action.systemImage)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(model.action.color)
-            }
-        } description: {
-            VStack(spacing: 8) {
-                Text(model.action.emptyDetail)
-                #if os(macOS)
-                    Text(dropPromptText).font(.footnote)
-                #endif
-            }
-        } actions: {
-            Button("Choose…") { isImporting = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: model.action.emptyTitle,
+                    subtitle: model.action.emptyDetail,
+                    systemImage: model.action.systemImage,
+                    tint: model.action.color,
+                    badges: emptyFormatBadges,
+                    primaryButtonTitle: model.action.emptyTitle + "…",
+                    isTargeted: isTargeted,
+                    onPrimaryAction: { isImporting = true }
+                )
+                .frame(maxWidth: 620)
                 .keyboardShortcut("o")
-            if let error = model.error { PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: error)) }
-            PDFAboutNote(model: model)
+
+                if let error = model.error {
+                    PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: error))
+                        .frame(maxWidth: 620)
+                }
+
+                PDFAboutNote(model: model)
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private var dropHighlight: some View {
-        if isTargeted {
+        if isTargeted && !isEmpty {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(model.action.color, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
                 .background(model.action.color.opacity(0.08), in: .rect(cornerRadius: 14))
@@ -387,7 +420,7 @@ struct PDFActionContent: View {
 
     private var organizeScroll: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 header
                 noticeRow
                 #if !os(macOS)
@@ -405,13 +438,13 @@ struct PDFActionContent: View {
                 }
                 PDFAboutNote(model: model)
             }
-            .padding()
+            .padding(density.cardPadding)
         }
     }
 
     private var pageScroll: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 header
                 noticeRow
                 #if !os(macOS)
@@ -427,7 +460,7 @@ struct PDFActionContent: View {
                 }
                 PDFAboutNote(model: model)
             }
-            .padding()
+            .padding(density.cardPadding)
         }
     }
 
@@ -437,19 +470,150 @@ struct PDFActionContent: View {
         if model.isWorking {
             PDFProgressBar(model: model)
         } else if let result = model.result {
-            PDFResultCard(
-                model: model, result: result,
-                save: {
-                    if model.action == .split || model.action == .pdfToImages {
-                        isExportingFolder = true
-                    } else {
-                        isExporting = true
-                    }
-                },
-                preview: { previewURL = result.url })
+            resultSection(for: result)
         } else {
             primaryBar
         }
+    }
+
+    private func resultSection(for result: PDFResult) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            StudioResultBar(
+                title: resultTitle(for: result),
+                subtitle: resultSubtitle(for: result),
+                tint: .green,
+                outputURLs: result.allURLs
+            ) {
+                resultActions(for: result)
+            }
+
+            if let error = model.error {
+                Text(error)
+                    .foregroundStyle(.red)
+                    .font(.footnote)
+                    .padding(.horizontal, 4)
+            }
+
+            if model.replacedOriginal == nil,
+                model.action != .split, model.action != .pdfToImages,
+                model.replaceableDocuments.count < model.documents.count
+            {
+                Text(
+                    "Some originals cannot be safely identified for replacement. "
+                        + "You can save or share the copy."
+                )
+                .foregroundStyle(.secondary)
+                .font(.footnote)
+                .padding(.horizontal, 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pdf.result")
+    }
+
+    private func resultTitle(for result: PDFResult) -> String {
+        if result.extraURLs.count > 1 {
+            return "\(result.extraURLs.count) Files Ready"
+        }
+        return result.url.lastPathComponent
+    }
+
+    private func resultSubtitle(for result: PDFResult) -> String {
+        var parts: [String] = []
+        if let replaced = model.replacedOriginal {
+            parts.append("Replaced \(replaced). The original is in Trash or Recently Deleted.")
+        } else if model.error == nil {
+            parts.append(model.action.resultSentence)
+        } else {
+            parts.append("Copy ready.")
+        }
+
+        if result.extraURLs.count > 1 {
+            parts.append(result.byteSize.formatted(.byteCount(style: .file)))
+        } else {
+            parts.append(pdfDetail(pageCount: result.pageCount, byteSize: result.byteSize))
+        }
+
+        if let original = result.originalByteSize, original > 0, result.byteSize < original {
+            let percent = Int(((Double(original - result.byteSize) / Double(original)) * 100).rounded())
+            let beforeText = original.formatted(.byteCount(style: .file))
+            let afterText = result.byteSize.formatted(.byteCount(style: .file))
+            parts.append("\(beforeText) → \(afterText) · \(percent)% smaller")
+        }
+
+        if let text = result.extractedText {
+            let words = text.split(whereSeparator: \.isWhitespace).count
+            parts.append(
+                words == 0
+                    ? "No text recognized in this PDF."
+                    : "\(words) \(words == 1 ? "word" : "words") recognized offline"
+            )
+        }
+
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func resultActions(for result: PDFResult) -> some View {
+        Button("Save…", systemImage: "square.and.arrow.down") {
+            if model.action == .split || model.action == .pdfToImages {
+                isExportingFolder = true
+            } else {
+                isExporting = true
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .keyboardShortcut(.return, modifiers: .command)
+
+        if let text = result.extractedText, !text.isEmpty {
+            Button(
+                didCopyText ? "Copied" : "Copy Text",
+                systemImage: didCopyText ? "checkmark" : "doc.on.clipboard"
+            ) {
+                SystemPasteboard().copy(text: text)
+                didCopyText = true
+                StudioHaptics.selection()
+                studioToast?.show("Copied OCR text", systemImage: "doc.on.doc.fill", tint: .green)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+
+        ShareLink(items: result.allURLs) {
+            Label("Share", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+
+        if result.extraURLs.count <= 1, !model.replaceableDocuments.isEmpty {
+            if model.replaceableDocuments.count == 1, let original = model.replaceableDocuments.first {
+                Button("Replace Original…", systemImage: "arrow.triangle.2.circlepath") {
+                    replacement = original
+                    isConfirmingReplacement = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else {
+                Menu("Replace Original…", systemImage: "arrow.triangle.2.circlepath") {
+                    ForEach(model.replaceableDocuments) { original in
+                        Button(original.name) {
+                            replacement = original
+                            isConfirmingReplacement = true
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+
+        Button("Start Over", systemImage: "arrow.counterclockwise") {
+            StudioHaptics.selection()
+            didCopyText = false
+            model.startOver()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     private var selectionText: String? {
@@ -779,7 +943,15 @@ struct PDFActionContent: View {
                     Button("Clear Drawing") { model.clearSignatureCanvas() }
                         .disabled(model.signStrokes.isEmpty)
                     Spacer()
-                    Button("Save Locally") { model.saveLocalSignature() }
+                    Button("Save Locally") {
+                        model.saveLocalSignature()
+                        StudioHaptics.success()
+                        studioToast?.show(
+                            "Saved signature locally",
+                            systemImage: "signature",
+                            tint: model.action.color
+                        )
+                    }
                 }
             }
             Section("Or Type Signature & Details") {
@@ -832,6 +1004,13 @@ struct PDFActionContent: View {
                         try FileManager.default.copyItem(at: file, to: dest)
                     }
                 }.value
+                let fileWord = files.count == 1 ? "file" : "files"
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Saved \(files.count) \(fileWord) to \(folder.lastPathComponent)",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
             } catch {
                 model.error = "Could not save all files: \(error.localizedDescription)"
             }
