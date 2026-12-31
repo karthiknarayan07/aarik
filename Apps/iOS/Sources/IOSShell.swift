@@ -23,6 +23,8 @@ final class IOSShell {
     let tools: [any Tool]
     /// One scene per tool offered on iOS; the shell knows only `Tool` and `IOSToolScene`.
     let scenes: [AnyIOSToolScene]
+    /// Tracks pinned favorite tools and recently opened tool pages across the Browse launchpad.
+    let toolUsage: ToolUsageStore
     /// Where a hand-off should land (Convert's Queue); the root view consumes it once it is showing the tabs, so a
     /// cold launch or the onboarding never loses or interrupts it.
     var handoff = HandoffGate()
@@ -31,6 +33,7 @@ final class IOSShell {
     /// Writes the widget snapshot and pause flag to the App Group when they change, and applies the control's toggle.
     private let widgetSync = WidgetSync()
     @ObservationIgnored private var stagedObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var quickLaunchObserver: (any NSObjectProtocol)?
 
     init(
         directory: URL = IOSShell.supportDirectory(),
@@ -53,6 +56,7 @@ final class IOSShell {
         let convert = ConvertModel(services: services)
         self.services = services
         self.convert = convert
+        self.toolUsage = ToolUsageStore(defaults: defaults)
         let tools = ToolRegistry.tools(
             for: .iOS,
             from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool(), FileLabTool()])
@@ -107,6 +111,7 @@ final class IOSShell {
         backgroundRun.start()
         liveActivity.start()
         observeStagedHandoffs()
+        observeQuickLaunchNotifications()
         consumeQuickLaunchRoute()
         pickUpStaged()
     }
@@ -123,13 +128,34 @@ final class IOSShell {
         }
     }
 
+    private func observeQuickLaunchNotifications() {
+        guard quickLaunchObserver == nil else { return }
+        quickLaunchObserver = NotificationCenter.default.addObserver(
+            forName: OpenStudioToolIntent.didRequestRouteNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let fallback = notification.object as? ToolRoute
+            Task { @MainActor [weak self] in
+                self?.handleQuickLaunchNotification(fallback: fallback)
+            }
+        }
+    }
+
+    private func handleQuickLaunchNotification(fallback: ToolRoute?) {
+        if consumeQuickLaunchRoute() { return }
+        guard let fallback, scenes.contains(where: { $0.id == fallback.toolID }) else { return }
+        handoff.stage(fallback)
+        toolUsage.recordLaunch(toolID: fallback.toolID, page: fallback.page)
+    }
+
     private func applyPendingIntentOptions() {
         guard let options = StagedPickup.shared.consumePendingOptions() else { return }
         if let preset = options.preset {
             convert.preset = preset
         }
         if options.sourceName != nil || options.resolutionName != nil || options.dateRangeName != nil {
-            handoff.stage(ToolRoute(toolID: convert.tool.id, page: IOSPage.photos.rawValue))
+            let route = ToolRoute(toolID: convert.tool.id, page: IOSPage.photos.rawValue)
+            handoff.stage(route)
+            toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
         }
     }
 
@@ -188,64 +214,89 @@ final class IOSShell {
         }
     }
 
-    /// Consumes a one-shot tool route written by a Control Center button.
-    func consumeQuickLaunchRoute() {
+    /// Consumes a one-shot tool route written by a Control Center button or App Intent.
+    @discardableResult
+    func consumeQuickLaunchRoute() -> Bool {
         guard let route = SharedQuickLaunchStore()?.consume(),
             scenes.contains(where: { $0.id == route.toolID })
-        else { return }
+        else { return false }
         handoff.stage(ToolRoute(toolID: route.toolID, page: route.page))
+        toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
+        return true
+    }
+
+    /// Stages security-scoped imported files off the main actor, partitions them by media kind, and routes them into
+    /// the matching tool scene in one tap.
+    func routeImportedFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        let partition = await Task.detached(priority: .userInitiated) {
+            let importRoot = FileManager.default.temporaryDirectory.appending(
+                path: "quick-import", directoryHint: .isDirectory)
+            let store = StagedInputs(directory: importRoot)
+            var staged: [URL] = []
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard !StagedInputs.isSymbolicLink(url) else { continue }
+                if let copied = try? store.stage(copying: url) {
+                    staged.append(copied)
+                }
+            }
+            return UniversalDropClassifier.partition(staged)
+        }.value
+        deliver(partition: partition)
     }
 
     /// Picks up files the share extension or App Intent staged in the App Group, and routes them to the matching tool.
     func pickUpStaged() {
-        Task { [weak self, services, scenes] in
-            let deliverPartition: ([URL]) -> Void = { [weak self] urls in
-                let partition = UniversalDropClassifier.partition(urls)
-                var primaryRoute: ToolRoute?
-                if !partition.convertibleMedia.isEmpty,
-                    let scene = scenes.first(where: { $0.tool.accepts(.file(partition.convertibleMedia[0])) })
-                {
-                    scene.receive(partition.convertibleMedia.map(MediaInput.file))
-                    primaryRoute = ToolRoute(toolID: scene.id, page: IOSPage.queue.rawValue)
+        Task { [weak self, services] in
+            let deliverInputs: ([MediaInput]) -> Void = { [weak self] inputs in
+                let urls = inputs.compactMap { input -> URL? in
+                    if case .file(let url) = input { return url }
+                    return nil
                 }
-                if !partition.pdfs.isEmpty,
-                    let pdfScene = scenes.first(where: { $0.id == DocumentTool().id })
-                {
-                    pdfScene.receive(partition.pdfs.map(MediaInput.file))
-                    let action: PDFAction = partition.pdfs.count >= 2 ? .merge : .compress
-                    primaryRoute = primaryRoute ?? ToolRoute(toolID: pdfScene.id, page: action.id)
-                }
-                if !partition.audio.isEmpty,
-                    let audioScene = scenes.first(where: { $0.id == AudioTool().id })
-                {
-                    audioScene.receive(partition.audio.map(MediaInput.file))
-                    primaryRoute = primaryRoute ?? ToolRoute(toolID: audioScene.id, page: AudioAction.transcribe.id)
-                }
-                if let primaryRoute {
-                    self?.handoff.stage(primaryRoute)
+                guard !urls.isEmpty else { return }
+                Task { [weak self] in
+                    let partition = await Task.detached(priority: .userInitiated) {
+                        UniversalDropClassifier.partition(urls)
+                    }.value
+                    self?.deliver(partition: partition)
                 }
             }
             #if DEBUG
                 if let store = IOSShell.testHandoffStore() {
-                    _ = await StagedPickup.shared.pickUp(
-                        into: { inputs in
-                            let urls = inputs.compactMap { input -> URL? in
-                                if case .file(let url) = input { return url }
-                                return nil
-                            }
-                            deliverPartition(urls)
-                        }, services: services, store: store)
+                    _ = await StagedPickup.shared.pickUp(into: deliverInputs, services: services, store: store)
                     return
                 }
             #endif
-            _ = await StagedPickup.shared.pickUp(
-                into: { inputs in
-                    let urls = inputs.compactMap { input -> URL? in
-                        if case .file(let url) = input { return url }
-                        return nil
-                    }
-                    deliverPartition(urls)
-                }, services: services)
+            _ = await StagedPickup.shared.pickUp(into: deliverInputs, services: services)
+        }
+    }
+
+    private func deliver(partition: UniversalDropPartition) {
+        var primaryRoute: ToolRoute?
+        if !partition.convertibleMedia.isEmpty,
+            let scene = scenes.first(where: { $0.tool.accepts(.file(partition.convertibleMedia[0])) })
+        {
+            scene.receive(partition.convertibleMedia.map(MediaInput.file))
+            primaryRoute = ToolRoute(toolID: scene.id, page: IOSPage.queue.rawValue)
+        }
+        if !partition.pdfs.isEmpty,
+            let pdfScene = scenes.first(where: { $0.id == DocumentTool().id })
+        {
+            pdfScene.receive(partition.pdfs.map(MediaInput.file))
+            let action: PDFAction = partition.pdfs.count >= 2 ? .merge : .compress
+            primaryRoute = primaryRoute ?? ToolRoute(toolID: pdfScene.id, page: action.id)
+        }
+        if !partition.audio.isEmpty,
+            let audioScene = scenes.first(where: { $0.id == AudioTool().id })
+        {
+            audioScene.receive(partition.audio.map(MediaInput.file))
+            primaryRoute = primaryRoute ?? ToolRoute(toolID: audioScene.id, page: AudioAction.transcribe.id)
+        }
+        if let primaryRoute {
+            handoff.stage(primaryRoute)
+            toolUsage.recordLaunch(toolID: primaryRoute.toolID, page: primaryRoute.page)
         }
     }
 

@@ -3,6 +3,7 @@ import AppServices
 import AppUI
 import Convert
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The iOS root: one native tab bar (Liquid Glass) with Home, Browse, Ask and Search. The tab bar folds away as a
 /// list scrolls, and an accessory over it shows the job converting now. The shell knows only `Tool` and
@@ -31,7 +32,7 @@ struct IOSRootView: View {
             }
             Tab("Browse", systemImage: "square.grid.2x2.fill", value: IOSTab.browse) {
                 NavigationStack(path: $toolsPath) {
-                    IOSToolsGrid(scenes: shell.scenes)
+                    IOSToolsGrid(shell: shell, onOpen: open)
                         .routeDestinations(shell.scenes)
                 }
             }
@@ -90,7 +91,12 @@ struct IOSRootView: View {
             // The selection moves only when the tab it is on disappears.
             if tab == .ask && !shell.convert.assistant.isAvailable { tab = .home }
         }
-        .onChange(of: toolsPath) { storedTool = toolsPath.first?.toolID ?? "" }
+        .onChange(of: toolsPath) { oldPath, newPath in
+            storedTool = newPath.first?.toolID ?? ""
+            if newPath.count > oldPath.count, let pushed = newPath.last {
+                shell.toolUsage.recordLaunch(toolID: pushed.toolID, page: pushed.page)
+            }
+        }
     }
 
     /// Shows a tool's home or page in the Browse tab, whichever tab asked.
@@ -98,6 +104,7 @@ struct IOSRootView: View {
         let home = ToolRoute(toolID: route.toolID)
         toolsPath = route.page == nil ? [home] : [home, route]
         tab = .browse
+        shell.toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
     }
 
     /// Brings a staged hand-off to Convert's Queue (Browse tab, Convert pushed, Queue on top). It waits for the
@@ -126,39 +133,142 @@ enum IOSTab: String, Hashable {
     case home, browse, ask, search
 }
 
-/// The Browse tab: a grid of large rounded cards, one per tool (like Health's Browse), each with a colourful symbol.
+/// The Browse tab: a launchpad with recent quick-jump pills, pinned-first tool cards, and universal file import.
 private struct IOSToolsGrid: View {
-    let scenes: [AnyIOSToolScene]
+    let shell: IOSShell
+    let onOpen: (ToolRoute) -> Void
     @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 34
+    @State private var isImporterPresented = false
+
+    private var orderedScenes: [AnyIOSToolScene] {
+        let byID = Dictionary(uniqueKeysWithValues: shell.scenes.map { ($0.id, $0) })
+        return shell.toolUsage.orderedToolIDs(from: shell.scenes.map(\.id)).compactMap { byID[$0] }
+    }
+
+    private var recentPills: [(entry: ToolLaunchRecord, scene: AnyIOSToolScene)] {
+        let byID = Dictionary(uniqueKeysWithValues: shell.scenes.map { ($0.id, $0) })
+        return shell.toolUsage.recentEntries.prefix(6).compactMap { entry in
+            guard let scene = byID[entry.toolID] else { return nil }
+            return (entry, scene)
+        }
+    }
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 14) {
-                ForEach(scenes) { scene in
-                    NavigationLink(value: ToolRoute(toolID: scene.id)) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Image(systemName: scene.tool.systemImage)
-                                .font(.system(size: symbolSize))
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, IOSTint.color(for: scene.id))
-                                .accessibilityHidden(true)
-                            Text(scene.tool.title)
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
-                        .padding(16)
-                        .background(IOSTint.color(for: scene.id).opacity(0.14), in: .rect(cornerRadius: 24))
-                        .contentShape(.rect(cornerRadius: 24))
+            VStack(alignment: .leading, spacing: 18) {
+                if !recentPills.isEmpty {
+                    recentBar
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 14) {
+                    ForEach(orderedScenes) { scene in
+                        toolCard(for: scene)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("tool.\(scene.id)")
-                    .accessibilityLabel(scene.tool.title)
                 }
             }
             .padding()
         }
         .navigationTitle("Browse")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    isImporterPresented = true
+                } label: {
+                    Label("Import", systemImage: "plus.circle.fill")
+                }
+                .accessibilityIdentifier("browse.quickImport")
+            }
+        }
+        .fileImporter(
+            isPresented: $isImporterPresented,
+            allowedContentTypes: [.movie, .image, .pdf, .audio],
+            allowsMultipleSelection: true
+        ) { result in
+            guard case .success(let urls) = result, !urls.isEmpty else { return }
+            Task { await shell.routeImportedFiles(urls) }
+        }
+    }
+
+    private var recentBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Recent")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(recentPills, id: \.entry.id) { item in
+                        let route = ToolRoute(toolID: item.entry.toolID, page: item.entry.page)
+                        Button {
+                            onOpen(route)
+                        } label: {
+                            Label(
+                                recentTitle(for: item.entry, scene: item.scene),
+                                systemImage: item.scene.tool.systemImage
+                            )
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(IOSTint.color(for: item.scene.id).opacity(0.14), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("recent.\(item.entry.id)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func toolCard(for scene: AnyIOSToolScene) -> some View {
+        let isPinned = shell.toolUsage.isPinned(scene.id)
+        return NavigationLink(value: ToolRoute(toolID: scene.id)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    Image(systemName: scene.tool.systemImage)
+                        .font(.system(size: symbolSize))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, IOSTint.color(for: scene.id))
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(IOSTint.color(for: scene.id))
+                            .accessibilityLabel("Pinned")
+                    }
+                }
+                Text(scene.tool.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+            .padding(16)
+            .background(IOSTint.color(for: scene.id).opacity(0.14), in: .rect(cornerRadius: 24))
+            .contentShape(.rect(cornerRadius: 24))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                onOpen(ToolRoute(toolID: scene.id))
+            } label: {
+                Label("Open", systemImage: "arrow.up.right.square")
+            }
+            Button {
+                shell.toolUsage.togglePin(toolID: scene.id)
+            } label: {
+                Label(
+                    isPinned ? "Unpin" : "Pin to Top",
+                    systemImage: isPinned ? "pin.slash" : "pin"
+                )
+            }
+        }
+        .accessibilityIdentifier("tool.\(scene.id)")
+        .accessibilityLabel(scene.tool.title)
+    }
+
+    private func recentTitle(for entry: ToolLaunchRecord, scene: AnyIOSToolScene) -> String {
+        guard let page = entry.page, !page.isEmpty else { return scene.tool.title }
+        return "\(scene.tool.title) · \(page.localizedCapitalized)"
     }
 }
 
