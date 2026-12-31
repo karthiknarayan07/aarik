@@ -135,4 +135,17 @@ struct WidgetSnapshotTests {
         #expect(store.load()?.queueCount == 1)
         #expect(store.load()?.completedCount == 2)
     }
+
+    @Test func quickLaunchStoreRoundTripsAndConsumesOnce() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SharedQuickLaunchStore(directory: dir)
+        #expect(store.consume() == nil)
+
+        let route = SharedQuickLaunchRoute(toolID: "pdf", page: "scan")
+        try store.write(route)
+        #expect(store.consume() == route)
+        #expect(store.consume() == nil)
+    }
 }

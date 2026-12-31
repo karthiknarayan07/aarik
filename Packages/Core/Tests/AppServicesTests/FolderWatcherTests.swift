@@ -68,4 +68,41 @@ private func makeWatcherScratch() throws -> URL {
         reloaded.removeRule(id: id)
         #expect(reloaded.rules.isEmpty)
     }
+
+    @Test func scannerIgnoresCleanAndPresetOutputsAndCollisionCopies() throws {
+        let dir = try makeWatcherScratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let oldDate = Date().addingTimeInterval(-20)
+        let attrs: [FileAttributeKey: Any] = [.modificationDate: oldDate]
+        let files = [
+            "Fresh.mov",
+            "Clip (High).mov",
+            "Clip (1080p) 2.mov",
+            "Photo_clean.jpg",
+        ]
+        for name in files {
+            let url = dir.appending(path: name)
+            try Data("x".utf8).write(to: url)
+            try FileManager.default.setAttributes(attrs, ofItemAtPath: url.path)
+        }
+
+        let rule = WatchedFolderRule(
+            displayName: "Desktop", action: .shrinkMedia, isEnabled: true, minimumAgeSeconds: 5)
+        let results = WatchedFolderScanner.scan(directory: dir, rule: rule, processedPaths: [])
+        #expect(results.map(\.lastPathComponent) == ["Fresh.mov"])
+    }
+
+    @MainActor @Test func watcherIgnoresDuplicateFolderRegistrations() throws {
+        let dir = try makeWatcherScratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "FolderWatcherDedupTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let watcher = FolderWatcher(defaults: defaults)
+        try watcher.addFolder(url: dir, action: .shrinkMedia)
+        try watcher.addFolder(url: dir, action: .compressVideosOnly)
+        #expect(watcher.rules.count == 1)
+    }
 }

@@ -444,7 +444,8 @@ enum PDFSigner {
             let typed = options.typedSignature.trimmingCharacters(in: .whitespacesAndNewlines)
             if !typed.isEmpty {
                 let font = CTFontCreateWithName("SnellRoundhand-Bold" as CFString, 26 * CGFloat(options.scale), nil)
-                let attr = NSAttributedString(string: typed, attributes: coreTextAttributes(font: font, color: inkColor))
+                let attr = NSAttributedString(
+                    string: typed, attributes: coreTextAttributes(font: font, color: inkColor))
                 let line = CTLineCreateWithAttributedString(attr)
                 context.textMatrix = .identity
                 context.textPosition = CGPoint(x: inkRect.minX + 4, y: inkRect.minY + inkRect.height * 0.22)

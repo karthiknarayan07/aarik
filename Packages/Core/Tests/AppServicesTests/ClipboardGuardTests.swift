@@ -152,5 +152,34 @@ private func makeGradientBitmapData(
         #expect(extracted == "Invoice #4821\nTotal: $99.00")
         #expect(pasteboard.currentText == "Invoice #4821\nTotal: $99.00")
         #expect(guardModel.statusMessage == "Copied 2 lines of text.")
+        #expect(guardModel.canRestoreOriginal)
+        #expect(guardModel.restoreOriginalClipboard())
+        #expect(pasteboard.currentImage?.data == pngData)
+    }
+
+    @MainActor
+    @Test func guardDoesNotOverwriteWhenClipboardChangesMidOptimization() async throws {
+        let pasteboard = FakeClipboardPasteboard()
+        let defaults = UserDefaults(suiteName: "ClipboardGuardRaceTests-\(UUID().uuidString)")!
+        let firstPNG = try makeGradientBitmapData(width: 80, height: 40, format: .png)
+        let newerPNG = try makeGradientBitmapData(width: 60, height: 30, format: .png)
+        pasteboard.setExternalImage(ClipboardImagePayload(data: firstPNG, format: .png))
+
+        let guardModel = ClipboardGuard(
+            pasteboard: pasteboard,
+            defaults: defaults,
+            optimizer: { payload, _, _ in
+                await MainActor.run {
+                    pasteboard.setExternalImage(ClipboardImagePayload(data: newerPNG, format: .png))
+                }
+                return .optimized(
+                    ClipboardImagePayload(data: Data([1, 2, 3]), format: .jpeg),
+                    originalBytes: Int64(payload.data.count))
+            }
+        )
+
+        let didWrite = await guardModel.optimizeCurrentClipboard(automatic: false)
+        #expect(!didWrite)
+        #expect(pasteboard.currentImage?.data == newerPNG)
     }
 }

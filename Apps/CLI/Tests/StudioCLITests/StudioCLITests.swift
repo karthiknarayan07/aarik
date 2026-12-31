@@ -45,4 +45,41 @@ import Testing
                 expected: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"))
         #expect(out.hasPrefix("MATCH "))
     }
+
+    @Test func parserSupportsMarkdownAliasAndHelp() throws {
+        #expect(try CLIParser.parse(["--help"]) == .help)
+        #expect(try CLIParser.parse(["transcribe", "memo.m4a", "--format", "md"])
+            == .transcribe(input: "memo.m4a", format: .markdown))
+    }
+
+    @Test func checksumMismatchThrowsError() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(
+            path: "cli-mismatch-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appending(path: "hello.txt")
+        try Data("hello".utf8).write(to: file)
+
+        await #expect(throws: CLIRunError.self) {
+            _ = try await CLIRunner.execute(.checksum(input: file.path, expected: "0000"))
+        }
+    }
+
+    @Test func scrubRefusesToOverwriteExistingOutputFile() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(
+            path: "cli-scrub-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let input = dir.appending(path: "photo.jpg")
+        let existing = dir.appending(path: "existing.jpg")
+        try Data("input".utf8).write(to: input)
+        try Data("keep-me".utf8).write(to: existing)
+
+        await #expect(throws: CLIRunError.outputExists(existing.path)) {
+            _ = try await CLIRunner.execute(.scrub(input: input.path, output: existing.path))
+        }
+        #expect(try Data(contentsOf: existing) == Data("keep-me".utf8))
+    }
 }
