@@ -111,6 +111,31 @@ struct IOSRootView: View {
             }
             .preferredColorScheme(shell.appearance.preferredColorScheme)
         }
+        .sheet(isPresented: $shell.isShowingRecipes) {
+            IOSRecipesView(shell: shell) {
+                shell.isShowingRecipes = false
+            }
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
+        }
+        .sheet(isPresented: $shell.isShowingDiagnostics) {
+            DiagnosticsConsoleView(
+                errorLog: shell.services.errorLog,
+                activityLog: shell.services.activityLog,
+                buildReport: { redact in
+                    await shell.buildDiagnosticsReport(redactUserPaths: redact)
+                }
+            ) {
+                shell.isShowingDiagnostics = false
+            }
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
+        }
+        .overlay(alignment: .top) {
+            ActivityBannerPill(entry: shell.services.activityLog.activeBannerEntry) {
+                shell.openDiagnostics()
+            }
+            .padding(.top, 8)
+            .padding(.horizontal, 16)
+        }
         .task {
             restore()
             routePending()
@@ -214,7 +239,14 @@ private struct IOSToolsGrid: View {
                 }
                 .accessibilityIdentifier("browse.settings")
             }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    shell.openRecipes()
+                } label: {
+                    Label("Recipes", systemImage: "flowchart")
+                }
+                .accessibilityIdentifier("browse.recipes")
+
                 Button {
                     isImporterPresented = true
                 } label: {
@@ -499,6 +531,8 @@ private struct IOSKeyboardShortcutsOverlay: View {
                 .keyboardShortcut(",", modifiers: .command)
             Button("Browse Files") { onTriggerQuickImport() }
                 .keyboardShortcut("o", modifiers: .command)
+            Button("Workflow Recipes") { shell.openRecipes() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Pause or Resume Queue") { shell.services.toggleQueuePaused() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
         }

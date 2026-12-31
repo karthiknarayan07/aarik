@@ -46,6 +46,10 @@ final class IOSShell {
     var isShowingSettings = false
     /// Whether the What’s New release highlights sheet is presented.
     var isShowingWhatsNew = false
+    /// Whether the iOS Workflow Recipes sheet is presented.
+    var isShowingRecipes = false
+    /// Whether the live Diagnostics Console sheet is presented.
+    var isShowingDiagnostics = false
     /// Tracks recent output batches across tools so users can quickly share or inspect them.
     let recentOutputs: RecentOutputsStore
     /// Where a hand-off should land (the Queue); the root view consumes it once it is showing the tabs, so a
@@ -182,6 +186,16 @@ final class IOSShell {
         highlightsTracker.markSeen(version: AppInfo.version)
         isShowingSettings = false
         isShowingWhatsNew = true
+    }
+
+    func openRecipes() {
+        isShowingSettings = false
+        isShowingRecipes = true
+    }
+
+    func openDiagnostics() {
+        isShowingSettings = false
+        isShowingDiagnostics = true
     }
 
     /// Builds a privacy-redacted offline diagnostics report for sharing or copying in Settings.

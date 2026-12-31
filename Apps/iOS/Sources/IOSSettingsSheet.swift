@@ -338,6 +338,13 @@ struct IOSSettingsSheet: View {
             }
 
             Button {
+                shell.openDiagnostics()
+            } label: {
+                Label("Open Diagnostics Console…", systemImage: "stethoscope")
+            }
+            .accessibilityIdentifier("settings.openDiagnosticsConsole")
+
+            Button {
                 copyDiagnosticsReport()
             } label: {
                 HStack {
