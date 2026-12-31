@@ -182,10 +182,17 @@ final class MetadataToolModel {
     }
 
     func removeFile(at offsets: IndexSet) {
+        guard !isWorking else { return }
         for index in offsets.sorted(by: >) where inputURLs.indices.contains(index) {
             inputURLs.remove(at: index)
         }
         onInputsChanged()
+    }
+
+    func cancelWork() {
+        currentTask?.cancel()
+        currentTask = nil
+        isWorking = false
     }
 
     func clearAll() {
@@ -204,6 +211,7 @@ final class MetadataToolModel {
         error = nil
         dateStatusMessage = nil
         renameStatusMessage = nil
+        isWorking = false
     }
 
     func cancelAndWait() async {
@@ -235,12 +243,13 @@ final class MetadataToolModel {
         let urls = inputURLs
         let options = scrubOptions
         let store = self.store
-        let token = relaunchGate?.beginIndependentWork()
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
 
         currentTask = Task { [weak self] in
             defer {
-                if let self, let token {
-                    Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                if let token {
+                    Task { @MainActor in gate?.endIndependentWork(token) }
                 }
             }
             var built: [MetadataScrubResult] = []
@@ -317,6 +326,7 @@ final class MetadataToolModel {
         currentTask?.cancel()
         guard !inputURLs.isEmpty else {
             datePreviews = []
+            isWorking = false
             return
         }
         let urls = inputURLs
@@ -325,37 +335,68 @@ final class MetadataToolModel {
 
         currentTask = Task { [weak self] in
             let previews = await CaptureDateFixer.preview(urls: urls, mode: mode)
-            guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
-                self.datePreviews = previews
+                if !Task.isCancelled {
+                    self.datePreviews = previews
+                }
                 self.isWorking = false
             }
         }
     }
 
     func applyDateFixes() {
-        guard !datePreviews.isEmpty else { return }
+        guard !isWorking, !datePreviews.isEmpty else { return }
         error = nil
-        do {
-            let receipt = try CaptureDateFixer.apply(previews: datePreviews)
-            lastDateUndoReceipt = receipt
-            dateStatusMessage = receipt.appliedDateDescription
-            refreshDatePreview()
-        } catch {
-            self.error = error.localizedDescription
+        isWorking = true
+        let previews = datePreviews
+        currentTask = Task { [weak self] in
+            do {
+                let receipt = try await Task.detached(priority: .userInitiated) {
+                    try CaptureDateFixer.apply(previews: previews)
+                }.value
+                await MainActor.run {
+                    guard let self else { return }
+                    self.lastDateUndoReceipt = receipt
+                    self.dateStatusMessage = receipt.appliedDateDescription
+                    self.isWorking = false
+                    self.refreshDatePreview()
+                }
+            } catch is CancellationError {
+                await MainActor.run { self?.isWorking = false }
+            } catch {
+                await MainActor.run {
+                    self?.error = error.localizedDescription
+                    self?.isWorking = false
+                }
+            }
         }
     }
 
     func undoLastDateFix() {
-        guard let receipt = lastDateUndoReceipt else { return }
-        do {
-            try CaptureDateFixer.undo(receipt)
-            lastDateUndoReceipt = nil
-            dateStatusMessage = "Restored previous file dates."
-            refreshDatePreview()
-        } catch {
-            self.error = error.localizedDescription
+        guard !isWorking, let receipt = lastDateUndoReceipt else { return }
+        error = nil
+        isWorking = true
+        currentTask = Task { [weak self] in
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try CaptureDateFixer.undo(receipt)
+                }.value
+                await MainActor.run {
+                    guard let self else { return }
+                    self.lastDateUndoReceipt = nil
+                    self.dateStatusMessage = "Restored previous file dates."
+                    self.isWorking = false
+                    self.refreshDatePreview()
+                }
+            } catch is CancellationError {
+                await MainActor.run { self?.isWorking = false }
+            } catch {
+                await MainActor.run {
+                    self?.error = error.localizedDescription
+                    self?.isWorking = false
+                }
+            }
         }
     }
 
@@ -365,6 +406,7 @@ final class MetadataToolModel {
         currentTask?.cancel()
         guard !inputURLs.isEmpty else {
             renamePlan = []
+            isWorking = false
             return
         }
         let urls = inputURLs
@@ -378,10 +420,11 @@ final class MetadataToolModel {
             let plan = await BatchRenamer.plan(
                 urls: urls, template: template, startingCounter: start, caseStyle: style,
                 smartStemOverrides: overrides)
-            guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
-                self.renamePlan = plan
+                if !Task.isCancelled {
+                    self.renamePlan = plan
+                }
                 self.isWorking = false
             }
         }
@@ -394,15 +437,16 @@ final class MetadataToolModel {
         isWorking = true
         currentTask = Task { [weak self] in
             let suggested = await SmartNameSuggester.suggestStems(for: urls, using: client)
-            guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
+                self.isWorking = false
+                guard !Task.isCancelled else { return }
                 self.smartStemOverrides = suggested
+                let countText = suggested.count == 1 ? "file" : "files"
                 self.renameStatusMessage =
                     suggested.isEmpty
                     ? "No document text found to suggest names."
-                    : "Suggested smart names for \(suggested.count) \(suggested.count == 1 ? "file" : "files")."
-                self.isWorking = false
+                    : "Suggested smart names for \(suggested.count) \(countText)."
                 self.refreshRenamePlan()
             }
         }
@@ -414,40 +458,68 @@ final class MetadataToolModel {
     }
 
     func applyBatchRename() {
-        guard !renamePlan.isEmpty else { return }
+        guard !isWorking, !renamePlan.isEmpty else { return }
         error = nil
-        do {
-            let receipt = try BatchRenamer.execute(plan: renamePlan)
-            guard !receipt.moves.isEmpty else {
-                renameStatusMessage = "All filenames already match the pattern."
-                return
+        isWorking = true
+        let plan = renamePlan
+        currentTask = Task { [weak self] in
+            do {
+                let receipt = try await Task.detached(priority: .userInitiated) {
+                    try BatchRenamer.execute(plan: plan)
+                }.value
+                await MainActor.run {
+                    guard let self else { return }
+                    self.isWorking = false
+                    guard !receipt.moves.isEmpty else {
+                        self.renameStatusMessage = "All filenames already match the pattern."
+                        return
+                    }
+                    self.lastRenameUndoReceipt = receipt
+                    let mapped = Dictionary(
+                        uniqueKeysWithValues: receipt.moves.map { ($0.fromURL.standardizedFileURL.path, $0.toURL) })
+                    self.inputURLs = self.inputURLs.map { mapped[$0.standardizedFileURL.path] ?? $0 }
+                    self.renameStatusMessage =
+                        receipt.moves.count == 1 ? "Renamed 1 file." : "Renamed \(receipt.moves.count) files."
+                    self.refreshRenamePlan()
+                }
+            } catch is CancellationError {
+                await MainActor.run { self?.isWorking = false }
+            } catch {
+                await MainActor.run {
+                    self?.error = error.localizedDescription
+                    self?.isWorking = false
+                }
             }
-            lastRenameUndoReceipt = receipt
-            // Update tracked file URLs to their newly renamed locations so repeated edits/undo stay accurate.
-            let mapped = Dictionary(
-                uniqueKeysWithValues: receipt.moves.map { ($0.fromURL.standardizedFileURL.path, $0.toURL) })
-            inputURLs = inputURLs.map { mapped[$0.standardizedFileURL.path] ?? $0 }
-            renameStatusMessage =
-                receipt.moves.count == 1 ? "Renamed 1 file." : "Renamed \(receipt.moves.count) files."
-            refreshRenamePlan()
-        } catch {
-            self.error = error.localizedDescription
         }
     }
 
     func undoLastRename() {
-        guard let receipt = lastRenameUndoReceipt else { return }
+        guard !isWorking, let receipt = lastRenameUndoReceipt else { return }
         error = nil
-        do {
-            try BatchRenamer.undo(receipt)
-            let reverseMap = Dictionary(
-                uniqueKeysWithValues: receipt.moves.map { ($0.toURL.standardizedFileURL.path, $0.fromURL) })
-            inputURLs = inputURLs.map { reverseMap[$0.standardizedFileURL.path] ?? $0 }
-            lastRenameUndoReceipt = nil
-            renameStatusMessage = "Restored original filenames."
-            refreshRenamePlan()
-        } catch {
-            self.error = error.localizedDescription
+        isWorking = true
+        currentTask = Task { [weak self] in
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try BatchRenamer.undo(receipt)
+                }.value
+                await MainActor.run {
+                    guard let self else { return }
+                    let reverseMap = Dictionary(
+                        uniqueKeysWithValues: receipt.moves.map { ($0.toURL.standardizedFileURL.path, $0.fromURL) })
+                    self.inputURLs = self.inputURLs.map { reverseMap[$0.standardizedFileURL.path] ?? $0 }
+                    self.lastRenameUndoReceipt = nil
+                    self.renameStatusMessage = "Restored original filenames."
+                    self.isWorking = false
+                    self.refreshRenamePlan()
+                }
+            } catch is CancellationError {
+                await MainActor.run { self?.isWorking = false }
+            } catch {
+                await MainActor.run {
+                    self?.error = error.localizedDescription
+                    self?.isWorking = false
+                }
+            }
         }
     }
 }

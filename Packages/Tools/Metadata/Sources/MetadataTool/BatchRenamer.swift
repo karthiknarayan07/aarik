@@ -17,7 +17,7 @@ public enum RenamePreset: String, CaseIterable, Identifiable, Sendable {
         case .dateAndName: "Date + Name"
         case .dateAndCounter: "Date + Sequence"
         case .dateNameAndResolution: "Date + Name + Resolution"
-        case .cleanSlug: "Clean CleanName"
+        case .cleanSlug: "Clean Filename"
         case .custom: "Custom Pattern"
         }
     }

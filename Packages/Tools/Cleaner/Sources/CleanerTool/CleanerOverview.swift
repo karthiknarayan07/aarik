@@ -4,22 +4,46 @@ import SwiftUI
 /// Overview list for the Clean & Dedupe tool on Mac and iPhone.
 public struct CleanerOverviewView: View {
     private let open: (CleanerAction) -> Void
+    private let onDropFiles: (([URL]) -> Void)?
+    @State private var isDropTargeted = false
 
-    public init(open: @escaping (CleanerAction) -> Void = { _ in }) {
+    public init(open: @escaping (CleanerAction) -> Void = { _ in }, onDropFiles: (([URL]) -> Void)? = nil) {
         self.open = open
+        self.onDropFiles = onDropFiles
     }
 
     public var body: some View {
         Form {
+            #if os(macOS)
+                if onDropFiles != nil {
+                    Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: "folder.badge.minus")
+                                .font(.title2)
+                                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.pink)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Drop Folders to Scan for Duplicates")
+                                    .font(.headline)
+                                Text("Finds exact copies and near-identical bursts; originals only go to Trash.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            #endif
             Section {
                 ForEach(CleanerAction.allCases) { action in
                     row(action)
                 }
             } header: {
-                Text("What do you want to clean?")
+                Text("Cleanup Tools")
             } footer: {
                 Text(
-                    "All scanning runs offline. Nothing is ever deleted automatically — items go only to Trash after you confirm."
+                    "All scanning runs offline. Nothing is deleted automatically — items move to Trash only "
+                        + "after you confirm."
                 )
             }
         }
@@ -27,6 +51,13 @@ public struct CleanerOverviewView: View {
         #if os(iOS)
             .navigationTitle("Clean & Dedupe")
         #endif
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let onDropFiles, !urls.isEmpty else { return false }
+            onDropFiles(urls)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
     }
 
     @ViewBuilder private func row(_ action: CleanerAction) -> some View {
@@ -89,7 +120,12 @@ struct CleanerActionRow: View {
             if let page, let action = CleanerAction(rawValue: page) {
                 CleanerActionView(workspace: workspace, action: action)
             } else {
-                CleanerOverviewView { open($0.id) }
+                CleanerOverviewView(
+                    open: { open($0.id) },
+                    onDropFiles: { urls in
+                        workspace.receive(urls: urls, action: .duplicates)
+                        open(CleanerAction.duplicates.id)
+                    })
             }
         }
     }

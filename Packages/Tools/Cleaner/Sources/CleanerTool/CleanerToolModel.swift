@@ -34,6 +34,10 @@ public final class CleanerWorkspace {
         models.values.contains(where: \.isWorking)
     }
 
+    public func receive(urls: [URL], action: CleanerAction = .duplicates) {
+        model(for: action).addLocations(urls)
+    }
+
     func model(for action: CleanerAction) -> CleanerToolModel {
         guard let model = models[action] else { preconditionFailure("Missing model for \(action)") }
         return model
@@ -58,6 +62,8 @@ final class CleanerToolModel {
 
     private(set) var targetURLs: [URL] = []
     private(set) var isWorking = false
+    private(set) var workingLabel = "Scanning…"
+    private(set) var hasCompletedScan = false
     var error: String?
 
     // Duplicates state
@@ -96,6 +102,7 @@ final class CleanerToolModel {
     func addLocations(_ urls: [URL]) {
         guard !isWorking else { return }
         error = nil
+        hasCompletedScan = false
         var seen = Set(targetURLs.map { $0.standardizedFileURL.path })
         for url in urls {
             let path = url.standardizedFileURL.path
@@ -108,6 +115,13 @@ final class CleanerToolModel {
     func removeLocation(at offsets: IndexSet) {
         guard !isWorking else { return }
         targetURLs.remove(atOffsets: offsets)
+        hasCompletedScan = false
+    }
+
+    func cancelWork() {
+        currentTask?.cancel()
+        currentTask = nil
+        isWorking = false
     }
 
     func clearAll() {
@@ -121,6 +135,8 @@ final class CleanerToolModel {
         photosAuthorizationNeeded = false
         markedForTrashIDs = []
         lastTrashSummary = nil
+        hasCompletedScan = false
+        isWorking = false
         error = nil
     }
 
@@ -140,16 +156,19 @@ final class CleanerToolModel {
         guard !isWorking, !targetURLs.isEmpty else { return }
         error = nil
         lastTrashSummary = nil
+        hasCompletedScan = false
+        workingLabel = "Scanning…"
         isWorking = true
         let roots = targetURLs
-        let token = relaunchGate?.beginIndependentWork()
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
 
         if action == .duplicates {
             let currentSensitivity = sensitivity
             currentTask = Task { [weak self] in
                 defer {
-                    if let self, let token {
-                        Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                    if let token {
+                        Task { @MainActor in gate?.endIndependentWork(token) }
                     }
                 }
                 do {
@@ -163,6 +182,7 @@ final class CleanerToolModel {
                         guard let self else { return }
                         self.clusters = found
                         self.markedForTrashIDs = autoMarked
+                        self.hasCompletedScan = true
                         self.isWorking = false
                     }
                 } catch is CancellationError {
@@ -180,8 +200,8 @@ final class CleanerToolModel {
             let recordings = includeScreenRecordings
             currentTask = Task { [weak self] in
                 defer {
-                    if let self, let token {
-                        Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                    if let token {
+                        Task { @MainActor in gate?.endIndependentWork(token) }
                     }
                 }
                 do {
@@ -195,6 +215,7 @@ final class CleanerToolModel {
                         guard let self else { return }
                         self.clutterItems = found
                         self.markedForTrashIDs = []
+                        self.hasCompletedScan = true
                         self.isWorking = false
                     }
                 } catch is CancellationError {
@@ -214,14 +235,16 @@ final class CleanerToolModel {
         error = nil
         lastTrashSummary = nil
         photosAuthorizationNeeded = false
+        workingLabel = "Auditing Photos library…"
         isWorking = true
         let store = photoStore
-        let token = relaunchGate?.beginIndependentWork()
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
 
         currentTask = Task { [weak self] in
             defer {
-                if let self, let token {
-                    Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                if let token {
+                    Task { @MainActor in gate?.endIndependentWork(token) }
                 }
             }
             var auth = await store.authorization()
@@ -242,6 +265,7 @@ final class CleanerToolModel {
                     guard let self else { return }
                     self.photosReport = report
                     self.markedPhotoIDs = []
+                    self.hasCompletedScan = true
                     self.isWorking = false
                 }
             } catch is CancellationError {
@@ -272,10 +296,18 @@ final class CleanerToolModel {
         let ids = Array(markedPhotoIDs)
         guard !isWorking, !ids.isEmpty else { return }
         error = nil
+        workingLabel = "Moving to Recently Deleted…"
         isWorking = true
         let store = photoStore
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
 
         currentTask = Task { [weak self] in
+            defer {
+                if let token {
+                    Task { @MainActor in gate?.endIndependentWork(token) }
+                }
+            }
             do {
                 try await PhotosHygieneAuditor.deleteSelected(ids: ids, store: store)
                 let updatedReport = try await PhotosHygieneAuditor.audit(store: store)
@@ -345,10 +377,18 @@ final class CleanerToolModel {
         let urls = markedURLs
         guard !isWorking, !urls.isEmpty else { return }
         error = nil
+        workingLabel = "Moving to Trash…"
         isWorking = true
         let trasher = self.trasher
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
 
         currentTask = Task { [weak self] in
+            defer {
+                if let token {
+                    Task { @MainActor in gate?.endIndependentWork(token) }
+                }
+            }
             do {
                 let summary = try await CleanerTrashService.moveToTrash(urls: urls, trasher: trasher)
                 let removedPaths = Set(urls.map { $0.standardizedFileURL.path })
@@ -368,6 +408,8 @@ final class CleanerToolModel {
                     self.clutterItems.removeAll { removedPaths.contains($0.id) }
                     self.isWorking = false
                 }
+            } catch is CancellationError {
+                await MainActor.run { self?.isWorking = false }
             } catch {
                 await MainActor.run {
                     self?.error = error.localizedDescription

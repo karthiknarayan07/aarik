@@ -1,8 +1,13 @@
 import AppCore
+#if os(macOS)
+    import AppKit
+#endif
+import ImageIO
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Main workspace view for Duplicates & Bursts and Large & Clutter scanning.
+/// Main workspace view for Duplicates & Bursts, Large & Clutter scanning, and Photos Audit.
 public struct CleanerActionView: View {
     private let workspace: CleanerWorkspace
     private let action: CleanerAction
@@ -21,7 +26,9 @@ private struct CleanerActionContent: View {
     @Bindable var model: CleanerToolModel
     @State private var isPickingFolder = false
     @State private var isConfirmingTrash = false
+    @State private var isConfirmingPhotoDelete = false
     @State private var isTargeted = false
+    @State private var previewURL: URL?
 
     private var isEmpty: Bool {
         model.action == .photosAudit ? false : model.targetURLs.isEmpty
@@ -61,10 +68,9 @@ private struct CleanerActionContent: View {
             }
         }
         .confirmationDialog("Move Selected to Trash?", isPresented: $isConfirmingTrash, titleVisibility: .visible) {
-            Button(
-                "Move \(model.markedURLs.count) Items to Trash",
-                role: .destructive
-            ) {
+            let count = model.markedURLs.count
+            let itemWord = count == 1 ? "Item" : "Items"
+            Button("Move \(count) \(itemWord) to Trash", role: .destructive) {
                 model.moveMarkedToTrash()
             }
             Button("Cancel", role: .cancel) {}
@@ -72,6 +78,7 @@ private struct CleanerActionContent: View {
             let formatted = ByteCountFormatter.string(fromByteCount: model.markedTotalBytes, countStyle: .file)
             Text("Recoverable items totaling \(formatted) will be moved to Trash.")
         }
+        .quickLookPreview($previewURL)
     }
 
     private var emptyState: some View {
@@ -126,13 +133,10 @@ private struct CleanerActionContent: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             let bytes = ByteCountFormatter.string(fromByteCount: model.markedPhotoTotalBytes, countStyle: .file)
-            Text(
-                "Photos will ask you to confirm moving \(model.markedPhotoIDs.count) items (\(bytes)) to Recently Deleted."
-            )
+            let count = model.markedPhotoIDs.count
+            Text("Photos will ask you to confirm moving \(count) items (\(bytes)) to Recently Deleted.")
         }
     }
-
-    @State private var isConfirmingPhotoDelete = false
 
     private var locationsSection: some View {
         Section("Folders to Scan (\(model.targetURLs.count))") {
@@ -143,8 +147,10 @@ private struct CleanerActionContent: View {
 
             HStack {
                 Button("Add Folder…") { isPickingFolder = true }
+                    .disabled(model.isWorking)
                 Spacer()
                 Button("Clear", role: .destructive) { model.clearAll() }
+                    .disabled(model.isWorking)
             }
         }
     }
@@ -177,38 +183,72 @@ private struct CleanerActionContent: View {
                 Section {
                     ForEach(cluster.items) { item in
                         let marked = model.markedForTrashIDs.contains(item.id)
-                        Button {
-                            model.toggleTrashMark(itemID: item.id)
-                        } label: {
-                            HStack {
-                                Image(systemName: marked ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(marked ? .pink : .secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(item.name)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        if item.id == cluster.recommendedKeepID {
-                                            Text("Best Pick")
-                                                .font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(.green.opacity(0.18), in: .capsule)
-                                                .foregroundStyle(.green)
+                        HStack(spacing: 10) {
+                            Button {
+                                model.toggleTrashMark(itemID: item.id)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(marked ? .pink : .secondary)
+                                    AsyncFileThumbnail(url: item.url)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(item.name)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            if item.id == cluster.recommendedKeepID {
+                                                Text("Best Pick")
+                                                    .font(.caption2.weight(.semibold))
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(.green.opacity(0.18), in: .capsule)
+                                                    .foregroundStyle(.green)
+                                            }
                                         }
+                                        Text(itemDetailText(item))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
                                     }
-                                    Text(itemDetailText(item))
-                                        .font(.caption2)
+                                    Spacer()
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                previewURL = item.url
+                            } label: {
+                                Image(systemName: "eye")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Quick Look")
+                            .accessibilityLabel("Quick Look \(item.name)")
+
+                            #if os(macOS)
+                                Button {
+                                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                                } label: {
+                                    Image(systemName: "folder")
                                         .foregroundStyle(.secondary)
                                 }
-                                Spacer()
-                            }
+                                .buttonStyle(.borderless)
+                                .help("Reveal in Finder")
+                                .accessibilityLabel("Reveal \(item.name) in Finder")
+                            #endif
                         }
-                        .buttonStyle(.plain)
                     }
                 } header: {
                     Text(cluster.kind.rawValue)
                 }
+            }
+        } else if model.hasCompletedScan && !model.isWorking {
+            Section {
+                ContentUnavailableView(
+                    "No Duplicates Found",
+                    systemImage: "checkmark.circle",
+                    description: Text("No exact duplicates or near-identical shots matched your sensitivity setting.")
+                )
             }
         }
     }
@@ -218,28 +258,61 @@ private struct CleanerActionContent: View {
             Section("Clutter Findings (\(model.clutterItems.count))") {
                 ForEach(model.clutterItems) { item in
                     let marked = model.markedForTrashIDs.contains(item.id)
-                    Button {
-                        model.toggleTrashMark(itemID: item.id)
-                    } label: {
-                        HStack {
-                            Image(systemName: marked ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(marked ? .orange : .secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(item.category.title)
-                                    .font(.caption2)
+                    HStack(spacing: 10) {
+                        Button {
+                            model.toggleTrashMark(itemID: item.id)
+                        } label: {
+                            HStack {
+                                Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(marked ? .orange : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(item.category.title)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: item.fileSize, countStyle: .file))
+                                    .font(.callout.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
-                            Text(ByteCountFormatter.string(fromByteCount: item.fileSize, countStyle: .file))
-                                .font(.callout.monospacedDigit())
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            previewURL = item.url
+                        } label: {
+                            Image(systemName: "eye")
                                 .foregroundStyle(.secondary)
                         }
+                        .buttonStyle(.borderless)
+                        .help("Quick Look")
+                        .accessibilityLabel("Quick Look \(item.name)")
+
+                        #if os(macOS)
+                            Button {
+                                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                            } label: {
+                                Image(systemName: "folder")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Reveal in Finder")
+                            .accessibilityLabel("Reveal \(item.name) in Finder")
+                        #endif
                     }
-                    .buttonStyle(.plain)
                 }
+            }
+        } else if model.hasCompletedScan && !model.isWorking {
+            Section {
+                ContentUnavailableView(
+                    "No Clutter Found",
+                    systemImage: "checkmark.circle",
+                    description: Text("No large files, screenshots, or screen recordings matched your filters.")
+                )
             }
         }
     }
@@ -270,7 +343,12 @@ private struct CleanerActionContent: View {
                     value: ByteCountFormatter.string(fromByteCount: report.rawPhotosBytes, countStyle: .file))
             }
             if !report.findings.isEmpty {
-                Section("Top Space Hogs (\(report.findings.count))") {
+                let shownCount = min(60, report.findings.count)
+                let headerText =
+                    report.findings.count > 60
+                    ? "Top \(shownCount) of \(report.findings.count) Space Hogs"
+                    : "Top Space Hogs (\(report.findings.count))"
+                Section(headerText) {
                     ForEach(report.findings.prefix(60)) { item in
                         let marked = model.markedPhotoIDs.contains(item.id)
                         Button {
@@ -281,11 +359,9 @@ private struct CleanerActionContent: View {
                                     .foregroundStyle(marked ? .blue : .secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.fileName).lineLimit(1).truncationMode(.middle)
-                                    Text(
-                                        "\(item.kind.title) · \(item.pixelWidth)×\(item.pixelHeight)"
-                                    )
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    Text("\(item.kind.title) · \(item.pixelWidth)×\(item.pixelHeight)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Text(ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file))
@@ -303,7 +379,8 @@ private struct CleanerActionContent: View {
                     "Audit Your Photos Library",
                     systemImage: "photo.stack.fill",
                     description: Text(
-                        "Reads only local metadata to surface large 4K videos, Live Photo video bloat, and RAW files without downloading from iCloud."
+                        "Reads local metadata to surface large 4K videos, Live Photo bloat, and RAW files "
+                            + "without downloading from iCloud."
                     )
                 )
             }
@@ -314,8 +391,10 @@ private struct CleanerActionContent: View {
         HStack {
             if model.isWorking {
                 ProgressView().controlSize(.small)
-                Text("Scanning…").font(.callout).foregroundStyle(.secondary)
+                Text(model.workingLabel).font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                Button("Cancel", role: .cancel) { model.cancelWork() }
+                    .keyboardShortcut(.cancelAction)
             } else if model.action == .photosAudit {
                 Button(model.photosReport == nil ? "Audit Photos" : "Refresh Audit") {
                     model.startScan()
@@ -361,5 +440,40 @@ private struct CleanerActionContent: View {
             return "\(size) · \(mp)"
         }
         return size
+    }
+}
+
+/// Lightweight async thumbnail loader for duplicate image review (runs off MainActor).
+private struct AsyncFileThumbnail: View {
+    let url: URL
+    @State private var image: CGImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "doc")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.quaternary.opacity(0.5))
+            }
+        }
+        .frame(width: 34, height: 34)
+        .clipShape(.rect(cornerRadius: 6))
+        .task(id: url) {
+            let loaded = await Task.detached(priority: .utility) { () -> CGImage? in
+                guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 96,
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+            }.value
+            image = loaded
+        }
     }
 }

@@ -4,19 +4,42 @@ import SwiftUI
 /// Overview list of Privacy & Files actions for both Mac and iPhone.
 public struct MetadataOverviewView: View {
     private let open: (MetadataAction) -> Void
+    private let onDropFiles: (([URL]) -> Void)?
+    @State private var isDropTargeted = false
 
-    public init(open: @escaping (MetadataAction) -> Void = { _ in }) {
+    public init(open: @escaping (MetadataAction) -> Void = { _ in }, onDropFiles: (([URL]) -> Void)? = nil) {
         self.open = open
+        self.onDropFiles = onDropFiles
     }
 
     public var body: some View {
         Form {
+            #if os(macOS)
+                if onDropFiles != nil {
+                    Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: "shield.lefthalf.filled")
+                                .font(.title2)
+                                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Drop Photos, Videos, or PDFs to Scrub")
+                                    .font(.headline)
+                                Text("Opens Strip Metadata with your files ready to create clean copies.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            #endif
             Section {
                 ForEach(MetadataAction.allCases) { action in
                     row(action)
                 }
             } header: {
-                Text("What do you want to do?")
+                Text("Privacy & File Tools")
             } footer: {
                 Text("Everything stays on this device. Metadata cleaning always creates verified new copies.")
             }
@@ -25,6 +48,15 @@ public struct MetadataOverviewView: View {
         #if os(iOS)
             .navigationTitle("Privacy & Files")
         #endif
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let onDropFiles else { return false }
+            let supported = urls.filter(MetadataWorkspace.isSupported)
+            guard !supported.isEmpty else { return false }
+            onDropFiles(supported)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
     }
 
     @ViewBuilder private func row(_ action: MetadataAction) -> some View {
@@ -87,7 +119,12 @@ struct MetadataActionRow: View {
             if let page, let action = MetadataAction(rawValue: page) {
                 MetadataActionView(workspace: workspace, action: action)
             } else {
-                MetadataOverviewView { open($0.id) }
+                MetadataOverviewView(
+                    open: { open($0.id) },
+                    onDropFiles: { urls in
+                        workspace.receive(urls: urls, action: .scrub)
+                        open(MetadataAction.scrub.id)
+                    })
             }
         }
     }

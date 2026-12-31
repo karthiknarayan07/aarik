@@ -26,6 +26,9 @@ private struct MetadataActionContent: View {
     @State private var isImportingSecondCompare = false
     @State private var exportURLs: [URL] = []
     @State private var isExportingFolder = false
+    @State private var isConfirmingDateFix = false
+    @State private var isConfirmingRename = false
+    @State private var exportStatusMessage: String?
     @State private var isTargeted = false
 
     private var isEmpty: Bool { model.inputURLs.isEmpty }
@@ -81,6 +84,23 @@ private struct MetadataActionContent: View {
             if case .success(let folders) = result, let folder = folders.first {
                 copyExportFiles(to: folder)
             }
+        }
+        .confirmationDialog("Apply Capture Date Changes?", isPresented: $isConfirmingDateFix, titleVisibility: .visible)
+        {
+            Button("Apply Date Changes") { model.applyDateFixes() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let count = model.datePreviews.count
+            let fileWord = count == 1 ? "file" : "files"
+            Text("Updates timestamps on \(count) \(fileWord) in place. You can undo right afterward.")
+        }
+        .confirmationDialog("Rename Selected Files?", isPresented: $isConfirmingRename, titleVisibility: .visible) {
+            let count = model.renamePlan.filter(\.needsRename).count
+            let fileWord = count == 1 ? "File" : "Files"
+            Button("Rename \(count) \(fileWord)") { model.applyBatchRename() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Renames the matched files in place using the previewed names. You can undo right afterward.")
         }
     }
 
@@ -200,6 +220,11 @@ private struct MetadataActionContent: View {
             } label: {
                 Label("Save All Clean Copies to Folder…", systemImage: "folder.badge.plus")
             }
+            if let exportStatusMessage {
+                Text(exportStatusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
         }
     }
 
@@ -229,6 +254,7 @@ private struct MetadataActionContent: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
                     }
                 }
             } else if model.isWorking {
@@ -326,7 +352,7 @@ private struct MetadataActionContent: View {
             Text("Tokens: {Date}, {Year}, {Month}, {Day}, {Name}, {CleanName}, {Counter}, {Resolution}")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            Stepper("Start Counter at \(model.startingCounter)", value: $model.startingCounter, in: 0...9999)
+            Stepper("Start Counter at \(model.startingCounter)", value: $model.startingCounter, in: 1...9999)
             Picker("Letter Case", selection: $model.caseStyle) {
                 ForEach(RenameCaseStyle.allCases) { style in
                     Text(style.title).tag(style)
@@ -384,6 +410,8 @@ private struct MetadataActionContent: View {
                 ProgressView().controlSize(.small)
                 Text("Working…").font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                Button("Cancel", role: .cancel) { model.cancelWork() }
+                    .keyboardShortcut(.cancelAction)
             } else {
                 Spacer()
                 switch model.action {
@@ -395,15 +423,17 @@ private struct MetadataActionContent: View {
                     Button("Compare File…") { isImportingSecondCompare = true }
                         .buttonStyle(.bordered)
                 case .fixDates:
-                    Button("Apply Date Changes") { model.applyDateFixes() }
+                    Button("Apply Date Changes…") { isConfirmingDateFix = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.datePreviews.isEmpty)
                 case .rename:
-                    Button("Rename \(model.renamePlan.filter(\.needsRename).count) Files") {
-                        model.applyBatchRename()
+                    let renameCount = model.renamePlan.filter(\.needsRename).count
+                    let fileWord = renameCount == 1 ? "File" : "Files"
+                    Button("Rename \(renameCount) \(fileWord)…") {
+                        isConfirmingRename = true
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.renamePlan.filter(\.needsRename).isEmpty)
+                    .disabled(renameCount == 0)
                 }
             }
         }
@@ -418,18 +448,38 @@ private struct MetadataActionContent: View {
     }
 
     private func copyExportFiles(to folder: URL) {
-        let accessed = folder.startAccessingSecurityScopedResource()
-        defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-        for url in exportURLs {
-            var target = folder.appending(path: url.lastPathComponent)
-            var index = 2
-            while FileManager.default.fileExists(atPath: target.path) {
-                let stem = url.deletingPathExtension().lastPathComponent
-                let ext = url.pathExtension
-                target = folder.appending(path: "\(stem)-\(index).\(ext)")
-                index += 1
+        let urls = exportURLs
+        exportStatusMessage = nil
+        Task {
+            do {
+                let saved = try await Task.detached(priority: .userInitiated) { () -> [URL] in
+                    let accessed = folder.startAccessingSecurityScopedResource()
+                    defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
+                    var written: [URL] = []
+                    for url in urls {
+                        var target = folder.appending(path: url.lastPathComponent)
+                        var index = 2
+                        while FileManager.default.fileExists(atPath: target.path) {
+                            let stem = url.deletingPathExtension().lastPathComponent
+                            let ext = url.pathExtension
+                            target = folder.appending(path: "\(stem)-\(index).\(ext)")
+                            index += 1
+                        }
+                        try FileManager.default.copyItem(at: url, to: target)
+                        written.append(target)
+                    }
+                    return written
+                }.value
+                let word = saved.count == 1 ? "copy" : "copies"
+                exportStatusMessage = "Saved \(saved.count) clean \(word) to \(folder.lastPathComponent)."
+                #if os(macOS)
+                    if !saved.isEmpty {
+                        NSWorkspace.shared.activateFileViewerSelecting(saved)
+                    }
+                #endif
+            } catch {
+                model.error = "Could not save clean copies: \(error.localizedDescription)"
             }
-            try? FileManager.default.copyItem(at: url, to: target)
         }
     }
 
