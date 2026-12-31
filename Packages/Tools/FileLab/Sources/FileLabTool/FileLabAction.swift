@@ -20,6 +20,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case archive
     case qrStudio
     case checksum
+    case devUtils = "dev-utils"
 
     public var id: String { rawValue }
 
@@ -28,6 +29,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .archive: "Clean Archive & Vault"
         case .qrStudio: "QR & Barcode Studio"
         case .checksum: "Checksum & Verify"
+        case .devUtils: "Text & Dev Utils"
         }
     }
 
@@ -36,6 +38,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .archive: "archivebox.fill"
         case .qrStudio: "qrcode.viewfinder"
         case .checksum: "checkmark.shield.fill"
+        case .devUtils: "chevron.left.forwardslash.chevron.right"
         }
     }
 
@@ -44,6 +47,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .archive: .indigo
         case .qrStudio: .teal
         case .checksum: .green
+        case .devUtils: .orange
         }
     }
 
@@ -67,6 +71,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .archive: "Create clean .zip archives without .DS_Store clutter or password-encrypted .aar vaults"
         case .qrStudio: "Generate crisp QR codes offline or decode QR and barcodes from images"
         case .checksum: "Compute streaming SHA-256 and SHA-512 checksums and verify against expected hashes"
+        case .devUtils: "Offline JSON, Base64, URL, JWT & Timestamp tools"
         }
     }
 

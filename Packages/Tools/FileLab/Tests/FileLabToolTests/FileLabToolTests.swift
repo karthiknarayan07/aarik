@@ -1,3 +1,4 @@
+import AppCore
 import Foundation
 import Testing
 
@@ -11,10 +12,14 @@ private func makeLabTempDir() throws -> URL {
 }
 
 @Suite struct FileLabToolTests {
-    @Test func catalogIncludesAllThreeActions() {
+    @Test func catalogIncludesAllFourActions() {
         let tool = FileLabTool()
         #expect(tool.id == "filelab")
-        #expect(FileLabAction.allCases.count == 3)
+        #expect(FileLabAction.allCases.count == 4)
+        #expect(FileLabAction.devUtils.id == "dev-utils")
+        #expect(FileLabAction(rawValue: "dev-utils") == .devUtils)
+        #expect(FileLabAction.devUtils.title == "Text & Dev Utils")
+        #expect(FileLabAction.devUtils.systemImage == "chevron.left.forwardslash.chevron.right")
     }
 
     @Test func streamingChecksumComputesExactSHA256AndVerifiesMatch() async throws {
@@ -84,5 +89,62 @@ private func makeLabTempDir() throws -> URL {
         let zipURL = dir.appending(path: "bundle.zip")
         try await ArchiveService.createCleanZip(inputs: [srcDir], output: zipURL)
         #expect(FileManager.default.fileExists(atPath: zipURL.path))
+    }
+
+    @MainActor
+    @Test func workspaceRecordsRecentOutputsForArchiveVaultAndDecrypt() async throws {
+        let dir = try makeLabTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let suite = "FileLabToolTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let defaultWorkspace = FileLabWorkspace()
+        #expect(!defaultWorkspace.hasWork)
+
+        let recentOutputs = RecentOutputsStore(defaults: defaults)
+        let workspace = FileLabWorkspace(recentOutputs: recentOutputs)
+        let model = workspace.model(for: .archive)
+        defer { model.clearAll() }
+
+        let sampleFile = dir.appending(path: "report.txt")
+        try Data("hello-archive".utf8).write(to: sampleFile)
+
+        model.addFiles([sampleFile])
+        model.archiveMode = .cleanZip
+        model.createArchive()
+        await model.waitForCurrentTask()
+
+        let zipOutput = try #require(model.archiveOutputURL)
+        #expect(recentOutputs.entries.count == 1)
+        #expect(recentOutputs.entries[0].toolID == FileLabTool().id)
+        #expect(recentOutputs.entries[0].actionTitle == "Clean ZIP")
+        #expect(recentOutputs.entries[0].outputPaths == [zipOutput.path(percentEncoded: false)])
+        #expect(recentOutputs.entries[0].inputCount == 1)
+
+        model.archiveMode = .encryptedVault
+        model.archivePassword = "vault-passphrase"
+        model.createArchive()
+        await model.waitForCurrentTask()
+
+        let vaultOutput = try #require(model.archiveOutputURL)
+        #expect(recentOutputs.entries.count == 2)
+        #expect(recentOutputs.entries[0].actionTitle == "Encrypted Vault")
+        #expect(recentOutputs.entries[0].outputPaths == [vaultOutput.path(percentEncoded: false)])
+        #expect(recentOutputs.entries[0].inputCount == 1)
+
+        model.decryptVaultURL = vaultOutput
+        model.decryptPassword = "vault-passphrase"
+        model.decryptVault(to: dir)
+        await model.waitForCurrentTask()
+
+        let unlockedDir = try #require(model.decryptedOutputDirectory)
+        #expect(recentOutputs.entries.count == 3)
+        #expect(recentOutputs.entries[0].toolID == FileLabTool().id)
+        #expect(recentOutputs.entries[0].actionTitle == "Unlocked Vault")
+        #expect(recentOutputs.entries[0].outputPaths == [unlockedDir.path(percentEncoded: false)])
+        #expect(recentOutputs.entries[0].inputCount == 1)
     }
 }

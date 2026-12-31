@@ -8,22 +8,29 @@ import Observation
 @Observable
 public final class FileLabWorkspace {
     @ObservationIgnored private let relaunchGate: RelaunchGate?
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [FileLabAction: FileLabToolModel] = [:]
+    public let devUtils = DevUtilsModel()
 
-    public init(relaunchGate: RelaunchGate? = nil) {
+    public init(relaunchGate: RelaunchGate? = nil, recentOutputs: RecentOutputsStore? = nil) {
         self.relaunchGate = relaunchGate
+        self.recentOutputs = recentOutputs
         Self.sweepStaleWorkDirs()
         build()
     }
 
     private func build() {
         for action in FileLabAction.allCases {
-            models[action] = FileLabToolModel(action: action, relaunchGate: relaunchGate)
+            models[action] = FileLabToolModel(
+                action: action,
+                relaunchGate: relaunchGate,
+                recentOutputs: recentOutputs
+            )
         }
     }
 
     public var hasWork: Bool {
-        models.values.contains(where: \.isWorking)
+        devUtils.isWorking || models.values.contains(where: \.isWorking)
     }
 
     public func receive(urls: [URL], action: FileLabAction = .archive) {
@@ -36,6 +43,7 @@ public final class FileLabWorkspace {
     }
 
     public func cancelAllAndWait() async {
+        await devUtils.cancelAndWait()
         for model in models.values {
             await model.cancelAndWait()
         }
@@ -57,6 +65,7 @@ public final class FileLabWorkspace {
 final class FileLabToolModel {
     let action: FileLabAction
     @ObservationIgnored private let relaunchGate: RelaunchGate?
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var currentTask: Task<Void, Never>?
     @ObservationIgnored private var archiveWorkDir: URL?
 
@@ -84,13 +93,18 @@ final class FileLabToolModel {
     var expectedHash = ""
     private(set) var checksumReport: FileChecksumReport?
 
-    init(action: FileLabAction, relaunchGate: RelaunchGate? = nil) {
+    init(
+        action: FileLabAction,
+        relaunchGate: RelaunchGate? = nil,
+        recentOutputs: RecentOutputsStore? = nil
+    ) {
         self.action = action
         self.relaunchGate = relaunchGate
+        self.recentOutputs = recentOutputs
     }
 
     func addFiles(_ urls: [URL]) {
-        guard !isWorking else { return }
+        guard !isWorking, action != .devUtils else { return }
         error = nil
         if action == .checksum || action == .qrStudio {
             inputURLs = urls.prefix(1).map { $0 }
@@ -278,6 +292,12 @@ final class FileLabToolModel {
                 self?.archivePassword = ""
                 self?.isWorking = false
                 self?.statusText = nil
+                self?.recentOutputs?.record(
+                    toolID: FileLabTool().id,
+                    actionTitle: mode == .cleanZip ? "Clean ZIP" : "Encrypted Vault",
+                    outputs: [dest],
+                    inputCount: inputs.count
+                )
             } catch is CancellationError {
                 try? FileManager.default.removeItem(at: workDir)
                 self?.isWorking = false
@@ -325,10 +345,17 @@ final class FileLabToolModel {
                 }
                 try await ArchiveService.extractEncryptedVault(
                     archiveURL: vaultURL, passphrase: passphrase, outputDirectory: targetDir)
+                guard !Task.isCancelled else { return }
                 self?.decryptedOutputDirectory = targetDir
                 self?.decryptPassword = ""
                 self?.isWorking = false
                 self?.statusText = nil
+                self?.recentOutputs?.record(
+                    toolID: FileLabTool().id,
+                    actionTitle: "Unlocked Vault",
+                    outputs: [targetDir],
+                    inputCount: 1
+                )
             } catch is CancellationError {
                 self?.isWorking = false
                 self?.statusText = nil
@@ -338,6 +365,10 @@ final class FileLabToolModel {
                 self?.statusText = nil
             }
         }
+    }
+
+    func waitForCurrentTask() async {
+        await currentTask?.value
     }
 
     private func cleanupArchiveWorkDir() {

@@ -34,13 +34,36 @@ public struct FileLabOverviewView: View {
                 }
             #endif
             Section {
-                ForEach(FileLabAction.allCases) { action in
+                ForEach([FileLabAction.archive, .qrStudio, .checksum]) { action in
                     row(action)
                 }
             } header: {
-                Text("Utilities")
+                Text("File Utilities")
             } footer: {
                 Text("Clean archives, QR tools, and streaming SHA-256/512 verification run offline on your device.")
+            }
+            Section {
+                row(.devUtils)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(DevTextUtilityMode.allCases) { mode in
+                            Label(mode.title, systemImage: mode.systemImage)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(FileLabAction.devUtils.color)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(FileLabAction.devUtils.color.opacity(0.12), in: .capsule)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: {
+                Text("Developer Utilities")
+            } footer: {
+                Text(
+                    "Format JSON, encode Base64 or URLs, inspect JWTs without signature verification, "
+                        + "convert timestamps, and generate UUIDs offline."
+                )
             }
         }
         .formStyle(.grouped)

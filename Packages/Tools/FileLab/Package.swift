@@ -12,6 +12,11 @@ let package = Package(
             dependencies: [
                 .product(name: "AppCore", package: "Core")
             ]),
-        .testTarget(name: "FileLabToolTests", dependencies: ["FileLabTool"]),
+        .testTarget(
+            name: "FileLabToolTests",
+            dependencies: [
+                "FileLabTool",
+                .product(name: "AppCore", package: "Core"),
+            ]),
     ]
 )
