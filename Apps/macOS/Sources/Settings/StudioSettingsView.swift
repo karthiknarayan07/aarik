@@ -664,7 +664,7 @@ struct StudioOutputSettingsPage: View {
             }
             .padding(20)
         }
-        .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
+        .studioFileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
             chose(url)
         }

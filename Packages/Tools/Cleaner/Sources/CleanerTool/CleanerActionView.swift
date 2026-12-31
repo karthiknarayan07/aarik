@@ -71,7 +71,7 @@ private struct CleanerActionContent: View {
         #if os(iOS)
             .navigationTitle(model.action.title)
         #endif
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isPickingFolder,
             allowedContentTypes: [.folder, .item],
             allowsMultipleSelection: true

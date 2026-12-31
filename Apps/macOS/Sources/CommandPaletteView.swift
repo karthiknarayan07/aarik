@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import AppUI
 import AudioTool
 import CleanerTool
 import Convert
@@ -543,12 +544,8 @@ private struct CommandPaletteRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.12), reduceMotion: reduceMotion)) {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.12)) {
-                    isHovered = hovering
-                }
             }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])

@@ -631,12 +631,8 @@ private struct MenuBarHeaderActionButton: View {
         }
         .buttonStyle(MenuBarPressButtonStyle(reduceMotion: reduceMotion))
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isHovered = hovering
-                }
             }
         }
         .help(label)
@@ -703,12 +699,8 @@ private struct MenuBarToolTileButton: View {
         }
         .buttonStyle(MenuBarPressButtonStyle(reduceMotion: reduceMotion))
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isHovered = hovering
-                }
             }
         }
         .accessibilityLabel("\(item.title), \(item.subtitle)")
@@ -784,12 +776,8 @@ private struct MenuBarToggleTileButton: View {
         }
         .buttonStyle(MenuBarPressButtonStyle(reduceMotion: reduceMotion))
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isHovered = hovering
-                }
             }
         }
         .accessibilityLabel("\(title), \(subtitle)")

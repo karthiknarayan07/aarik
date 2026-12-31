@@ -26,7 +26,7 @@ struct SaveDestinationPicker: View {
         }
         .labelsHidden()
         .accessibilityLabel("Save To")
-        .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
+        .studioFileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }

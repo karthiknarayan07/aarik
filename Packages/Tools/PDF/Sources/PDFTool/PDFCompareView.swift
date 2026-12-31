@@ -228,6 +228,7 @@ final class PDFCompareViewModel {
 public struct PDFCompareView: View {
     private let model: PDFCompareViewModel
     @State private var importTarget: PDFCompareSide?
+    @State private var isImportingPDF = false
     @State private var isDropTargeted = false
 
     public init(workspace: PDFWorkspace) {
@@ -279,11 +280,8 @@ public struct PDFCompareView: View {
         #if os(macOS)
             .navigationSubtitle(subtitleText)
         #endif
-        .fileImporter(
-            isPresented: Binding(
-                get: { importTarget != nil },
-                set: { if !$0 { importTarget = nil } }
-            ),
+        .studioFileImporter(
+            isPresented: $isImportingPDF,
             allowedContentTypes: [.pdf],
             allowsMultipleSelection: false
         ) { result in
@@ -313,7 +311,10 @@ public struct PDFCompareView: View {
                     url: model.leftURL,
                     pageCount: model.report?.leftPageCount,
                     isDisabled: model.isComparing,
-                    onChoose: { importTarget = .left },
+                    onChoose: {
+                        importTarget = .left
+                        isImportingPDF = true
+                    },
                     onDropPDF: { model.setLeft($0) }
                 )
                 PDFCompareDropCard(
@@ -322,7 +323,10 @@ public struct PDFCompareView: View {
                     url: model.rightURL,
                     pageCount: model.report?.rightPageCount,
                     isDisabled: model.isComparing,
-                    onChoose: { importTarget = .right },
+                    onChoose: {
+                        importTarget = .right
+                        isImportingPDF = true
+                    },
                     onDropPDF: { model.setRight($0) }
                 )
             }
@@ -334,7 +338,10 @@ public struct PDFCompareView: View {
                     url: model.leftURL,
                     pageCount: model.report?.leftPageCount,
                     isDisabled: model.isComparing,
-                    onChoose: { importTarget = .left },
+                    onChoose: {
+                        importTarget = .left
+                        isImportingPDF = true
+                    },
                     onDropPDF: { model.setLeft($0) }
                 )
                 PDFCompareDropCard(
@@ -343,7 +350,10 @@ public struct PDFCompareView: View {
                     url: model.rightURL,
                     pageCount: model.report?.rightPageCount,
                     isDisabled: model.isComparing,
-                    onChoose: { importTarget = .right },
+                    onChoose: {
+                        importTarget = .right
+                        isImportingPDF = true
+                    },
                     onDropPDF: { model.setRight($0) }
                 )
             }

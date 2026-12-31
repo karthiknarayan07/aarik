@@ -34,7 +34,7 @@ struct RecipesStudioView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
-                .fileImporter(
+                .studioFileImporter(
                     isPresented: $isImportingJSON,
                     allowedContentTypes: [.json],
                     allowsMultipleSelection: false
@@ -54,7 +54,7 @@ struct RecipesStudioView: View {
                 Divider()
             }
             recipeGridContent
-                .fileImporter(
+                .studioFileImporter(
                     isPresented: $isPickingInputFiles,
                     allowedContentTypes: [.item],
                     allowsMultipleSelection: true

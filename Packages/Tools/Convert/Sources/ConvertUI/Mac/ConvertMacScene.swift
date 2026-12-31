@@ -218,7 +218,7 @@
 
         public func body(content: Content) -> some View {
             content
-                .fileImporter(
+                .studioFileImporter(
                     isPresented: $model.isImporterPresented, allowedContentTypes: [.movie, .image, .folder],
                     allowsMultipleSelection: true
                 ) { result in

@@ -51,7 +51,7 @@ struct AudioActionContent: View {
         #if os(iOS)
             .navigationTitle(model.action.title)
         #endif
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isImporting,
             allowedContentTypes: AudioAction.allowedContentTypes,
             allowsMultipleSelection: false

@@ -219,12 +219,8 @@ public struct PDFOverviewView: View {
         let isSelected = selectedCategory == category
         return Button {
             StudioHaptics.selection()
-            if reduceMotion {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
                 selectedCategory = category
-            } else {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    selectedCategory = category
-                }
             }
         } label: {
             Text(category.rawValue)

@@ -352,6 +352,7 @@ private enum FolderPickSide {
 public struct FolderDiffView: View {
     @Bindable private var model: FolderDiffViewModel
     @State private var pickingSide: FolderPickSide?
+    @State private var isShowingFolderImporter = false
     @State private var isConfirmingCopy = false
     @State private var isConfirmingTrash = false
     @State private var isLeftDropTargeted = false
@@ -363,13 +364,6 @@ public struct FolderDiffView: View {
 
     public init(model: FolderDiffViewModel) {
         self.model = model
-    }
-
-    private var isImportingFolder: Binding<Bool> {
-        Binding(
-            get: { pickingSide != nil },
-            set: { if !$0 { pickingSide = nil } }
-        )
     }
 
     public var body: some View {
@@ -405,8 +399,8 @@ public struct FolderDiffView: View {
         #if os(iOS)
             .navigationTitle(CleanerAction.folderDiff.title)
         #endif
-        .fileImporter(
-            isPresented: isImportingFolder,
+        .studioFileImporter(
+            isPresented: $isShowingFolderImporter,
             allowedContentTypes: [.folder],
             allowsMultipleSelection: false
         ) { result in
@@ -487,7 +481,10 @@ public struct FolderDiffView: View {
                         url: model.leftFolderURL,
                         tint: .blue,
                         isTargeted: $isLeftDropTargeted,
-                        onChoose: { pickingSide = .left },
+                        onChoose: {
+                            pickingSide = .left
+                            isShowingFolderImporter = true
+                        },
                         onDrop: { model.setLeftFolder($0) }
                     )
                     folderTargetCard(
@@ -496,7 +493,10 @@ public struct FolderDiffView: View {
                         url: model.rightFolderURL,
                         tint: .purple,
                         isTargeted: $isRightDropTargeted,
-                        onChoose: { pickingSide = .right },
+                        onChoose: {
+                            pickingSide = .right
+                            isShowingFolderImporter = true
+                        },
                         onDrop: { model.setRightFolder($0) }
                     )
                 }
@@ -508,7 +508,10 @@ public struct FolderDiffView: View {
                         url: model.leftFolderURL,
                         tint: .blue,
                         isTargeted: $isLeftDropTargeted,
-                        onChoose: { pickingSide = .left },
+                        onChoose: {
+                            pickingSide = .left
+                            isShowingFolderImporter = true
+                        },
                         onDrop: { model.setLeftFolder($0) }
                     )
                     folderTargetCard(
@@ -517,7 +520,10 @@ public struct FolderDiffView: View {
                         url: model.rightFolderURL,
                         tint: .purple,
                         isTargeted: $isRightDropTargeted,
-                        onChoose: { pickingSide = .right },
+                        onChoose: {
+                            pickingSide = .right
+                            isShowingFolderImporter = true
+                        },
                         onDrop: { model.setRightFolder($0) }
                     )
                 }

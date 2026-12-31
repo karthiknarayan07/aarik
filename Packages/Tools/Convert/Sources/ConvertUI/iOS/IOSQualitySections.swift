@@ -1,4 +1,5 @@
 #if os(iOS)
+    import AppCore
     import AppServices
     import AppUI
     import Convert
@@ -18,6 +19,7 @@
         var locksFrameRate = false
         var resolutionSectionTitle = "Resolution"
 
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var showsBitRateTip = false
         @State private var showsMoreOptions = false
 
@@ -147,7 +149,9 @@
                             }
 
                             Button {
-                                withAnimation(.snappy) { showsBitRateTip.toggle() }
+                                withAnimation(Motion.animation(.snappy, reduceMotion: reduceMotion)) {
+                                    showsBitRateTip.toggle()
+                                }
                             } label: {
                                 Label(
                                     showsBitRateTip ? "Hide bit rate guide" : "How to choose bit rate",
@@ -237,7 +241,7 @@
             } footer: {
                 Text(location.choice.footerNote)
             }
-            .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
+            .studioFileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
                 guard case .success(let url) = result else { return }
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }

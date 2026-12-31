@@ -1266,12 +1266,8 @@ private struct InstantActionHUDHostView: View {
             model.handleIncomingFiles(droppedURLs)
             return true
         } isTargeted: { targeted in
-            if reduceMotion {
+            withAnimation(Motion.animation(.snappy(duration: 0.18), reduceMotion: reduceMotion)) {
                 isDropTargeted = targeted
-            } else {
-                withAnimation(.snappy(duration: 0.18)) {
-                    isDropTargeted = targeted
-                }
             }
         }
         .onExitCommand {
@@ -1944,12 +1940,8 @@ private struct HUDHeaderIconButton: View {
         }
         .buttonStyle(HUDPressButtonStyle(reduceMotion: reduceMotion))
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isHovered = hovering
-                }
             }
         }
         .help(label)
@@ -1997,12 +1989,8 @@ private struct HUDActionChipButton: View {
         }
         .buttonStyle(HUDPressButtonStyle(reduceMotion: reduceMotion))
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isHovered = hovering
-                }
             }
         }
     }

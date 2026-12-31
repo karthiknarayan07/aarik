@@ -1,3 +1,4 @@
+import AppCore
 import AppServices
 import SwiftUI
 import UniformTypeIdentifiers
@@ -80,7 +81,7 @@ struct WatchedFoldersSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
+        .studioFileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url):
                 do {

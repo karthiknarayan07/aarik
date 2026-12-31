@@ -707,12 +707,8 @@ private struct FloatingDropShelfView: View {
             state.append(urls: urls)
             return true
         } isTargeted: { targeted in
-            if reduceMotion {
+            withAnimation(Motion.animation(.snappy(duration: 0.18), reduceMotion: reduceMotion)) {
                 isTargeted = targeted
-            } else {
-                withAnimation(.snappy(duration: 0.18)) {
-                    isTargeted = targeted
-                }
             }
         }
     }
@@ -933,12 +929,8 @@ private struct FloatingDropShelfView: View {
             }
         }
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
                 isRecipeMenuHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isRecipeMenuHovered = hovering
-                }
             }
         }
         .disabled(state.isRunningRecipe || state.stagedURLs.isEmpty)
@@ -1200,12 +1192,8 @@ private struct ShelfActionPillButton: View {
         }
         .buttonStyle(ShelfPillPressButtonStyle(reduceMotion: reduceMotion))
         .onHover { hovering in
-            if reduceMotion {
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isHovered = hovering
-                }
             }
         }
     }
