@@ -12,7 +12,9 @@ public struct FileLabOverviewView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var isDropTargeted = false
+    @State private var searchQuery = ""
     @State private var selectedCategory: Category = .all
+    @FocusState private var isSearchFocused: Bool
 
     #if os(macOS)
         @State private var isShowingImporter = false
@@ -70,8 +72,22 @@ public struct FileLabOverviewView: View {
         [GridItem(.adaptive(minimum: 220), spacing: density.gridSpacing)]
     }
 
-    private var visibleCategories: [Category] {
-        selectedCategory == .all ? Category.groupedSections : [selectedCategory]
+    private var trimmedQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var visibleSections: [(category: Category, actions: [FileLabAction])] {
+        let query = trimmedQuery
+        let matches: (FileLabAction) -> Bool = { action in
+            guard !query.isEmpty else { return true }
+            return action.title.localizedStandardContains(query)
+                || action.summary.localizedStandardContains(query)
+        }
+        let categories = selectedCategory == .all ? Category.groupedSections : [selectedCategory]
+        return categories.compactMap { category in
+            let filtered = category.actions.filter(matches)
+            return filtered.isEmpty ? nil : (category, filtered)
+        }
     }
 
     public var body: some View {
@@ -92,25 +108,29 @@ public struct FileLabOverviewView: View {
                     }
                 #endif
 
-                categoryFilterBar
+                filterBar
 
-                ForEach(visibleCategories) { category in
-                    VStack(alignment: .leading, spacing: density.gridSpacing) {
-                        sectionHeader(title: category.rawValue, count: category.actions.count)
+                if visibleSections.isEmpty {
+                    emptyFilterView
+                } else {
+                    ForEach(visibleSections, id: \.category.id) { section in
+                        VStack(alignment: .leading, spacing: density.gridSpacing) {
+                            sectionHeader(title: section.category.rawValue, count: section.actions.count)
 
-                        LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
-                            ForEach(category.actions) { action in
-                                actionTile(action)
+                            LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
+                                ForEach(section.actions) { action in
+                                    actionTile(action)
+                                }
                             }
-                        }
 
-                        if category == .developerUtilities {
-                            devUtilityBadges
-                        }
+                            if section.category == .developerUtilities {
+                                devUtilityBadges
+                            }
 
-                        Text(category.footer)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            Text(section.category.footer)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -140,14 +160,78 @@ public struct FileLabOverviewView: View {
         #endif
     }
 
-    private var categoryFilterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    private var filterBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                ForEach(Category.allCases) { category in
-                    categoryPill(category)
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                TextField("Filter File & Dev Lab tools…", text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .focused($isSearchFocused)
+                    .onSubmit {}
+
+                if !searchQuery.isEmpty {
+                    Button {
+                        StudioHaptics.selection()
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear filter")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, density.rowVerticalPadding + 2)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            #if os(macOS)
+                .background {
+                    Button("") {
+                        isSearchFocused = true
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .hidden()
+                }
+            #endif
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Category.allCases) { category in
+                        categoryPill(category)
+                    }
                 }
             }
         }
+    }
+
+    private var emptyFilterView: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("No matching File & Dev Lab tools")
+                .font(.headline)
+            Text("Try another search term or switch back to All categories.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("Show All Tools") {
+                StudioHaptics.selection()
+                searchQuery = ""
+                selectedCategory = .all
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     private func categoryPill(_ category: Category) -> some View {

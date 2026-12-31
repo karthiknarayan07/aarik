@@ -18,6 +18,11 @@
         let onOpenCommandPalette: (() -> Void)?
         let homeHeader: (() -> AnyView)?
         let studioHome: (() -> AnyView)?
+        let canGoBack: Bool
+        let canGoForward: Bool
+        let onGoBack: (() -> Void)?
+        let onGoForward: (() -> Void)?
+        let onRouteChanged: ((String?, String?) -> Void)?
 
         public init(
             module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
@@ -25,7 +30,12 @@
             requestedToolRoute: Binding<MacToolRoute?> = .constant(nil),
             onOpenCommandPalette: (() -> Void)? = nil,
             homeHeader: (() -> AnyView)? = nil,
-            studioHome: (() -> AnyView)? = nil
+            studioHome: (() -> AnyView)? = nil,
+            canGoBack: Bool = false,
+            canGoForward: Bool = false,
+            onGoBack: (() -> Void)? = nil,
+            onGoForward: (() -> Void)? = nil,
+            onRouteChanged: ((String?, String?) -> Void)? = nil
         ) {
             self.module = module
             self.services = services
@@ -35,6 +45,11 @@
             self.onOpenCommandPalette = onOpenCommandPalette
             self.homeHeader = homeHeader
             self.studioHome = studioHome
+            self.canGoBack = canGoBack
+            self.canGoForward = canGoForward
+            self.onGoBack = onGoBack
+            self.onGoForward = onGoForward
+            self.onRouteChanged = onRouteChanged
         }
 
         public init(
@@ -99,7 +114,22 @@
             }
             .modifier(module.dialogs)
             .onChange(of: module.selection) { _, selection in
-                if selection != nil { activeExtraToolID = nil }
+                if selection != nil {
+                    activeExtraToolID = nil
+                    extraToolPage = nil
+                }
+                if selection == .home {
+                    onRouteChanged?(nil, nil)
+                }
+            }
+            .onChange(of: activeExtraToolID) { _, newToolID in
+                let normalizedPage = newToolID == nil ? nil : extraToolPage.flatMap { $0.isEmpty ? nil : $0 }
+                onRouteChanged?(newToolID, normalizedPage)
+            }
+            .onChange(of: extraToolPage) { _, newPage in
+                guard let activeExtraToolID else { return }
+                let normalizedPage = newPage.flatMap { $0.isEmpty ? nil : $0 }
+                onRouteChanged?(activeExtraToolID, normalizedPage)
             }
             .onChange(of: requestedToolRoute, initial: true) { _, route in
                 guard let route,
@@ -115,7 +145,7 @@
 
         @ViewBuilder private var page: some View {
             if let entry = activeExtraTool {
-                entry.view(extraToolPage) { extraToolPage = $0 }
+                entry.view(extraToolPage) { extraToolPage = $0.isEmpty ? nil : $0 }
             } else {
                 toolPage
             }
@@ -154,6 +184,21 @@
         /// where they don't apply), so the title bar always has items and its height, and with it the window's frame,
         /// never changes with the page.
         @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+            if onGoBack != nil || onGoForward != nil {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button("Back", systemImage: "chevron.left") {
+                        onGoBack?()
+                    }
+                    .disabled(!canGoBack)
+                    .help("Back (⌘[)")
+
+                    Button("Forward", systemImage: "chevron.right") {
+                        onGoForward?()
+                    }
+                    .disabled(!canGoForward)
+                    .help("Forward (⌘])")
+                }
+            }
             if !showsExtraTool, let destination = module.selection?.destination {
                 module.toolbar(for: destination)
             }

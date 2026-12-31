@@ -65,7 +65,12 @@ private struct MainWindowContent: View {
             extraTools: extraTools,
             requestedToolRoute: $shell.requestedToolRoute,
             onOpenCommandPalette: { shell.openCommandPalette() },
-            studioHome: { AnyView(MacStudioHomeView(shell: shell)) }
+            studioHome: { AnyView(MacStudioHomeView(shell: shell)) },
+            canGoBack: shell.navHistory.canGoBack,
+            canGoForward: shell.navHistory.canGoForward,
+            onGoBack: { shell.navigateBack() },
+            onGoForward: { shell.navigateForward() },
+            onRouteChanged: { shell.persistSessionRoute(toolID: $0, page: $1) }
         )
         .preferredColorScheme(shell.appearance.preferredColorScheme)
         .environment(\.studioDensity, shell.density)

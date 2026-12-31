@@ -88,7 +88,12 @@ final class MacShell {
         }
     }
     /// The sidebar column; the View menu and the toolbar button both change it.
-    var sidebarVisibility = NavigationSplitViewVisibility.automatic
+    var sidebarVisibility: NavigationSplitViewVisibility {
+        didSet {
+            guard sidebarVisibility != oldValue else { return }
+            persistSidebarVisibility()
+        }
+    }
     /// Whether the ⌘K Command Palette sheet is presented in the main window.
     var isShowingCommandPalette = false
     /// Whether the visual Workflow Recipes Studio sheet is presented in the main window.
@@ -143,6 +148,7 @@ final class MacShell {
     @ObservationIgnored private var hasSeededGlobalActivity = false
     @ObservationIgnored private var isSyncingWelcomePreset = false
     @ObservationIgnored private var isReplayingHistory = false
+    @ObservationIgnored private var sessionState: MacSessionState
 
     init(
         directory: URL = MacShell.supportDirectory(), defaults: UserDefaults = .standard,
@@ -200,6 +206,13 @@ final class MacShell {
         self.density = StudioDensity.current(in: defaults)
         self.selectedWelcomePreset = Self.matchingWelcomePreset(
             toolAvailability: toolAvailability, toolIDs: tools.map(\.id))
+        let enabledToolIDs = Set(tools.filter { toolAvailability.isEnabled($0.id) }.map(\.id))
+        let restoredSession = MacSessionStateStore.validated(
+            MacSessionStateStore.load(from: defaults),
+            enabledToolIDs: enabledToolIDs
+        )
+        self.sessionState = restoredSession
+        self.sidebarVisibility = restoredSession.isSidebarHidden ? .detailOnly : .all
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
@@ -235,6 +248,16 @@ final class MacShell {
         host.requestNotificationAuthorization = { [weak self] in self?.notifier.requestAuthorizationOnce() }
         convert.host = host
         navHistory.record(StudioNavEntry(toolID: "home"))
+        let isUITesting = ProcessInfo.processInfo.arguments.contains("-uiTesting")
+        if !isUITesting, let toolID = restoredSession.activeToolID {
+            if toolID == convert.tool.id {
+                scene.selection = .page(.localFiles)
+                requestedToolRoute = nil
+            } else {
+                requestedToolRoute = MacToolRoute(toolID: toolID, page: restoredSession.activePage)
+            }
+            navHistory.record(StudioNavEntry(toolID: toolID, page: restoredSession.activePage))
+        }
     }
 
     func start() async {
@@ -314,6 +337,29 @@ final class MacShell {
     func navigateForward() {
         guard let entry = navHistory.goForward() else { return }
         replayHistoryEntry(entry)
+    }
+
+    func persistSessionRoute(toolID: String?, page: String?) {
+        let normalizedPage = toolID == nil ? nil : page.flatMap { $0.isEmpty ? nil : $0 }
+        let next = MacSessionState(
+            activeToolID: toolID,
+            activePage: normalizedPage,
+            isSidebarHidden: sidebarVisibility == .detailOnly
+        )
+        guard next != sessionState else { return }
+        sessionState = next
+        MacSessionStateStore.save(next, to: services.defaults)
+    }
+
+    private func persistSidebarVisibility() {
+        let next = MacSessionState(
+            activeToolID: sessionState.activeToolID,
+            activePage: sessionState.activePage,
+            isSidebarHidden: sidebarVisibility == .detailOnly
+        )
+        guard next != sessionState else { return }
+        sessionState = next
+        MacSessionStateStore.save(next, to: services.defaults)
     }
 
     func openSuite(at index: Int) {

@@ -14,6 +14,7 @@ public struct PDFOverviewView: View {
     @State private var isDropTargeted = false
     @State private var searchText = ""
     @State private var selectedCategory: Category = .all
+    @FocusState private var isSearchFocused: Bool
 
     #if os(macOS)
         @State private var isShowingImporter = false
@@ -187,6 +188,8 @@ public struct PDFOverviewView: View {
                 TextField("Filter PDF tools…", text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.subheadline)
+                    .focused($isSearchFocused)
+                    .onSubmit {}
 
                 if !searchText.isEmpty {
                     Button {
@@ -204,6 +207,15 @@ public struct PDFOverviewView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, density.rowVerticalPadding + 2)
             .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            #if os(macOS)
+                .background {
+                    Button("") {
+                        isSearchFocused = true
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .hidden()
+                }
+            #endif
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
