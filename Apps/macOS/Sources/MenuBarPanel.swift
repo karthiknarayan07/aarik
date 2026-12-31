@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import AppServices
 import AppUI
 import AudioTool
 import CleanerTool
@@ -18,6 +19,9 @@ struct MenuBarPanel: View {
     let close: () -> Void
     @State private var isDropTargeted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var density: StudioDensity { shell.density }
 
     private var runningJobs: [(job: Job, progress: Double)] {
         shell.services.jobs.compactMap { job in
@@ -34,17 +38,15 @@ struct MenuBarPanel: View {
         modules.isRunning || modules.queueCount > 0 || modules.isPaused
     }
 
+    private var activeAutopilotCount: Int {
+        shell.folderWatcher.rules.filter(\.isEnabled).count
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
             header
             if showsLiveQueue {
-                MenuBarStatusModules(
-                    modules: modules,
-                    currentName: runningJobs.first?.job.displayName,
-                    currentPhase: runningJobs.first?.job.phase,
-                    pauseText: shell.services.queuePause.statusText,
-                    spokenStatus: spokenStatus,
-                    togglePause: { shell.services.toggleQueuePaused() })
+                liveQueueModule
             }
             runStatus
             if let pending = shell.pendingDrop {
@@ -55,10 +57,11 @@ struct MenuBarPanel: View {
             if !shell.recentOutputs.entries.isEmpty {
                 recentOutputsSection
             }
-            MenuBarClipboardSection(shell: shell, guardModel: shell.clipboardGuard, close: close)
+            quickTogglesAndClipboardSection
         }
-        .padding(12)
+        .padding(density == .compact ? 10 : 12)
         .frame(width: 344, alignment: .leading)
+        .environment(\.studioDensity, shell.density)
         .preferredColorScheme(shell.appearance.preferredColorScheme)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(AppInfo.displayName) control hub")
@@ -67,7 +70,7 @@ struct MenuBarPanel: View {
 
     private var header: some View {
         let icon = StatusIconState(shell.services.activity, isPaused: shell.services.queuePause.isPaused)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Label {
                 Text(AppInfo.displayName)
             } icon: {
@@ -90,95 +93,121 @@ struct MenuBarPanel: View {
 
             Spacer()
 
-            headerAction(systemImage: "magnifyingglass", label: "Quick Launcher (⌘K)") {
+            MenuBarHeaderActionButton(
+                systemImage: "magnifyingglass",
+                label: "Quick Launcher (⌘K)",
+                reduceMotion: reduceMotion
+            ) {
                 close()
                 shell.toggleQuickLauncher()
             }
-            headerAction(systemImage: "bolt.fill", label: "Instant Action HUD (⇧⌘E)") {
+            MenuBarHeaderActionButton(
+                systemImage: "bolt.fill",
+                label: "Instant Action HUD (⇧⌘E)",
+                reduceMotion: reduceMotion
+            ) {
                 close()
                 shell.toggleInstantHUD()
             }
-            headerAction(systemImage: "flowchart", label: "Workflow Recipes (⇧⌘R)") {
+            MenuBarHeaderActionButton(
+                systemImage: "flowchart",
+                label: "Workflow Recipes (⇧⌘R)",
+                reduceMotion: reduceMotion
+            ) {
                 close()
                 shell.openRecipesStudio()
             }
-            headerAction(systemImage: "antenna.radiowaves.left.and.right", label: "Continuity Drop") {
+            MenuBarHeaderActionButton(
+                systemImage: "antenna.radiowaves.left.and.right",
+                label: "Continuity Drop",
+                reduceMotion: reduceMotion
+            ) {
                 close()
                 shell.openContinuityDrop()
             }
-            headerAction(systemImage: "gearshape", label: "Settings (⌘,)") {
+            MenuBarHeaderActionButton(
+                systemImage: "gearshape",
+                label: "Settings (⌘,)",
+                reduceMotion: reduceMotion
+            ) {
                 close()
                 shell.openSettings()
             }
-            headerAction(systemImage: "macwindow", label: "Open Main Window") {
+            MenuBarHeaderActionButton(
+                systemImage: "macwindow",
+                label: "Open Main Window",
+                reduceMotion: reduceMotion
+            ) {
                 close()
                 shell.showMainWindow()
             }
         }
     }
 
-    private func headerAction(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-                .background(.quaternary.opacity(0.65), in: .circle)
+    private var liveQueueModule: some View {
+        let tint: Color = modules.isPaused ? .orange : (modules.isRunning ? .accentColor : .secondary)
+        let statusPillText: String = {
+            if modules.isPaused { return "PAUSED" }
+            if modules.isRunning {
+                return "\(Int((modules.ringValue * 100).rounded()))%"
+            }
+            return "\(modules.queueCount) QUEUED"
+        }()
+
+        return VStack(alignment: .leading, spacing: density == .compact ? 7 : 9) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text(modules.isPaused ? "Queue Paused" : "Live Queue")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if modules.queueCount > 0 {
+                    monospacedPill("\(modules.queueCount) queued", tint: .secondary)
+                }
+                monospacedPill(statusPillText, tint: tint)
+            }
+
+            MenuBarStatusModules(
+                modules: modules,
+                currentName: runningJobs.first?.job.displayName,
+                currentPhase: runningJobs.first?.job.phase,
+                pauseText: shell.services.queuePause.statusText,
+                spokenStatus: spokenStatus,
+                togglePause: { shell.services.toggleQueuePaused() })
         }
-        .buttonStyle(.plain)
-        .help(label)
-        .accessibilityLabel(label)
+        .padding(density == .compact ? 9 : 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(
+            cornerRadius: density == .compact ? 13 : 15,
+            tint: modules.isPaused ? .orange : (modules.isRunning ? .accentColor : nil),
+            interactive: false
+        )
     }
 
     private var toolLauncherGrid: some View {
         let items = quickToolTiles
-        let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-        return LazyVGrid(columns: columns, spacing: 8) {
+        let gridSpacing: CGFloat = density == .compact ? 6 : 8
+        let columns = [GridItem(.flexible(), spacing: gridSpacing), GridItem(.flexible(), spacing: gridSpacing)]
+        return LazyVGrid(columns: columns, spacing: gridSpacing) {
             ForEach(items) { item in
                 let pinned = shell.toolUsage.isPinned(item.toolID)
-                Button {
+                MenuBarToolTileButton(
+                    item: item,
+                    pinned: pinned,
+                    density: density,
+                    reduceMotion: reduceMotion
+                ) {
                     close()
                     shell.openTool(id: item.toolID)
-                } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: item.systemImage)
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(item.tint.gradient, in: .circle)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 3) {
-                                Text(item.title)
-                                    .font(.callout.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                if pinned {
-                                    Image(systemName: "pin.fill")
-                                        .font(.system(size: 8))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Text(item.subtitle)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 12))
-                    .contentShape(.rect(cornerRadius: 12))
                 }
-                .buttonStyle(.plain)
                 .contextMenu {
                     Button(pinned ? "Unpin from Front" : "Pin to Front") {
                         shell.toolUsage.togglePin(toolID: item.toolID)
                     }
                 }
-                .accessibilityLabel("\(item.title), \(item.subtitle)")
             }
         }
     }
@@ -248,10 +277,23 @@ struct MenuBarPanel: View {
     }
 
     private var compactDropStrip: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrow.down.doc")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
+        let cornerRadius: CGFloat = density == .compact ? 12 : 14
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(
+                        isDropTargeted
+                            ? Color.accentColor.opacity(reduceTransparency ? 0.24 : 0.18)
+                            : Color.primary.opacity(0.06)
+                    )
+                Image(systemName: isDropTargeted ? "plus.circle.fill" : "arrow.down.doc")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
+            }
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 1) {
                 Text(isDropTargeted ? "Release to Route Files" : "Drop Any File Here")
                     .font(.callout.weight(.semibold))
@@ -263,34 +305,50 @@ struct MenuBarPanel: View {
             }
             Spacer(minLength: 4)
             Button("Choose…", action: chooseFiles)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 .accessibilityHint("Opens a file picker to route files to a tool")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, density == .compact ? 10 : 12)
+        .padding(.vertical, density == .compact ? 8 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(isDropTargeted ? 0.95 : 0.7), in: .rect(cornerRadius: 14))
+        .studioGlassSurface(
+            cornerRadius: cornerRadius,
+            tint: isDropTargeted ? .accentColor : nil,
+            interactive: true
+        )
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 2)
+                shape.strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            } else {
+                shape.strokeBorder(Color.primary.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
             }
         }
+        .shadow(
+            color: isDropTargeted && !reduceTransparency ? Color.accentColor.opacity(0.24) : .clear,
+            radius: 10,
+            y: 3
+        )
+        .scaleEffect(isDropTargeted && !reduceMotion ? 1.01 : 1.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.8), value: isDropTargeted)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Drop files here")
     }
 
     private var recentOutputsSection: some View {
         let items = Array(shell.recentOutputs.entries.prefix(3))
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        let totalCount = shell.recentOutputs.entries.count
+        return VStack(alignment: .leading, spacing: density == .compact ? 5 : 6) {
+            HStack(spacing: 6) {
                 Label("Recent Outputs", systemImage: "clock.arrow.circlepath")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                monospacedPill("\(totalCount)", tint: .secondary)
                 Spacer()
                 Button("Clear") {
                     shell.recentOutputs.clear()
                 }
-                .font(.caption2)
+                .font(.caption2.weight(.medium))
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
             }
@@ -306,8 +364,8 @@ struct MenuBarPanel: View {
                                 ? "Saved \(ByteFormat.string(record.bytesSaved))"
                                 : "\(record.outputPaths.count) file(s)"
                         )
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(record.bytesSaved > 0 ? Color.green : Color.secondary)
                     }
                     Spacer(minLength: 4)
                     if !existing.isEmpty {
@@ -323,16 +381,127 @@ struct MenuBarPanel: View {
                         .accessibilityLabel("Reveal \(record.actionTitle) in Finder")
                     } else {
                         Text("Moved")
-                            .font(.caption2)
+                            .font(.caption2.monospaced())
                             .foregroundStyle(.tertiary)
                     }
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, density == .compact ? 10 : 12)
+        .padding(.vertical, density == .compact ? 8 : 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 12))
+        .studioGlassSurface(cornerRadius: density == .compact ? 11 : 13, interactive: false)
+    }
+
+    private var quickTogglesAndClipboardSection: some View {
+        let guardModel = shell.clipboardGuard
+        let spacing: CGFloat = density == .compact ? 6 : 8
+
+        return VStack(alignment: .leading, spacing: spacing) {
+            HStack(spacing: spacing) {
+                MenuBarToggleTileButton(
+                    title: "Drop Shelf",
+                    subtitle: shell.isDropShelfVisible ? "Shown" : "Hidden",
+                    statusBadge: shell.isDropShelfVisible ? "ON" : "OFF",
+                    systemImage: "tray.and.arrow.down.fill",
+                    isOn: shell.isDropShelfVisible,
+                    tint: .blue,
+                    density: density,
+                    reduceMotion: reduceMotion
+                ) {
+                    close()
+                    shell.toggleDropShelf()
+                }
+                MenuBarToggleTileButton(
+                    title: "Auto Clipboard",
+                    subtitle: guardModel.isAutoOptimizeEnabled ? "On" : "Off",
+                    statusBadge: guardModel.isAutoOptimizeEnabled ? "ON" : "OFF",
+                    systemImage: "doc.on.clipboard.fill",
+                    isOn: guardModel.isAutoOptimizeEnabled,
+                    tint: .green,
+                    density: density,
+                    reduceMotion: reduceMotion
+                ) {
+                    guardModel.isAutoOptimizeEnabled.toggle()
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Button {
+                        Task { await guardModel.optimizeCurrentClipboard(automatic: false) }
+                    } label: {
+                        Label("Shrink Clipboard", systemImage: "sparkles.rectangle.stack")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(guardModel.isWorking)
+
+                    Button {
+                        Task { await guardModel.extractTextToClipboard() }
+                    } label: {
+                        Label("OCR Clipboard", systemImage: "text.viewfinder")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(guardModel.isWorking)
+                }
+
+                if let status = guardModel.statusMessage {
+                    HStack(spacing: 6) {
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        if guardModel.canRestoreOriginal {
+                            Button("Undo") {
+                                _ = guardModel.restoreOriginalClipboard()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption.weight(.medium))
+                        }
+                    }
+                }
+
+                if activeAutopilotCount > 0 {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.badge.gearshape")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        let folderWord = activeAutopilotCount == 1 ? "folder" : "folders"
+                        Text("Autopilot watching \(activeAutopilotCount) \(folderWord)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        monospacedPill("\(activeAutopilotCount)", tint: .accentColor)
+                        Spacer()
+                        Button("Manage…") {
+                            close()
+                            shell.openSettings()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption2.weight(.medium))
+                    }
+                }
+            }
+            .padding(density == .compact ? 9 : 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density == .compact ? 11 : 13, interactive: false)
+        }
+    }
+
+    private func monospacedPill(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption2.monospaced().weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tint.opacity(reduceTransparency ? 0.18 : 0.12), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+            }
     }
 
     private var spokenStatus: String {
@@ -347,6 +516,15 @@ struct MenuBarPanel: View {
         let board = shell.menuBarRuns
         if !board.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
+                if board.lines.count > 1 {
+                    HStack(spacing: 6) {
+                        Text("Quick Runs")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        monospacedPill("\(board.lines.count) active", tint: .accentColor)
+                    }
+                }
                 ForEach(Array(board.lines.enumerated()), id: \.offset) { _, line in
                     Text(line)
                         .font(.callout)
@@ -368,8 +546,13 @@ struct MenuBarPanel: View {
                     .accessibilityHint("Opens the main window with the skipped items selected")
                 }
             }
+            .padding(density == .compact ? 9 : 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .controlModule()
+            .studioGlassSurface(
+                cornerRadius: density == .compact ? 11 : 13,
+                tint: .accentColor,
+                interactive: false
+            )
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Quick run status")
         }
@@ -412,6 +595,205 @@ private struct MenuBarToolTile: Identifiable {
     let tint: Color
 
     var id: String { toolID }
+}
+
+private struct MenuBarPressButtonStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+private struct MenuBarHeaderActionButton: View {
+    let systemImage: String
+    let label: String
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 26, height: 26)
+                .studioGlassSurface(
+                    cornerRadius: 13,
+                    tint: isHovered ? .accentColor : nil,
+                    interactive: true
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(MenuBarPressButtonStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct MenuBarToolTileButton: View {
+    let item: MenuBarToolTile
+    let pinned: Bool
+    let density: StudioDensity
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var cornerRadius: CGFloat {
+        density == .compact ? 11 : 13
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: density == .compact ? 8 : 9) {
+                Image(systemName: item.systemImage)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: density == .compact ? 26 : 28, height: density == .compact ? 26 : 28)
+                    .background(item.tint.gradient, in: .circle)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 3) {
+                        Text(item.title)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if pinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 8))
+                                .foregroundStyle(item.tint)
+                        }
+                    }
+                    Text(item.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, density == .compact ? 8 : 9)
+            .padding(.vertical, density == .compact ? 7 : 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: cornerRadius,
+                tint: isHovered || pinned ? item.tint : nil,
+                interactive: true
+            )
+            .overlay {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(item.tint.opacity(0.45), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(MenuBarPressButtonStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityLabel("\(item.title), \(item.subtitle)")
+    }
+}
+
+private struct MenuBarToggleTileButton: View {
+    let title: String
+    let subtitle: String
+    let statusBadge: String
+    let systemImage: String
+    let isOn: Bool
+    let tint: Color
+    let density: StudioDensity
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var cornerRadius: CGFloat {
+        density == .compact ? 11 : 13
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(isOn ? Color.white : Color.secondary)
+                    .frame(width: 26, height: 26)
+                    .background {
+                        if isOn {
+                            Circle().fill(tint.gradient)
+                        } else {
+                            Circle().fill(.quaternary)
+                        }
+                    }
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(statusBadge)
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(isOn ? tint : .secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            (isOn ? tint : Color.primary).opacity(reduceTransparency ? 0.18 : 0.11),
+                            in: Capsule()
+                        )
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, density == .compact ? 8 : 10)
+            .padding(.vertical, density == .compact ? 7 : 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: cornerRadius,
+                tint: isOn || isHovered ? tint : nil,
+                interactive: true
+            )
+            .overlay {
+                if isOn || isHovered {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(tint.opacity(isOn ? 0.42 : 0.28), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(MenuBarPressButtonStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityLabel("\(title), \(subtitle)")
+    }
 }
 
 /// The popover's drop target. Accepts dropped files and hands them off to the universal drop router.

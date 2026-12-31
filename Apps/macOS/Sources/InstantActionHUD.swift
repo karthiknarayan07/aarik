@@ -17,10 +17,12 @@ import UniformTypeIdentifiers
 final class InstantActionHUDController: NSObject, NSWindowDelegate {
     private static let panelSize = NSSize(width: 396, height: 336)
 
+    private let shell: MacShell
     private let model: InstantActionHUDModel
     private var panel: OverlayPanel?
 
     init(shell: MacShell) {
+        self.shell = shell
         self.model = InstantActionHUDModel(shell: shell)
         super.init()
     }
@@ -105,6 +107,7 @@ final class InstantActionHUDController: NSObject, NSWindowDelegate {
     private func makeHostingView() -> NSHostingView<InstantActionHUDHostView> {
         let hostingView = NSHostingView(
             rootView: InstantActionHUDHostView(
+                shell: shell,
                 model: model,
                 onDismiss: { [weak self] in self?.hide() },
                 onRefocus: { [weak self] in self?.refocusPanelIfVisible() }
@@ -1211,38 +1214,65 @@ final class InstantActionHUDModel {
 // MARK: - SwiftUI HUD Views
 
 private struct InstantActionHUDHostView: View {
+    let shell: MacShell
     @Bindable var model: InstantActionHUDModel
     let onDismiss: @MainActor () -> Void
     let onRefocus: @MainActor () -> Void
 
     @State private var isDropTargeted = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var density: StudioDensity { shell.density }
+
+    private var headerDetailSubtitle: String? {
+        guard model.completion == nil, !model.urls.isEmpty else { return nil }
+        if model.isAnalyzing {
+            return "Inspecting files…"
+        }
+        return model.partition.hasAnySupported ? model.partition.summaryText : "Ready for Clean ZIP"
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let showDropHighlight = isDropTargeted && !model.isRunning
 
         ZStack {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
                 headerRow
                 contentArea
             }
-            .padding(14)
+            .padding(density == .compact ? 12 : 14)
             .frame(width: 396, height: 336, alignment: .topLeading)
 
-            if isDropTargeted && !model.isRunning {
+            if showDropHighlight {
                 dropHighlightOverlay
             }
         }
-        .background(.regularMaterial, in: shape)
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(.primary.opacity(0.14), lineWidth: 1)
+        .studioGlassSurface(
+            cornerRadius: 18,
+            tint: showDropHighlight ? .accentColor : nil,
+            interactive: false
         )
+        .overlay {
+            if showDropHighlight {
+                shape.strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            }
+        }
+        .environment(\.studioDensity, shell.density)
+        .preferredColorScheme(shell.appearance.preferredColorScheme)
         .dropDestination(for: URL.self) { droppedURLs, _ in
             guard !model.isRunning, !droppedURLs.isEmpty else { return false }
             model.handleIncomingFiles(droppedURLs)
             return true
         } isTargeted: { targeted in
-            isDropTargeted = targeted
+            if reduceMotion {
+                isDropTargeted = targeted
+            } else {
+                withAnimation(.snappy(duration: 0.18)) {
+                    isDropTargeted = targeted
+                }
+            }
         }
         .onExitCommand {
             if model.isRunning {
@@ -1256,19 +1286,27 @@ private struct InstantActionHUDHostView: View {
     // MARK: - Header
 
     private var headerRow: some View {
-        HStack(spacing: 8) {
+        let badgeSize: CGFloat = density == .compact ? 24 : 26
+        return HStack(spacing: 8) {
             Image(systemName: model.headerSymbol)
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
+                .frame(width: badgeSize, height: badgeSize)
                 .background(model.headerTint.gradient, in: .circle)
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.headerTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let subtitle = model.headerSubtitle {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(model.headerTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !model.urls.isEmpty && model.completion == nil && !model.formattedTotalSize.isEmpty {
+                        monospacedPill(model.formattedTotalSize)
+                            .layoutPriority(1)
+                    }
+                }
+                if let subtitle = headerDetailSubtitle {
                     Text(subtitle)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -1279,16 +1317,12 @@ private struct InstantActionHUDHostView: View {
             Spacer(minLength: 4)
 
             if !model.urls.isEmpty && !model.isRunning && model.completion == nil {
-                Button(action: chooseFiles) {
-                    Image(systemName: "plus")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(.quaternary.opacity(0.7), in: .circle)
-                }
-                .buttonStyle(.plain)
-                .help("Add more files")
-                .accessibilityLabel("Add more files")
+                HUDHeaderIconButton(
+                    systemImage: "plus",
+                    label: "Add more files",
+                    reduceMotion: reduceMotion,
+                    action: chooseFiles
+                )
 
                 Button("Clear") {
                     model.reset()
@@ -1300,16 +1334,14 @@ private struct InstantActionHUDHostView: View {
             }
 
             if !model.isRunning {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(.quaternary.opacity(0.7), in: .circle)
-                }
-                .buttonStyle(.plain)
-                .help("Close Quick Actions")
-                .accessibilityLabel("Close Quick Actions")
+                HUDHeaderIconButton(
+                    systemImage: "xmark",
+                    label: "Close Quick Actions",
+                    iconSize: 10,
+                    iconWeight: .bold,
+                    reduceMotion: reduceMotion,
+                    action: onDismiss
+                )
             }
         }
     }
@@ -1330,9 +1362,9 @@ private struct InstantActionHUDHostView: View {
     }
 
     private var emptyDropView: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: density == .compact ? 8 : 10) {
             Spacer(minLength: 0)
-            VStack(spacing: 8) {
+            VStack(spacing: density == .compact ? 6 : 8) {
                 Image(systemName: isDropTargeted ? "plus.circle.fill" : "arrow.down.circle.fill")
                     .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
@@ -1352,14 +1384,18 @@ private struct InstantActionHUDHostView: View {
                 .padding(.top, 2)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 20)
+            .padding(.vertical, density == .compact ? 16 : 20)
             .frame(maxWidth: .infinity)
-            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            .studioGlassSurface(
+                cornerRadius: 14,
+                tint: isDropTargeted ? .accentColor : nil,
+                interactive: false
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(
-                        isDropTargeted ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10),
-                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                        isDropTargeted ? Color.accentColor.opacity(0.75) : Color.primary.opacity(0.10),
+                        style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [5, 4])
                     )
             )
             Spacer(minLength: 0)
@@ -1368,12 +1404,17 @@ private struct InstantActionHUDHostView: View {
     }
 
     private var runningView: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: density == .compact ? 10 : 12) {
             Spacer(minLength: 0)
-            VStack(spacing: 10) {
-                Text(model.activeActionTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+            VStack(spacing: density == .compact ? 8 : 10) {
+                HStack(spacing: 6) {
+                    Text(model.activeActionTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    if model.progress > 0 {
+                        monospacedPill("\(Int((model.progress * 100).rounded()))%", tint: .accentColor)
+                    }
+                }
 
                 if model.progress > 0 {
                     ProgressView(value: model.progress)
@@ -1399,65 +1440,93 @@ private struct InstantActionHUDHostView: View {
                 .controlSize(.small)
                 .padding(.top, 2)
             }
-            .padding(18)
+            .padding(density == .compact ? 14 : 18)
             .frame(maxWidth: .infinity)
-            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            .studioGlassSurface(cornerRadius: 14, tint: .accentColor, interactive: false)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func doneView(_ completion: HUDCompletion) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(.green)
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+            VStack(alignment: .leading, spacing: density == .compact ? 7 : 9) {
+                HStack(alignment: .center, spacing: 9) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.green.opacity(reduceTransparency ? 0.22 : 0.14))
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.green)
+                    }
+                    .frame(width: 30, height: 30)
+                    .accessibilityHidden(true)
+
                     VStack(alignment: .leading, spacing: 2) {
                         Text(completion.title)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        Text(completion.summaryText)
+                        Text(completionSubtitle(completion))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
-                    Spacer(minLength: 0)
+
+                    Spacer(minLength: 4)
+
+                    if completion.bytesSaved > 0 {
+                        let savedText = ByteFormat.string(completion.bytesSaved)
+                        monospacedPill("−\(savedText)", tint: .green)
+                            .accessibilityLabel("Saved \(savedText)")
+                            .layoutPriority(1)
+                    } else if completion.outputURLs.count > 1 {
+                        monospacedPill("\(completion.outputURLs.count) files", tint: .green)
+                            .layoutPriority(1)
+                    }
                 }
 
                 if let fileSummary = completion.primaryFileSummary {
                     HStack(spacing: 6) {
                         Image(systemName: "doc.fill")
-                            .font(.caption2)
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(.green)
+                            .accessibilityHidden(true)
                         Text(fileSummary)
-                            .font(.caption)
+                            .font(.caption.weight(.medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 4)
                         if let folder = completion.destinationFolderName {
                             Text(folder)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .font(.caption2.monospaced().weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Color.primary.opacity(reduceTransparency ? 0.10 : 0.06),
+                                    in: Capsule()
+                                )
                                 .lineLimit(1)
                         }
                     }
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(.green.opacity(0.10), in: .rect(cornerRadius: 8))
+                    .padding(.vertical, density == .compact ? 5 : 6)
+                    .background(
+                        Color.green.opacity(reduceTransparency ? 0.14 : 0.09),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.green.opacity(0.22), lineWidth: 0.75)
+                    }
                 }
             }
-            .padding(12)
+            .padding(density == .compact ? 10 : 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.green.opacity(0.32), lineWidth: 1)
-            )
+            .studioGlassSurface(cornerRadius: 14, tint: .green, interactive: false)
 
             if !completion.outputURLs.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: density == .compact ? 6 : 8) {
                     Button {
                         model.copyOutputsToPasteboard()
                     } label: {
@@ -1506,11 +1575,24 @@ private struct InstantActionHUDHostView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private func completionSubtitle(_ completion: HUDCompletion) -> String {
+        if let customSummary = completion.customSummary {
+            return customSummary
+        }
+        let count = completion.outputURLs.count
+        var base = count == 1 ? "Created 1 file" : "Created \(count) files"
+        if let note = completion.note, !note.isEmpty {
+            base += " · \(note)"
+        }
+        return base
+    }
+
     // MARK: - Contextual Action Surface
 
     private var actionsListView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+        let gridSpacing: CGFloat = density == .compact ? 6 : 7
+        return ScrollView {
+            VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
                 if let error = model.errorMessage {
                     errorBanner(error)
                 }
@@ -1522,30 +1604,16 @@ private struct InstantActionHUDHostView: View {
                 let chips = quickActionChips
                 if !chips.isEmpty {
                     let columns = [
-                        GridItem(.flexible(), spacing: 7),
-                        GridItem(.flexible(), spacing: 7),
+                        GridItem(.flexible(), spacing: gridSpacing),
+                        GridItem(.flexible(), spacing: gridSpacing),
                     ]
-                    LazyVGrid(columns: columns, spacing: 7) {
+                    LazyVGrid(columns: columns, spacing: gridSpacing) {
                         ForEach(chips) { chip in
-                            Button(action: chip.action) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: chip.systemImage)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(chip.tint)
-                                        .frame(width: 14)
-                                    Text(chip.title)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(.rect(cornerRadius: 9))
-                            }
-                            .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 9))
+                            HUDActionChipButton(
+                                chip: chip,
+                                density: density,
+                                reduceMotion: reduceMotion
+                            )
                         }
                     }
                 }
@@ -1557,7 +1625,7 @@ private struct InstantActionHUDHostView: View {
 
     private var imageConversionCard: some View {
         let isLosslessPNG = model.selectedImageFormat == .png
-        return VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: density == .compact ? 5 : 7) {
             HStack(spacing: 6) {
                 Text("Format")
                     .font(.caption2.weight(.semibold))
@@ -1606,9 +1674,9 @@ private struct InstantActionHUDHostView: View {
             .controlSize(.small)
             .padding(.top, 2)
         }
-        .padding(10)
+        .padding(density == .compact ? 8 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .studioGlassSurface(cornerRadius: 12, interactive: false)
     }
 
     private func pillButton(
@@ -1619,19 +1687,44 @@ private struct InstantActionHUDHostView: View {
     ) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption2.weight(.semibold))
+                .font(.caption2.monospacedDigit().weight(.semibold))
                 .lineLimit(1)
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.vertical, density == .compact ? 3 : 4)
                 .background(
-                    isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary.opacity(0.65)),
-                    in: .capsule
+                    isSelected
+                        ? AnyShapeStyle(Color.accentColor)
+                        : AnyShapeStyle(Color.primary.opacity(reduceTransparency ? 0.12 : 0.07)),
+                    in: Capsule()
                 )
+                .overlay {
+                    if !isSelected {
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.45 : 1)
+    }
+
+    private func monospacedPill(_ text: String, tint: Color? = nil) -> some View {
+        let foreground = tint ?? .secondary
+        let fillBase = tint ?? .primary
+        let fillOpacity: Double =
+            tint == nil ? (reduceTransparency ? 0.11 : 0.07) : (reduceTransparency ? 0.20 : 0.13)
+        let strokeOpacity: Double = tint == nil ? 0.14 : 0.28
+        return Text(text)
+            .font(.caption2.monospaced().weight(.semibold))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(fillBase.opacity(fillOpacity), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(fillBase.opacity(strokeOpacity), lineWidth: 0.75)
+            }
     }
 
     private var quickActionChips: [HUDActionChip] {
@@ -1755,23 +1848,36 @@ private struct InstantActionHUDHostView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss error")
         }
-        .padding(8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 10))
+        .padding(density == .compact ? 7 : 8)
+        .studioGlassSurface(cornerRadius: 10, tint: .orange, interactive: false)
     }
 
     private var dropHighlightOverlay: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.accentColor.opacity(0.08))
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return ZStack {
+            if !reduceTransparency {
+                RadialGradient(
+                    colors: [Color.accentColor.opacity(0.18), Color.accentColor.opacity(0.05)],
+                    center: .center,
+                    startRadius: 10,
+                    endRadius: 220
+                )
+                .clipShape(shape)
+            } else {
+                shape.fill(Color.accentColor.opacity(0.12))
+            }
             if !model.urls.isEmpty {
                 Label("Drop Files to Load", systemImage: "plus.circle.fill")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.accentColor, in: .capsule)
+                    .background(Color.accentColor, in: Capsule())
+                    .shadow(
+                        color: reduceTransparency ? .clear : Color.accentColor.opacity(0.32),
+                        radius: 8,
+                        y: 2
+                    )
             }
         }
         .padding(6)
@@ -1797,6 +1903,106 @@ private struct InstantActionHUDHostView: View {
                     hudModel.handleIncomingFiles(pickedURLs)
                 }
                 refocus()
+            }
+        }
+    }
+}
+
+private struct HUDPressButtonStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+private struct HUDHeaderIconButton: View {
+    let systemImage: String
+    let label: String
+    var iconSize: CGFloat = 11
+    var iconWeight: Font.Weight = .semibold
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: iconWeight))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 22, height: 22)
+                .studioGlassSurface(
+                    cornerRadius: 11,
+                    tint: isHovered ? .accentColor : nil,
+                    interactive: true
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(HUDPressButtonStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct HUDActionChipButton: View {
+    let chip: HUDActionChip
+    let density: StudioDensity
+    let reduceMotion: Bool
+
+    @State private var isHovered = false
+
+    private var cornerRadius: CGFloat { 12 }
+
+    var body: some View {
+        Button(action: chip.action) {
+            HStack(spacing: 6) {
+                Image(systemName: chip.systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(chip.tint)
+                    .frame(width: 14)
+                Text(chip.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, density == .compact ? 8 : 10)
+            .padding(.vertical, density == .compact ? 7 : 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: cornerRadius,
+                tint: chip.tint,
+                interactive: true
+            )
+            .overlay {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(chip.tint.opacity(0.48), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(HUDPressButtonStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
             }
         }
     }

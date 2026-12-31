@@ -484,6 +484,11 @@ private struct FloatingDropShelfView: View {
     let shell: MacShell
     @Bindable var state: FloatingDropShelfState
     @State private var isTargeted = false
+    @State private var isRecipeMenuHovered = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var density: StudioDensity { shell.density }
 
     private var fileCountText: String {
         let count = state.stagedURLs.count
@@ -650,35 +655,72 @@ private struct FloatingDropShelfView: View {
     }
 
     var body: some View {
+        let basketShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         ZStack {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
                 if state.stagedURLs.isEmpty {
                     emptyDropState
                 } else {
                     stagedBasketContent
                 }
             }
-            .padding(12)
-            .frame(minWidth: 288, maxWidth: .infinity, minHeight: 340, maxHeight: .infinity, alignment: .topLeading)
+            .padding(density == .compact ? 10 : 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .studioGlassSurface(
+                cornerRadius: 18,
+                tint: isTargeted ? .accentColor : nil,
+                interactive: false
+            )
+            .overlay {
+                if isTargeted {
+                    basketShape.strokeBorder(
+                        Color.accentColor,
+                        style: StrokeStyle(lineWidth: 2, dash: [7, 4])
+                    )
+                }
+            }
+            .shadow(
+                color: isTargeted && !reduceTransparency ? Color.accentColor.opacity(0.28) : .clear,
+                radius: 12,
+                y: 3
+            )
+            .scaleEffect(isTargeted && !reduceMotion ? 1.008 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.8), value: isTargeted)
 
             if isTargeted {
                 dropHighlightOverlay
             }
         }
-        .background(.ultraThinMaterial)
+        .padding(6)
+        .frame(minWidth: 288, maxWidth: .infinity, minHeight: 340, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            if reduceTransparency {
+                Color(nsColor: .windowBackgroundColor)
+            } else {
+                Rectangle().fill(.ultraThinMaterial)
+            }
+        }
+        .environment(\.studioDensity, shell.density)
+        .preferredColorScheme(shell.appearance.preferredColorScheme)
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
             state.append(urls: urls)
             return true
         } isTargeted: { targeted in
-            isTargeted = targeted
+            if reduceMotion {
+                isTargeted = targeted
+            } else {
+                withAnimation(.snappy(duration: 0.18)) {
+                    isTargeted = targeted
+                }
+            }
         }
     }
 
     private var emptyDropState: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: density == .compact ? 10 : 12) {
             Spacer(minLength: 0)
-            VStack(spacing: 10) {
+            VStack(spacing: density == .compact ? 8 : 10) {
                 Image(systemName: isTargeted ? "plus.circle.fill" : "tray.and.arrow.down.fill")
                     .font(.system(size: 32, weight: .medium))
                     .foregroundStyle(isTargeted ? Color.accentColor : Color.secondary)
@@ -697,14 +739,18 @@ private struct FloatingDropShelfView: View {
                 .padding(.top, 2)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 22)
+            .padding(.vertical, density == .compact ? 18 : 22)
             .frame(maxWidth: .infinity)
-            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            .studioGlassSurface(
+                cornerRadius: 14,
+                tint: isTargeted ? .accentColor : nil,
+                interactive: false
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(
-                        isTargeted ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10),
-                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                        isTargeted ? Color.accentColor.opacity(0.75) : Color.primary.opacity(0.10),
+                        style: StrokeStyle(lineWidth: isTargeted ? 1.5 : 1, dash: [5, 4])
                     )
             )
             if state.showsRecipeBanner {
@@ -716,7 +762,7 @@ private struct FloatingDropShelfView: View {
     }
 
     private var stagedBasketContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
             basketHeader
             stagedFileList
             recipeMenu
@@ -730,15 +776,22 @@ private struct FloatingDropShelfView: View {
     private var basketHeader: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Text(fileCountText)
                         .font(.headline)
                     if !state.formattedTotalSize.isEmpty {
-                        Text("·")
-                            .foregroundStyle(.tertiary)
                         Text(state.formattedTotalSize)
-                            .font(.subheadline.monospacedDigit())
+                            .font(.caption.monospaced().weight(.semibold))
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                Color.primary.opacity(reduceTransparency ? 0.10 : 0.06),
+                                in: Capsule()
+                            )
+                            .overlay {
+                                Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                            }
                     }
                 }
                 .lineLimit(1)
@@ -773,22 +826,28 @@ private struct FloatingDropShelfView: View {
 
     private var stagedFileList: some View {
         ScrollView {
-            LazyVStack(spacing: 3) {
+            LazyVStack(spacing: density == .compact ? 4 : 5) {
                 ForEach(state.items) { item in
                     HStack(spacing: 7) {
                         Image(systemName: item.category.symbolName)
-                            .font(.caption)
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(item.category.tint)
                             .frame(width: 15)
                         Text(item.displayName)
-                            .font(.caption)
+                            .font(.caption.weight(.medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 4)
                         if !item.formattedSize.isEmpty {
                             Text(item.formattedSize)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                .font(.caption2.monospaced().weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Color.primary.opacity(reduceTransparency ? 0.08 : 0.05),
+                                    in: Capsule()
+                                )
                         }
                         Button {
                             state.remove(id: item.id)
@@ -797,7 +856,7 @@ private struct FloatingDropShelfView: View {
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 16, height: 16)
-                                .background(.quaternary.opacity(0.6), in: .circle)
+                                .background(.quaternary.opacity(0.65), in: .circle)
                         }
                         .buttonStyle(.plain)
                         .disabled(state.isRunningRecipe)
@@ -805,18 +864,14 @@ private struct FloatingDropShelfView: View {
                         .accessibilityLabel("Remove \(item.displayName)")
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(.primary.opacity(0.035), in: .rect(cornerRadius: 7))
+                    .padding(.vertical, density == .compact ? 4 : 6)
+                    .studioGlassSurface(cornerRadius: 9, tint: item.category.tint, interactive: false)
                 }
             }
-            .padding(5)
+            .padding(density == .compact ? 5 : 6)
         }
-        .frame(minHeight: 54, maxHeight: 112)
-        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
-        )
+        .frame(minHeight: 54, maxHeight: 118)
+        .studioGlassSurface(cornerRadius: 12, interactive: false)
     }
 
     private var recipeMenu: some View {
@@ -851,20 +906,41 @@ private struct FloatingDropShelfView: View {
                     .foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 Text("\(recipes.count)")
-                    .font(.caption2.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .foregroundStyle(.purple)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.quaternary.opacity(0.7), in: .capsule)
+                    .background(
+                        Color.purple.opacity(reduceTransparency ? 0.20 : 0.14),
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule().strokeBorder(Color.purple.opacity(0.28), lineWidth: 0.75)
+                    }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, density == .compact ? 6 : 8)
             .frame(maxWidth: .infinity)
-            .contentShape(.rect(cornerRadius: 10))
+            .contentShape(Capsule())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
+        .studioGlassSurface(cornerRadius: 16, tint: .purple, interactive: true)
+        .overlay {
+            if isRecipeMenuHovered {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.purple.opacity(0.45), lineWidth: 1)
+            }
+        }
+        .onHover { hovering in
+            if reduceMotion {
+                isRecipeMenuHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isRecipeMenuHovered = hovering
+                }
+            }
+        }
         .disabled(state.isRunningRecipe || state.stagedURLs.isEmpty)
         .help("Run a workflow recipe directly in the shelf")
     }
@@ -879,6 +955,13 @@ private struct FloatingDropShelfView: View {
         } label: {
             Label(recipe.name, systemImage: recipe.steps.first?.systemImage ?? "flowchart")
         }
+    }
+
+    private var recipeBannerTint: Color? {
+        if !state.lastRecipeOutputs.isEmpty { return .green }
+        if state.recipeErrorMessage != nil { return .orange }
+        if state.isRunningRecipe { return .accentColor }
+        return nil
     }
 
     private var recipeStatusBanner: some View {
@@ -975,37 +1058,24 @@ private struct FloatingDropShelfView: View {
                 }
             }
         }
-        .padding(9)
+        .padding(density == .compact ? 8 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 10))
+        .studioGlassSurface(cornerRadius: 12, tint: recipeBannerTint, interactive: false)
     }
 
     private var contextualActionGrid: some View {
         let chips = contextualActions
-        let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+        let spacing: CGFloat = density == .compact ? 6 : 7
+        let columns = [GridItem(.flexible(), spacing: spacing), GridItem(.flexible(), spacing: spacing)]
 
         return ScrollView {
-            LazyVGrid(columns: columns, spacing: 6) {
+            LazyVGrid(columns: columns, spacing: spacing) {
                 ForEach(chips) { chip in
-                    Button(action: chip.action) {
-                        HStack(spacing: 6) {
-                            Image(systemName: chip.systemImage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(chip.tint)
-                                .frame(width: 14)
-                            Text(chip.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect(cornerRadius: 9))
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 9))
+                    ShelfActionPillButton(
+                        chip: chip,
+                        density: density,
+                        reduceMotion: reduceMotion
+                    )
                     .disabled(state.isRunningRecipe)
                 }
             }
@@ -1014,21 +1084,33 @@ private struct FloatingDropShelfView: View {
     }
 
     private var dropHighlightOverlay: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.accentColor.opacity(0.08))
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return ZStack {
+            if !reduceTransparency {
+                RadialGradient(
+                    colors: [Color.accentColor.opacity(0.18), Color.accentColor.opacity(0.05)],
+                    center: .center,
+                    startRadius: 10,
+                    endRadius: 220
+                )
+                .clipShape(shape)
+            } else {
+                shape.fill(Color.accentColor.opacity(0.12))
+            }
             if !state.stagedURLs.isEmpty {
                 Label("Drop to Add to Shelf", systemImage: "plus.circle.fill")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.accentColor, in: .capsule)
+                    .background(Color.accentColor, in: Capsule())
+                    .shadow(
+                        color: reduceTransparency ? .clear : Color.accentColor.opacity(0.32),
+                        radius: 8,
+                        y: 2
+                    )
             }
         }
-        .padding(6)
         .allowsHitTesting(false)
     }
 
@@ -1063,6 +1145,68 @@ private struct FloatingDropShelfView: View {
             guard response == .OK, !panel.urls.isEmpty else { return }
             let urls = panel.urls
             Task { @MainActor in state.append(urls: urls) }
+        }
+    }
+}
+
+private struct ShelfPillPressButtonStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+private struct ShelfActionPillButton: View {
+    let chip: ShelfActionChip
+    let density: StudioDensity
+    let reduceMotion: Bool
+
+    @State private var isHovered = false
+
+    private var cornerRadius: CGFloat { 15 }
+
+    var body: some View {
+        Button(action: chip.action) {
+            HStack(spacing: 6) {
+                Image(systemName: chip.systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(chip.tint)
+                    .frame(width: 14)
+                Text(chip.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, density == .compact ? 7 : 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: cornerRadius,
+                tint: isHovered ? chip.tint : nil,
+                interactive: true
+            )
+            .overlay {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(chip.tint.opacity(0.45), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(ShelfPillPressButtonStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
+            }
         }
     }
 }

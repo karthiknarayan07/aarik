@@ -31,6 +31,10 @@ struct CommandPaletteView: View {
     @State private var scrollViewportHeight: CGFloat = 0
     @State private var rowFrames: [String: CGRect] = [:]
     @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var density: StudioDensity { shell.density }
 
     private var entries: [CommandPaletteItem] {
         var list: [CommandPaletteItem] = []
@@ -259,6 +263,8 @@ struct CommandPaletteView: View {
     var body: some View {
         paletteContent
             .frame(width: 560, height: 440)
+            .environment(\.studioDensity, shell.density)
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
             .onAppear {
                 cachedRecipes = RecipeStore().allRecipes()
                 searchFocused = true
@@ -268,22 +274,7 @@ struct CommandPaletteView: View {
     private var paletteContent: some View {
         let items = filtered
         return VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Jump to any tool, action, or recipe…", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.title3)
-                    .focused($searchFocused)
-                    .onSubmit { runSelected(in: items) }
-                Button("Esc") { isPresented = false }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(14)
-
-            Divider()
+            searchInputBar(items: items)
 
             if items.isEmpty {
                 ContentUnavailableView.search(text: query)
@@ -291,44 +282,18 @@ struct CommandPaletteView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 2) {
+                        LazyVStack(spacing: density == .compact ? 2 : 4) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 let isSelected = index == selectedIndex
-                                Button {
+                                CommandPaletteRow(
+                                    item: item,
+                                    isSelected: isSelected,
+                                    density: density,
+                                    reduceMotion: reduceMotion,
+                                    reduceTransparency: reduceTransparency
+                                ) {
                                     execute(item)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: item.systemImage)
-                                            .font(.body.weight(.semibold))
-                                            .foregroundStyle(.white)
-                                            .frame(width: 28, height: 28)
-                                            .background(item.tint.gradient, in: .rect(cornerRadius: 7))
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(item.title)
-                                                .font(.callout.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                            Text(item.subtitle)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                        Text(item.category)
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(.quaternary.opacity(0.6), in: .capsule)
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .background(
-                                        isSelected ? Color.accentColor.opacity(0.16) : Color.clear,
-                                        in: .rect(cornerRadius: 8)
-                                    )
-                                    .contentShape(.rect)
                                 }
-                                .buttonStyle(.plain)
                                 .id(item.id)
                                 .onGeometryChange(for: CGRect.self) { geometry in
                                     geometry.frame(in: .named(commandPaletteScrollSpace))
@@ -340,7 +305,8 @@ struct CommandPaletteView: View {
                                 }
                             }
                         }
-                        .padding(8)
+                        .padding(.horizontal, density == .compact ? 10 : 12)
+                        .padding(.vertical, density == .compact ? 4 : 6)
                     }
                     .coordinateSpace(.named(commandPaletteScrollSpace))
                     .onGeometryChange(for: CGRect.self) { geometry in
@@ -358,6 +324,8 @@ struct CommandPaletteView: View {
                     }
                 }
             }
+
+            keyboardHintFooter(resultCount: items.count)
         }
         .onChange(of: query) { _, _ in selectedIndex = 0 }
         .onKeyPress(.downArrow) {
@@ -370,6 +338,101 @@ struct CommandPaletteView: View {
             selectedIndex = max(selectedIndex - 1, 0)
             return .handled
         }
+    }
+
+    private func searchInputBar(items: [CommandPaletteItem]) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(searchFocused ? Color.accentColor : Color.secondary)
+                .accessibilityHidden(true)
+
+            TextField("Jump to any tool, action, or recipe…", text: $query)
+                .textFieldStyle(.plain)
+                .font(density == .compact ? .body : .title3)
+                .focused($searchFocused)
+                .onSubmit { runSelected(in: items) }
+
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear search")
+            }
+
+            Button {
+                isPresented = false
+            } label: {
+                keycapBadge("esc")
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .help("Close (Esc)")
+            .accessibilityLabel("Close")
+        }
+        .padding(.horizontal, density == .compact ? 11 : 13)
+        .padding(.vertical, density == .compact ? 9 : 11)
+        .studioGlassSurface(
+            cornerRadius: density == .compact ? 11 : 13,
+            tint: searchFocused ? .accentColor : nil,
+            interactive: false
+        )
+        .padding(.horizontal, density == .compact ? 10 : 12)
+        .padding(.top, density == .compact ? 10 : 12)
+        .padding(.bottom, density == .compact ? 6 : 8)
+    }
+
+    private func keyboardHintFooter(resultCount: Int) -> some View {
+        HStack(spacing: density == .compact ? 10 : 14) {
+            keycapHint(keys: "↑↓", label: "Navigate")
+            keycapHint(keys: "↵", label: "Open")
+            keycapHint(keys: "esc", label: "Close")
+            Spacer(minLength: 4)
+            Text(resultCount == 1 ? "1 result" : "\(resultCount) results")
+                .font(.caption2.monospacedDigit().weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, density == .compact ? 10 : 12)
+        .padding(.vertical, density == .compact ? 6 : 8)
+        .studioGlassSurface(cornerRadius: density == .compact ? 10 : 12, interactive: false)
+        .padding(.horizontal, density == .compact ? 10 : 12)
+        .padding(.top, density == .compact ? 4 : 6)
+        .padding(.bottom, density == .compact ? 8 : 10)
+    }
+
+    private func keycapHint(keys: String, label: String) -> some View {
+        HStack(spacing: 5) {
+            keycapBadge(keys)
+            Text(label)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func keycapBadge(_ keys: String) -> some View {
+        Text(keys)
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                Color.primary.opacity(reduceTransparency ? 0.14 : 0.08),
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(reduceTransparency ? 0.28 : 0.16),
+                        lineWidth: 0.75
+                    )
+            }
     }
 
     private func scrollRowIntoViewIfNeeded(proxy: ScrollViewProxy, itemID: String, movingDown: Bool) {
@@ -397,5 +460,97 @@ struct CommandPaletteView: View {
             shell.queryMemory.record(query: trimmed, id: item.id)
         }
         item.run()
+    }
+}
+
+private struct CommandPaletteRow: View {
+    let item: CommandPaletteItem
+    let isSelected: Bool
+    let density: StudioDensity
+    let reduceMotion: Bool
+    let reduceTransparency: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var rowCornerRadius: CGFloat {
+        density == .compact ? 9 : 11
+    }
+
+    private var iconSize: CGFloat {
+        density == .compact ? 26 : 28
+    }
+
+    var body: some View {
+        let rowShape = RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: density == .compact ? 10 : 12) {
+                Image(systemName: item.systemImage)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: iconSize, height: iconSize)
+                    .background(
+                        item.tint.gradient,
+                        in: RoundedRectangle(cornerRadius: density == .compact ? 7 : 8, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(item.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Text(item.category)
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .foregroundStyle(isSelected ? item.tint : .secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .studioGlassSurface(
+                        cornerRadius: 8,
+                        tint: isSelected ? item.tint : nil,
+                        interactive: false
+                    )
+            }
+            .padding(.horizontal, density == .compact ? 9 : 11)
+            .padding(.vertical, density == .compact ? 5 : 7)
+            .background {
+                if isSelected {
+                    Color.clear
+                        .studioGlassSurface(
+                            cornerRadius: rowCornerRadius,
+                            tint: item.tint,
+                            interactive: true
+                        )
+                        .overlay {
+                            rowShape.strokeBorder(
+                                item.tint.opacity(reduceTransparency ? 0.50 : 0.36),
+                                lineWidth: 1
+                            )
+                        }
+                } else if isHovered {
+                    rowShape.fill(Color.primary.opacity(reduceTransparency ? 0.09 : 0.05))
+                }
+            }
+            .contentShape(rowShape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
