@@ -7,7 +7,7 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Main workspace view for Duplicates & Bursts, Large & Clutter scanning, and Photos Audit.
+/// Main workspace view for Duplicates & Bursts, Storage Audit & Clutter, and Photos Audit.
 public struct CleanerActionView: View {
     private let workspace: CleanerWorkspace
     private let action: CleanerAction
@@ -51,6 +51,9 @@ private struct CleanerActionContent: View {
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
             model.addLocations(urls)
+            if model.action == .clutter {
+                model.startScan()
+            }
             return true
         } isTargeted: {
             isTargeted = $0
@@ -254,6 +257,15 @@ private struct CleanerActionContent: View {
     }
 
     @ViewBuilder private var clutterResultsSection: some View {
+        if let breakdown = model.storageBreakdown {
+            StorageBreakdownSections(
+                report: breakdown,
+                selectedCategory: $model.selectedBreakdownCategory,
+                markedForTrashIDs: model.markedForTrashIDs,
+                onToggleMark: { model.toggleTrashMark(itemID: $0) },
+                onPreview: { previewURL = $0 })
+        }
+
         if !model.clutterItems.isEmpty {
             Section("Clutter Findings (\(model.clutterItems.count))") {
                 ForEach(model.clutterItems) { item in
@@ -307,12 +319,22 @@ private struct CleanerActionContent: View {
                 }
             }
         } else if model.hasCompletedScan && !model.isWorking {
-            Section {
-                ContentUnavailableView(
-                    "No Clutter Found",
-                    systemImage: "checkmark.circle",
-                    description: Text("No large files, screenshots, or screen recordings matched your filters.")
-                )
+            if let breakdown = model.storageBreakdown, breakdown.totalFileCount > 0 {
+                Section("Clutter Findings") {
+                    Label(
+                        "No oversized clutter, screenshots, or screen recordings matched your filters.",
+                        systemImage: "checkmark.circle"
+                    )
+                    .foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    ContentUnavailableView(
+                        "No Clutter Found",
+                        systemImage: "checkmark.circle",
+                        description: Text("No large files, screenshots, or screen recordings matched your filters.")
+                    )
+                }
             }
         }
     }

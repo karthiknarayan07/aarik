@@ -117,7 +117,7 @@ struct CleanerActionRow: View {
         }
 
         public var body: some View {
-            if let page, let action = CleanerAction(rawValue: page) {
+            if let page, let action = CleanerAction.from(page: page) {
                 CleanerActionView(workspace: workspace, action: action)
             } else {
                 CleanerOverviewView(
@@ -140,7 +140,7 @@ struct CleanerActionRow: View {
         }
         public var tool: any Tool { CleanerTool() }
         @ViewBuilder public func destination(page: String?) -> some View {
-            if let page, let action = CleanerAction(rawValue: page) {
+            if let page, let action = CleanerAction.from(page: page) {
                 CleanerActionView(workspace: workspace, action: action)
             } else {
                 CleanerOverviewView()

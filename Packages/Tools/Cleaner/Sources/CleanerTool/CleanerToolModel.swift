@@ -71,11 +71,13 @@ final class CleanerToolModel {
     private(set) var clusters: [DuplicateCluster] = []
     private(set) var markedForTrashIDs: Set<String> = []
 
-    // Clutter state
+    // Clutter & Storage Audit state
     var minLargeFileThreshold: ClutterSizeThreshold = .mb25
     var includeScreenshots = true
     var includeScreenRecordings = true
     private(set) var clutterItems: [ClutterItem] = []
+    private(set) var storageBreakdown: StorageBreakdownReport?
+    var selectedBreakdownCategory: StorageCategory?
 
     // Photos Audit state
     private(set) var photosReport: PhotosHygieneReport?
@@ -116,6 +118,10 @@ final class CleanerToolModel {
         guard !isWorking else { return }
         targetURLs.remove(atOffsets: offsets)
         hasCompletedScan = false
+        if targetURLs.isEmpty {
+            storageBreakdown = nil
+            selectedBreakdownCategory = nil
+        }
     }
 
     func cancelWork() {
@@ -130,6 +136,8 @@ final class CleanerToolModel {
         targetURLs = []
         clusters = []
         clutterItems = []
+        storageBreakdown = nil
+        selectedBreakdownCategory = nil
         photosReport = nil
         markedPhotoIDs = []
         photosAuthorizationNeeded = false
@@ -205,15 +213,19 @@ final class CleanerToolModel {
                     }
                 }
                 do {
-                    let found = try await FolderClutterScanner.scan(
+                    async let clutterTask = FolderClutterScanner.scan(
                         urls: roots,
                         minLargeFileBytes: threshold,
                         includeScreenshots: screenshots,
                         includeScreenRecordings: recordings)
+                    async let breakdownTask = StorageBreakdownAnalyzer.analyze(urls: roots)
+                    let (found, report) = try await (clutterTask, breakdownTask)
                     try Task.checkCancellation()
                     await MainActor.run {
                         guard let self else { return }
                         self.clutterItems = found
+                        self.storageBreakdown = report
+                        self.selectedBreakdownCategory = nil
                         self.markedForTrashIDs = []
                         self.hasCompletedScan = true
                         self.isWorking = false
@@ -349,12 +361,38 @@ final class CleanerToolModel {
         markedForTrashIDs.insert(itemID)
     }
 
+    private var markedClutterAndBreakdownEntries: [(id: String, url: URL, byteSize: Int64)] {
+        var seen = Set<String>()
+        var result: [(id: String, url: URL, byteSize: Int64)] = []
+        if let breakdown = storageBreakdown {
+            for entry in breakdown.largestFiles where markedForTrashIDs.contains(entry.id) {
+                if seen.insert(entry.id).inserted {
+                    result.append((entry.id, entry.url, entry.byteSize))
+                }
+            }
+            for category in StorageCategory.allCases {
+                let entries = breakdown.categoryLargestEntries[category] ?? []
+                for entry in entries where markedForTrashIDs.contains(entry.id) {
+                    if seen.insert(entry.id).inserted {
+                        result.append((entry.id, entry.url, entry.byteSize))
+                    }
+                }
+            }
+        }
+        for item in clutterItems where markedForTrashIDs.contains(item.id) {
+            if seen.insert(item.id).inserted {
+                result.append((item.id, item.url, item.fileSize))
+            }
+        }
+        return result
+    }
+
     var markedURLs: [URL] {
         switch action {
         case .duplicates:
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.map(\.url)
         case .clutter:
-            clutterItems.filter { markedForTrashIDs.contains($0.id) }.map(\.url)
+            markedClutterAndBreakdownEntries.map(\.url)
         case .photosAudit:
             []
         }
@@ -365,7 +403,7 @@ final class CleanerToolModel {
         case .duplicates:
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
         case .clutter:
-            clutterItems.filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
+            markedClutterAndBreakdownEntries.reduce(0) { $0 + $1.byteSize }
         case .photosAudit:
             0
         }
@@ -376,6 +414,7 @@ final class CleanerToolModel {
     func moveMarkedToTrash() {
         let urls = markedURLs
         guard !isWorking, !urls.isEmpty else { return }
+        let removedAuditEntries = action == .clutter ? markedClutterAndBreakdownEntries : []
         error = nil
         workingLabel = "Moving to Trash…"
         isWorking = true
@@ -406,6 +445,9 @@ final class CleanerToolModel {
                             id: cluster.id, kind: cluster.kind, items: kept, recommendedKeepID: keeperID)
                     }
                     self.clutterItems.removeAll { removedPaths.contains($0.id) }
+                    if !removedAuditEntries.isEmpty {
+                        self.storageBreakdown = self.storageBreakdown?.removing(entries: removedAuditEntries)
+                    }
                     self.isWorking = false
                 }
             } catch is CancellationError {

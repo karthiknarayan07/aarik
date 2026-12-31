@@ -25,12 +25,26 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
     case clutter
     case photosAudit
 
+    /// Alias for `.clutter` (Storage Audit) used by launchpad and storage-audit callers.
+    public static var storageAudit: CleanerAction { .clutter }
+
+    /// Resolves a route page identifier, supporting both raw values and the `"storageAudit"` alias.
+    public static func from(page: String) -> CleanerAction? {
+        if let action = CleanerAction(rawValue: page) {
+            return action
+        }
+        if page == "storageAudit" {
+            return .clutter
+        }
+        return nil
+    }
+
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .duplicates: "Duplicates & Bursts"
-        case .clutter: "Large & Clutter"
+        case .clutter: "Storage Audit"
         case .photosAudit: "Photos Library Audit"
         }
     }
@@ -69,7 +83,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
     public var summary: String {
         switch self {
         case .duplicates: "Find exact copies and visually similar burst shots, keeping the sharpest high-res pick"
-        case .clutter: "Spot large files, old screen recordings, and forgotten screenshots"
+        case .clutter: "Visualize folder space by file type, spot biggest subfolders, and clear large clutter"
         case .photosAudit: "Audit 4K videos, Live Photo video bloat, and RAW photos without downloading from iCloud"
         }
     }
