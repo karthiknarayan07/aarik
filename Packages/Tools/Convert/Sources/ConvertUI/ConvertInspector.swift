@@ -36,39 +36,59 @@ public struct ConvertInspector: View {
 
     private var control: PresetControl { PresetControl(shared: preset, isCustom: advanced.isEnabled) }
 
-    /// The selection's choice. Mixed is a real option, so the picker always has a selection; picking it, or any
-    /// preset while custom settings are on, changes nothing.
-    private var presetChoice: Binding<PresetControl.Choice> {
+    /// Single video pill selection; nil while custom settings are on.
+    private func singlePillSelection(for single: InspectorSource) -> Binding<Preset?> {
         Binding {
-            control.selection
-        } set: { choice in
-            if let chosen = control.preset(choosing: choice) { preset = chosen }
+            advanced.isEnabled ? nil : single.preset
+        } set: { chosen in
+            guard let chosen, let resolved = control.preset(choosing: .preset(chosen)) else { return }
+            preset = resolved
         }
     }
 
-    /// The one video's preset row.
-    private func rowChoice(for single: InspectorSource) -> Binding<Preset> {
+    /// Multi-video pill selection; nil when mixed or while custom settings are on.
+    private var multiPillSelection: Binding<Preset?> {
         Binding {
-            single.preset
+            control.isEnabled ? control.shared : nil
         } set: { chosen in
-            presetChoice.wrappedValue = .preset(chosen)
+            guard let chosen, let resolved = control.preset(choosing: .preset(chosen)) else { return }
+            preset = resolved
         }
     }
 
     public var body: some View {
         Section("Quality") {
             if let single {
-                PresetEstimateRows(
-                    byteSize: single.byteSize, inventory: single.inventory, selection: rowChoice(for: single),
-                    isCustom: advanced.isEnabled)
+                let estimates = SavingsCalculator.estimates(byteSize: single.byteSize, inventory: single.inventory)
+                QuickPresetPillsView(
+                    selection: singlePillSelection(for: single),
+                    isDisabled: advanced.isEnabled,
+                    help: control.help,
+                    subtitle: { preset in
+                        estimates.first(where: { $0.preset == preset })
+                            .map(PresetQuickHint.subtitle(for:)) ?? preset.quickSubtitle
+                    }
+                )
+                LabeledContent("Original", value: ByteFormat.string(single.byteSize))
+                    .monospacedDigit()
+                if !advanced.isEnabled,
+                    let active = estimates.first(where: { $0.preset == single.preset })
+                {
+                    let option = PresetOption(estimate: active, inventory: single.inventory)
+                    LabeledContent(option.name, value: option.detail)
+                        .monospacedDigit()
+                }
             } else {
                 SelectionTotals(sources: sources, custom: advanced.spec)
-                PresetPicker(
-                    "Quality preset for the selected videos", selection: presetChoice, options: control.options,
-                    label: PresetControl.label
+                QuickPresetPillsView(
+                    selection: multiPillSelection,
+                    isDisabled: !control.isEnabled,
+                    help: control.help,
+                    showsMixedHint: control.shared == nil && control.isEnabled,
+                    subtitle: { preset in
+                        PresetQuickHint.bulkSubtitle(for: preset, sources: sources)
+                    }
                 )
-                .disabled(!control.isEnabled)
-                .help(control.help)
             }
         }
         Section {

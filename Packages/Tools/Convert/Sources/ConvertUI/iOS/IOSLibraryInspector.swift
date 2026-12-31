@@ -95,6 +95,32 @@
             }
         }
 
+        private var iosQuickPresetBinding: Binding<Preset?> {
+            Binding {
+                optionsBinding.wrappedValue.matchingQuickPreset
+            } set: { chosen in
+                guard let chosen else { return }
+                var updated = optionsBinding.wrappedValue
+                updated.apply(quickPreset: chosen)
+                optionsBinding.wrappedValue = updated
+                model.preset = chosen
+            }
+        }
+
+        private func iosQuickPresetSubtitle(
+            for preset: Preset, single: VideoItem?, videoSources: [InspectorSource]
+        ) -> String {
+            var candidate = optionsBinding.wrappedValue
+            candidate.apply(quickPreset: preset)
+            if let single, single.isVideo {
+                let source = single.savingsSource
+                let decision = SavingsCalculator.decision(
+                    byteSize: source.byteSize, inventory: source.inventory, preset: preset, custom: candidate.spec)
+                return PresetQuickHint.subtitle(for: preset, decision: decision, byteSize: source.byteSize)
+            }
+            return PresetQuickHint.bulkSubtitle(for: preset, sources: videoSources, custom: candidate.spec)
+        }
+
         @ViewBuilder private var content: some View {
             let items = selectedItems
             if items.isEmpty {
@@ -180,6 +206,14 @@
                                 : model.effectiveFileDestination != .replace)
                     }
                     if !videos.isEmpty, model.videoActionOptions.mode == .convert {
+                        Section(isMixed ? "Video Preset" : "Quick Preset") {
+                            QuickPresetPillsView(
+                                selection: iosQuickPresetBinding,
+                                subtitle: { preset in
+                                    iosQuickPresetSubtitle(for: preset, single: single, videoSources: videoSources)
+                                }
+                            )
+                        }
                         Section("Share-Ready Size") {
                             ShareTargetPicker(options: optionsBinding)
                         }

@@ -57,6 +57,10 @@
         }
 
         var body: some View {
+            Section("Format & Quality") {
+                QuickImageFormatBar(options: $options, sourceUTI: sourceUTI)
+            }
+
             Section("Image Resolution") {
                 ForEach(ImageAdvancedOptions.Resolution.primaryCases) { option in
                     let est = resolutionEstimates?.first { $0.option == option }
@@ -95,35 +99,8 @@
 
             Section {
                 DisclosureGroup("More Options", isExpanded: $showsMoreOptions) {
-                    Picker("Output Format", selection: $options.format) {
-                        ForEach(ImageOutputFormat.allCases.filter(\.isEncodingSupported)) { fmt in
-                            Text(fmt.title).tag(fmt)
-                        }
-                    }
-
                     if effectiveFormat.supportsLossless {
                         Toggle("Lossless Compression", isOn: $options.isLossless)
-                    }
-
-                    if !options.isLossless && effectiveFormat != .png && effectiveFormat != .tiff {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Quality")
-                                Spacer()
-                                Text(
-                                    "\(ImageAdvancedOptions.qualityTier(percent: options.qualityPercent).title) · \(Int(options.qualityPercent.rounded()))%"
-                                )
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            }
-                            Slider(
-                                value: $options.qualityPercent,
-                                in: ImageAdvancedOptions
-                                    .minimumQualityPercent...ImageAdvancedOptions
-                                    .maximumQualityPercent,
-                                step: 5
-                            )
-                        }
                     }
 
                     Toggle("Custom Max Dimensions", isOn: customEnabled)

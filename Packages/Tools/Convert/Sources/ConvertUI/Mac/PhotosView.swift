@@ -315,11 +315,16 @@
         @Bindable var model: ConvertModel
         @State private var isChoosingFolder = false
 
+        private var presetControl: PresetControl {
+            PresetControl(shared: model.photoSelectionPreset, isCustom: model.advanced.isEnabled)
+        }
+
         private var preset: Binding<Preset?> {
             Binding {
-                model.photoSelectionPreset
-            } set: {
-                model.photoSelectionPreset = $0
+                presetControl.isEnabled ? model.photoSelectionPreset : nil
+            } set: { chosen in
+                guard presetControl.isEnabled, let chosen else { return }
+                model.photoSelectionPreset = chosen
             }
         }
 
@@ -377,11 +382,12 @@
                     }
                     if !videos.isEmpty, model.videoActionOptions.mode == .convert {
                         Section {
-                            Picker("Quality preset for the selected videos", selection: preset) {
-                                if preset.wrappedValue == nil { Text("Mixed").tag(Preset?.none) }
-                                ForEach(Preset.allCases, id: \.self) { Text($0.displayName).tag(Preset?.some($0)) }
-                            }
-                            .labelsHidden()
+                            QuickPresetPillsView(
+                                selection: preset,
+                                isDisabled: !presetControl.isEnabled,
+                                help: presetControl.help,
+                                showsMixedHint: presetControl.shared == nil && presetControl.isEnabled
+                            )
                         } header: {
                             Text(images.isEmpty ? "Quality" : "Video Quality")
                         } footer: {
