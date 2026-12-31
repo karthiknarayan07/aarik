@@ -75,6 +75,11 @@ private struct MainWindowContent: View {
                 shell.isShowingRecipesStudio = false
             }
         }
+        .sheet(isPresented: $shell.isShowingShortcutsSheet) {
+            KeyboardShortcutsView(shell: shell) {
+                shell.isShowingShortcutsSheet = false
+            }
+        }
     }
 }
 

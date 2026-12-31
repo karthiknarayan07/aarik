@@ -48,6 +48,8 @@ final class MacShell {
     var isShowingCommandPalette = false
     /// Whether the visual Workflow Recipes Studio sheet is presented in the main window.
     var isShowingRecipesStudio = false
+    /// Whether the keyboard shortcuts cheat sheet (`⌘/`) is presented in the main window.
+    var isShowingShortcutsSheet = false
     /// Whether the floating always-on-top drop shelf is currently visible.
     var isDropShelfVisible = false
     /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
@@ -197,6 +199,11 @@ final class MacShell {
     func openRecipesStudio() {
         showMainWindow()
         isShowingRecipesStudio = true
+    }
+
+    func openKeyboardShortcuts() {
+        showMainWindow()
+        isShowingShortcutsSheet = true
     }
 
     private func recordCompletedJobs(_ jobs: [Job]) {

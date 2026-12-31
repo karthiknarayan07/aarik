@@ -387,11 +387,12 @@ struct MacHomeHeaderView: View {
             LaunchpadTile(
                 toolID: DocumentTool().id,
                 title: "PDF",
-                subtitle: "Compress, Merge & OCR",
+                subtitle: "Organize, Compress & Compare",
                 systemImage: DocumentTool().systemImage,
                 tint: .orange,
                 quickPages: [
                     ("Organize Pages", PDFAction.organize.id),
+                    ("Compare PDFs", PDFAction.compare.id),
                     ("Compress PDF", PDFAction.compress.id),
                     ("Merge PDFs", PDFAction.merge.id),
                     ("OCR PDF", PDFAction.ocr.id),
@@ -411,33 +412,36 @@ struct MacHomeHeaderView: View {
             LaunchpadTile(
                 toolID: MetadataTool().id,
                 title: "Privacy",
-                subtitle: "Scrub & Batch Rename",
+                subtitle: "Audit, Scrub & Rename",
                 systemImage: MetadataTool().systemImage,
                 tint: .green,
                 quickPages: [
                     ("Scrub Metadata", MetadataAction.scrub.id),
+                    ("Inspect & Audit", MetadataAction.inspect.id),
                     ("Batch Rename", MetadataAction.rename.id),
                 ]
             ),
             LaunchpadTile(
                 toolID: CleanerTool().id,
                 title: "Cleaner",
-                subtitle: "Duplicates & Audit",
+                subtitle: "Space, Diff & Duplicates",
                 systemImage: CleanerTool().systemImage,
                 tint: .pink,
                 quickPages: [
-                    ("Find Duplicates", CleanerAction.duplicates.id),
                     ("Storage Audit", CleanerAction.storageAudit.id),
+                    ("Compare Folders", CleanerAction.folderDiff.id),
+                    ("Find Duplicates", CleanerAction.duplicates.id),
                 ]
             ),
             LaunchpadTile(
                 toolID: FileLabTool().id,
                 title: "File Lab",
-                subtitle: "Image Studio, ZIP, QR & Dev",
+                subtitle: "Image Studio, Resize & Dev",
                 systemImage: FileLabTool().systemImage,
                 tint: .indigo,
                 quickPages: [
                     ("Screenshot & Image Studio", FileLabAction.imageStudio.id),
+                    ("Batch Resize & Crop", FileLabAction.batchResize.id),
                     ("Text & Dev Utils", FileLabAction.devUtils.id),
                     ("Clean Archive", FileLabAction.archive.id),
                     ("QR & Barcodes", FileLabAction.qrStudio.id),

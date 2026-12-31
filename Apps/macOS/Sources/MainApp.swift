@@ -63,6 +63,10 @@ private struct ViewCommands: Commands {
                 shell.toggleInstantHUD()
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
+            Button("Keyboard Shortcuts…") {
+                shell.openKeyboardShortcuts()
+            }
+            .keyboardShortcut("/", modifiers: .command)
         }
     }
 }

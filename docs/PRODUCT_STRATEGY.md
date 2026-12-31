@@ -55,6 +55,10 @@ Instead of competing as "just an iPhone 4K video shrinker with 5 PDF buttons", A
 - **MacWhisper** (local `SpeechAnalyzer` transcription & subtitles)
 - **ExifCleaner + NameChanger + Hazel-lite** (privacy scrubbing, date repair, smart batch rename, watched-folder recipes)
 
+### 2.4 Non-Goals & Tool Boundaries (Complementing Vorssaint)
+- **Do not duplicate Vorssaint:** The primary user already uses **Vorssaint**, so do **not** invest in building new tools or utilities that replicate what Vorssaint already does well (including standalone audio tooling or overlapping single-purpose utilities).
+- **Focus on complementary strengths:** Prioritize workflows where Aarik adds distinct native Apple-ecosystem value — deep **Apple Photos & iCloud-safe** 4K video/image shrinking with verified metadata preservation, unified **Mac + iPhone/iPad** parity (iOS Share Extension, Live Activities, Control Center, Photos Audit), **zero-friction UX simplification** (Control Center hub, floating HUDs, Drop Shelf, Global Quick Launcher), multi-step **Workflow Recipes**, **Autopilot** watched folders, and **offline privacy/PDF/storage** workflows built on Aarik's `STABILITY.md` guarantees.
+
 ---
 
 ## 3. Product Architecture: Turning Aarik into a Large, Cohesive Platform

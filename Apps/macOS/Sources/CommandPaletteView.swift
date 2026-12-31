@@ -134,6 +134,15 @@ struct CommandPaletteView: View {
                 isPresented = false
                 shell.openSettings()
             })
+        list.append(
+            CommandPaletteItem(
+                id: "app.shortcuts", category: "App", title: "Keyboard Shortcuts…",
+                subtitle: "View all global and window shortcuts (⌘/)",
+                systemImage: "keyboard", tint: .gray
+            ) {
+                isPresented = false
+                shell.openKeyboardShortcuts()
+            })
 
         // Individual Workflow Recipes searchable directly by name
         for recipe in cachedRecipes {
