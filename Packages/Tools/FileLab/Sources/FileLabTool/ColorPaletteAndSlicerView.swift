@@ -368,6 +368,7 @@ public final class ColorPaletteAndSlicerModel {
 
 public struct ColorPaletteAndSlicerView: View {
     @Bindable private var model: ColorPaletteAndSlicerModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
     @State private var isImportingImage = false
@@ -551,6 +552,7 @@ public struct ColorPaletteAndSlicerView: View {
                             ColorPaletteAndSlicerModel.tintColor.opacity(0.14),
                             in: .rect(cornerRadius: 8)
                         )
+                        .accessibilityHidden(true)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -640,6 +642,9 @@ public struct ColorPaletteAndSlicerView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    #if os(macOS)
+                        .help("Swap foreground and background swatches")
+                    #endif
                 }
             }
 
@@ -777,6 +782,7 @@ public struct ColorPaletteAndSlicerView: View {
                     Image(systemName: "photo")
                         .font(.title3)
                         .foregroundStyle(ColorPaletteAndSlicerModel.tintColor)
+                        .accessibilityHidden(true)
                 }
             }
             .frame(height: 98)
@@ -885,6 +891,10 @@ public struct ColorPaletteAndSlicerView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .keyboardShortcut(.return, modifiers: .command)
+            #if os(macOS)
+                .help("Copy design tokens (⌘↩)")
+            #endif
             .disabled(model.swatches.isEmpty || model.isWorking)
         }
     }
@@ -926,6 +936,10 @@ public struct ColorPaletteAndSlicerView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .keyboardShortcut(.return, modifiers: .command)
+            #if os(macOS)
+                .help("Slice and export assets (⌘↩)")
+            #endif
             .disabled(!model.canSlice)
         }
     }
@@ -946,20 +960,25 @@ public struct ColorPaletteAndSlicerView: View {
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "xmark.octagon.fill")
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                model.error = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
             .accessibilityLabel("Dismiss error")
         }
         .padding(.horizontal, density.cardPadding)
@@ -1019,7 +1038,12 @@ public struct ColorPaletteAndSlicerView: View {
                             .font(.caption2.bold().monospaced())
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(
+                                reduceTransparency
+                                    ? AnyShapeStyle(BackgroundStyle())
+                                    : AnyShapeStyle(Material.ultraThinMaterial),
+                                in: Capsule()
+                            )
                             .padding(5)
                     }
                 }
@@ -1069,6 +1093,9 @@ public struct ColorPaletteAndSlicerView: View {
                 )
         }
         .buttonStyle(.plain)
+        #if os(macOS)
+            .help("Copy \(label) (\(value))")
+        #endif
         .accessibilityLabel("Copy \(label) \(value)")
     }
 
@@ -1116,6 +1143,11 @@ public struct ColorPaletteAndSlicerView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        #if os(macOS)
+                            .help("Use \(swatch.hexString) as \(title.lowercased())")
+                        #endif
+                        .accessibilityLabel("\(title) \(swatch.hexString)")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
                 .padding(.vertical, 2)
@@ -1127,11 +1159,12 @@ public struct ColorPaletteAndSlicerView: View {
         HStack(spacing: 6) {
             Image(systemName: passes ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .foregroundStyle(passes ? Color.green : Color.red)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.caption.weight(.semibold))
                 Text("\(passes ? "Pass" : "Fail") · \(threshold)")
-                    .font(.caption2)
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -1142,6 +1175,7 @@ public struct ColorPaletteAndSlicerView: View {
             (passes ? Color.green : Color.red).opacity(0.10),
             in: .rect(cornerRadius: 8)
         )
+        .accessibilityElement(children: .combine)
     }
 
     private func swatchColor(_ swatch: ExtractedColorSwatch) -> Color {

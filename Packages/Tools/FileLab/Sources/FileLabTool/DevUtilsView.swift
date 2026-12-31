@@ -72,7 +72,7 @@ public final class DevUtilsModel {
     public var urlSafeBase64 = false
     public var lowercaseUUID = false
     public var uuidCount = 1
-    public private(set) var error: String?
+    public var error: String?
     public private(set) var isWorking = false
 
     @ObservationIgnored private var currentTask: Task<Void, Never>?
@@ -116,6 +116,12 @@ public final class DevUtilsModel {
         isWorking = false
         inputText = ""
         clearOutputs()
+    }
+
+    public func cancelWork() {
+        currentTask?.cancel()
+        currentTask = nil
+        isWorking = false
     }
 
     public func formatJSON(pretty: Bool) {
@@ -286,6 +292,7 @@ public struct DevUtilsActionView: View {
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
     @State private var copiedKey: String?
+    @FocusState private var isInputFocused: Bool
 
     public init(model: DevUtilsModel) {
         self.model = model
@@ -297,8 +304,7 @@ public struct DevUtilsActionView: View {
             inputSection
             if let error = model.error {
                 Section {
-                    Label(error, systemImage: "xmark.octagon.fill")
-                        .foregroundStyle(.red)
+                    errorBanner(error)
                 }
             }
             outputSection
@@ -308,6 +314,30 @@ public struct DevUtilsActionView: View {
         #if os(iOS)
             .navigationTitle(FileLabAction.devUtils.title)
         #endif
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
+        }
     }
 
     private var modeSection: some View {
@@ -358,14 +388,18 @@ public struct DevUtilsActionView: View {
         if model.mode == .uuid {
             Section("UUID Generator") {
                 Toggle("Lowercase", isOn: $model.lowercaseUUID)
-                Stepper("Count: \(model.uuidCount)", value: $model.uuidCount, in: 1...20)
+                Stepper(value: $model.uuidCount, in: 1...20) {
+                    Text("Count: \(model.uuidCount)")
+                        .monospacedDigit()
+                }
                 HStack(spacing: 8) {
                     Button("Generate", systemImage: "sparkles") {
                         StudioHaptics.lightImpact()
                         model.generateUUIDs()
                     }
                     .buttonStyle(.borderedProminent)
-                    .help("Generate fresh UUIDs")
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("Generate fresh UUIDs (⌘↩)")
                     .accessibilityLabel("Generate UUIDs")
                     if model.hasOutput {
                         Spacer()
@@ -385,12 +419,32 @@ public struct DevUtilsActionView: View {
                 if model.mode == .timestamp {
                     TextField(model.mode.inputPlaceholder, text: $model.inputText)
                         .font(.callout.monospaced())
+                        .focused($isInputFocused)
+                        .onSubmit {
+                            model.convertTimestampAuto()
+                        }
+                        .onKeyPress(.escape) {
+                            guard !model.inputText.isEmpty || isInputFocused else { return .ignored }
+                            if !model.inputText.isEmpty {
+                                StudioHaptics.selection()
+                                model.inputText = ""
+                            } else {
+                                isInputFocused = false
+                            }
+                            return .handled
+                        }
                 } else {
                     ZStack(alignment: .topLeading) {
                         TextEditor(text: $model.inputText)
                             .font(.callout.monospaced())
                             .scrollContentBackground(.hidden)
                             .frame(minHeight: 110, maxHeight: 200)
+                            .focused($isInputFocused)
+                            .onKeyPress(.escape) {
+                                guard isInputFocused else { return .ignored }
+                                isInputFocused = false
+                                return .handled
+                            }
                         if model.inputText.isEmpty {
                             Text(model.mode.inputPlaceholder)
                                 .font(.callout.monospaced())
@@ -413,8 +467,21 @@ public struct DevUtilsActionView: View {
                 }
 
                 HStack(spacing: 8) {
-                    actionButtons
-                    Spacer()
+                    if model.isWorking {
+                        ProgressView().controlSize(.small)
+                        Text("Processing…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Cancel", role: .cancel) {
+                            model.cancelWork()
+                        }
+                        .buttonStyle(.bordered)
+                        .keyboardShortcut(.cancelAction)
+                    } else {
+                        actionButtons
+                        Spacer()
+                    }
                 }
 
                 HStack(spacing: 8) {
@@ -434,7 +501,7 @@ public struct DevUtilsActionView: View {
                     .help("Paste text from clipboard into input")
                     .accessibilityLabel("Paste from clipboard")
                     Spacer()
-                    if !model.inputText.isEmpty || model.hasOutput {
+                    if !model.isWorking && (!model.inputText.isEmpty || model.hasOutput) {
                         Button("Clear", systemImage: "xmark.circle", role: .destructive) {
                             StudioHaptics.selection()
                             model.clear()
@@ -446,6 +513,15 @@ public struct DevUtilsActionView: View {
                         .accessibilityLabel("Clear input and output")
                     }
                 }
+                #if os(macOS)
+                    .background {
+                        Button("") {
+                            isInputFocused = true
+                        }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .hidden()
+                    }
+                #endif
             }
         }
     }
@@ -455,6 +531,10 @@ public struct DevUtilsActionView: View {
         case .json:
             Button("Pretty Print") { model.formatJSON(pretty: true) }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Pretty print JSON (⌘↩)")
+                #endif
                 .disabled(model.isWorking)
             Button("Minify") { model.formatJSON(pretty: false) }
                 .buttonStyle(.bordered)
@@ -462,6 +542,10 @@ public struct DevUtilsActionView: View {
         case .base64:
             Button("Encode") { model.encodeBase64() }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Encode text to Base64 (⌘↩)")
+                #endif
                 .disabled(model.isWorking)
             Button("Decode") { model.decodeBase64() }
                 .buttonStyle(.bordered)
@@ -469,6 +553,10 @@ public struct DevUtilsActionView: View {
         case .url:
             Button("Encode") { model.encodeURL() }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Percent-encode URL (⌘↩)")
+                #endif
                 .disabled(model.isWorking)
             Button("Decode") { model.decodeURL() }
                 .buttonStyle(.bordered)
@@ -476,10 +564,18 @@ public struct DevUtilsActionView: View {
         case .jwt:
             Button("Decode") { model.decodeJWT() }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Decode JWT header and payload (⌘↩)")
+                #endif
                 .disabled(model.isWorking)
         case .timestamp:
             Button("Now") { model.timestampNow() }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Insert current timestamp (⌘↩)")
+                #endif
             Button("From Unix") { model.convertFromUnix() }
                 .buttonStyle(.bordered)
                 .disabled(model.isWorking)

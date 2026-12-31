@@ -471,6 +471,7 @@ public final class PhotoCollageModel {
 public struct PhotoCollageView: View {
     @Bindable private var model: PhotoCollageModel
     private let accentColor: Color
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
     @State private var isImportingPhotos = false
@@ -631,13 +632,19 @@ public struct PhotoCollageView: View {
                         Image(systemName: model.options.layout.systemImage)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(accentColor)
+                            .accessibilityHidden(true)
                         Text("\(model.options.layout.title) • \(model.options.aspect.dimensionsLabel) px")
                             .font(.caption.weight(.medium).monospacedDigit())
                             .foregroundStyle(.primary)
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: .capsule)
+                    .background(
+                        reduceTransparency
+                            ? AnyShapeStyle(BackgroundStyle())
+                            : AnyShapeStyle(Material.ultraThinMaterial),
+                        in: .capsule
+                    )
                     .overlay(
                         Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
                     )
@@ -655,7 +662,12 @@ public struct PhotoCollageView: View {
                         ProgressView()
                             .controlSize(.small)
                             .padding(7)
-                            .background(.regularMaterial, in: .circle)
+                            .background(
+                                reduceTransparency
+                                    ? AnyShapeStyle(BackgroundStyle())
+                                    : AnyShapeStyle(Material.regularMaterial),
+                                in: .circle
+                            )
                     }
                     Spacer()
                 }
@@ -681,6 +693,7 @@ public struct PhotoCollageView: View {
             Image(systemName: "photo.badge.plus")
                 .font(.largeTitle)
                 .foregroundStyle(accentColor)
+                .accessibilityHidden(true)
             Text("Add at least 1 more photo to compose a collage.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -703,7 +716,7 @@ public struct PhotoCollageView: View {
                     "Photos (\(model.items.count)/\(PhotoCollageRenderer.maxImages))",
                     systemImage: "photo.on.rectangle.angled"
                 )
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.secondary)
 
                 Spacer()
@@ -763,20 +776,25 @@ public struct PhotoCollageView: View {
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "xmark.octagon.fill")
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                model.error = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
             .accessibilityLabel("Dismiss error")
         }
         .padding(.horizontal, density.cardPadding)
@@ -859,6 +877,9 @@ public struct PhotoCollageView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
                 .disabled(model.isWorking || index == 0)
+                #if os(macOS)
+                    .help("Move left")
+                #endif
                 .accessibilityLabel("Move \(item.caption) left")
 
                 Button {
@@ -871,6 +892,9 @@ public struct PhotoCollageView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
                 .disabled(model.isWorking || index + 1 >= total)
+                #if os(macOS)
+                    .help("Move right")
+                #endif
                 .accessibilityLabel("Move \(item.caption) right")
 
                 Button(role: .destructive) {
@@ -883,6 +907,9 @@ public struct PhotoCollageView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
                 .disabled(model.isWorking)
+                #if os(macOS)
+                    .help("Remove photo")
+                #endif
                 .accessibilityLabel("Remove \(item.caption)")
             }
         }
@@ -1016,6 +1043,9 @@ public struct PhotoCollageView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
+                #if os(macOS)
+                    .help("Copy collage preview to clipboard")
+                #endif
                 .disabled(model.isWorking || model.previewImage == nil)
 
                 Button {
@@ -1033,6 +1063,10 @@ public struct PhotoCollageView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Export collage (⌘↩)")
+                #endif
                 .disabled(!model.canExport)
             }
             .padding(.top, 2)
@@ -1057,6 +1091,7 @@ public struct PhotoCollageView: View {
         }
         .buttonStyle(.plain)
         .disabled(model.isWorking)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func aspectPill(_ preset: CollageAspectPreset) -> some View {
@@ -1083,6 +1118,7 @@ public struct PhotoCollageView: View {
         .buttonStyle(.plain)
         .disabled(model.isWorking)
         .accessibilityLabel("\(preset.title), \(preset.dimensionsLabel)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func backgroundSwatch(_ style: CollageBackgroundStyle) -> some View {
@@ -1124,7 +1160,11 @@ public struct PhotoCollageView: View {
         }
         .buttonStyle(.plain)
         .disabled(model.isWorking)
+        #if os(macOS)
+            .help("\(style.title) background")
+        #endif
         .accessibilityLabel(style.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func formatPill(_ format: CollageExportFormat) -> some View {
@@ -1145,6 +1185,7 @@ public struct PhotoCollageView: View {
         }
         .buttonStyle(.plain)
         .disabled(model.isWorking)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func integerSliderRow(

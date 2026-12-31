@@ -494,10 +494,9 @@ public struct SmartFolderOrganizerView: View {
                 .frame(maxWidth: 620)
 
                 if let error = model.error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .padding(12)
+                    errorBanner(error)
+                        .padding(.horizontal, density.cardPadding)
+                        .padding(.vertical, density.rowVerticalPadding + 2)
                         .frame(maxWidth: 620, alignment: .leading)
                         .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
                 }
@@ -506,6 +505,30 @@ public struct SmartFolderOrganizerView: View {
             Spacer(minLength: 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
+        }
     }
 
     private var organizerForm: some View {
@@ -526,8 +549,7 @@ public struct SmartFolderOrganizerView: View {
 
             if let error = model.error {
                 Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                    errorBanner(error)
                 }
             }
 
@@ -550,10 +572,11 @@ public struct SmartFolderOrganizerView: View {
                 Image(systemName: "arrow.uturn.backward.circle.fill")
                     .font(.title2)
                     .foregroundStyle(tint)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Organized \(count) \(fileWord)")
-                        .font(.headline)
+                        .font(.headline.monospacedDigit())
                     if dirCount > 0 {
                         let dirWord = dirCount == 1 ? "folder" : "folders"
                         Text(
@@ -589,6 +612,7 @@ public struct SmartFolderOrganizerView: View {
                     Image(systemName: model.folderURL == nil ? "folder.badge.plus" : "folder.fill")
                         .font(.title3)
                         .foregroundStyle(tint)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(model.folderURL?.lastPathComponent ?? "No Folder Selected")
                             .font(.headline)
@@ -705,7 +729,7 @@ public struct SmartFolderOrganizerView: View {
                 if plan.collisionCount > 0 {
                     let word = plan.collisionCount == 1 ? "collision" : "collisions"
                     Text("\(plan.collisionCount) \(word) auto-renamed")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption2.weight(.semibold).monospacedDigit())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Color.orange.opacity(0.16), in: .capsule)
@@ -731,7 +755,7 @@ public struct SmartFolderOrganizerView: View {
                     "Skipped \(skipped) hidden or symlink \(itemWord) for safety.",
                     systemImage: "shield.checkmark"
                 )
-                .font(.caption)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
         }
@@ -744,6 +768,7 @@ public struct SmartFolderOrganizerView: View {
             HStack(spacing: 6) {
                 Image(systemName: "folder.fill")
                     .foregroundStyle(tint)
+                    .accessibilityHidden(true)
                 Text(card.groupName)
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
@@ -759,6 +784,7 @@ public struct SmartFolderOrganizerView: View {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Grouped Dry-Run Preview
@@ -806,6 +832,7 @@ public struct SmartFolderOrganizerView: View {
                     Button("Show All \(plan.items.count) Planned Moves") {
                         showAllItems = true
                     }
+                    .monospacedDigit()
                 }
             }
         } header: {
@@ -822,6 +849,7 @@ public struct SmartFolderOrganizerView: View {
             Image(systemName: "folder.fill")
                 .font(.caption)
                 .foregroundStyle(tint)
+                .accessibilityHidden(true)
             Text(group.groupName)
                 .font(.subheadline.weight(.semibold))
             Text("\(group.totalCount) \(fileWord) · \(bytes)")
@@ -851,7 +879,11 @@ public struct SmartFolderOrganizerView: View {
             }
             .buttonStyle(.borderless)
             .disabled(model.isWorking)
+            #if os(macOS)
+                .help(isSelected ? "Deselect \(item.fileName)" : "Select \(item.fileName)")
+            #endif
             .accessibilityLabel(isSelected ? "Deselect \(item.fileName)" : "Select \(item.fileName)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.fileName)
@@ -960,7 +992,12 @@ public struct SmartFolderOrganizerView: View {
                 Button(organizeTitle) {
                     isConfirmingOrganize = true
                 }
+                .monospacedDigit()
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Review and organize selected files (⌘↩)")
+                #endif
                 .disabled(!model.canOrganize)
 
                 Button {
@@ -969,6 +1006,9 @@ public struct SmartFolderOrganizerView: View {
                     Label("Refresh Preview", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
+                #if os(macOS)
+                    .help("Rebuild dry-run preview")
+                #endif
                 .disabled(!model.canPreview)
 
                 Spacer()

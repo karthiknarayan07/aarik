@@ -8,6 +8,8 @@ struct MediaSpecMatrixView: View {
     @Environment(\.studioToast) private var studioToast
     @State private var isImporting = false
     @State private var isDropTargeted = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
 
     private let headerHeight: CGFloat = 56
     private let rowHeight: CGFloat = 42
@@ -56,19 +58,26 @@ struct MediaSpecMatrixView: View {
     private var emptyState: some View {
         VStack {
             Spacer(minLength: 16)
-            StudioHeroDropCanvas(
-                title: model.action.title,
-                subtitle: model.action.summary,
-                systemImage: model.action.systemImage,
-                tint: .green,
-                badges: ["Up to 10 Files", "Video", "Image", "PDF", "CSV / MD"],
-                primaryButtonTitle: "Choose Files…",
-                isTargeted: isDropTargeted,
-                onPrimaryAction: { isImporting = true }
-            )
-            .frame(maxWidth: 640)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: model.action.title,
+                    subtitle: model.action.summary,
+                    systemImage: model.action.systemImage,
+                    tint: .green,
+                    badges: ["Up to 10 Files", "Video", "Image", "PDF", "CSV / MD"],
+                    primaryButtonTitle: "Choose Files…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isImporting = true }
+                )
+                .frame(maxWidth: 640)
+                .accessibilityIdentifier("metadata.specMatrix.chooseFiles")
+
+                if let error = model.error {
+                    errorBanner(error)
+                        .frame(maxWidth: 640)
+                }
+            }
             .padding(density.cardPadding)
-            .accessibilityIdentifier("metadata.specMatrix.chooseFiles")
             Spacer(minLength: 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,13 +91,7 @@ struct MediaSpecMatrixView: View {
                 fileChipsHeader
 
                 if let error = model.error {
-                    Text(error)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.red.opacity(0.1), in: .rect(cornerRadius: 10))
+                    errorBanner(error)
                 }
 
                 if let report = model.specMatrixReport {
@@ -110,6 +113,12 @@ struct MediaSpecMatrixView: View {
                         Text("Inspecting specifications…")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                        Button("Cancel", role: .cancel) {
+                            model.cancelWork()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .keyboardShortcut(.cancelAction)
                     }
                     .padding(.vertical, 24)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -119,19 +128,55 @@ struct MediaSpecMatrixView: View {
         }
     }
 
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+    }
+
     // MARK: - File Chips Bar
 
     private var fileChipsHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Text("Files (\(model.inputURLs.count) of \(MediaSpecMatrixAnalyzer.maxFiles))")
-                    .font(.headline)
+                    .font(.headline.monospacedDigit())
 
                 if model.isWorking {
                     ProgressView().controlSize(.small)
                 }
 
                 Spacer()
+
+                if model.isWorking && model.specMatrixReport != nil {
+                    Button("Cancel", role: .cancel) {
+                        model.cancelWork()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
+                }
 
                 Button {
                     isImporting = true
@@ -144,6 +189,7 @@ struct MediaSpecMatrixView: View {
                 .accessibilityIdentifier("metadata.specMatrix.addFiles")
 
                 Button("Clear", role: .destructive) {
+                    searchText = ""
                     model.clearAll()
                 }
                 .buttonStyle(.bordered)
@@ -167,6 +213,7 @@ struct MediaSpecMatrixView: View {
             Image(systemName: iconName(for: MetadataFileKind.detect(for: url)))
                 .font(.caption)
                 .foregroundStyle(model.action.color)
+                .accessibilityHidden(true)
             Text(url.lastPathComponent)
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
@@ -180,6 +227,9 @@ struct MediaSpecMatrixView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+                .help("Remove \(url.lastPathComponent)")
+            #endif
             .accessibilityLabel("Remove \(url.lastPathComponent)")
         }
         .padding(.horizontal, 10)
@@ -190,21 +240,78 @@ struct MediaSpecMatrixView: View {
     // MARK: - Controls & Export Bar
 
     private func controlsBar(for report: MediaSpecMatrixReport) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                differencesToggle(for: report)
-                Spacer(minLength: 12)
-                exportButtons(for: report)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                differencesToggle(for: report)
-                HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    differencesToggle(for: report)
+                    Spacer(minLength: 12)
                     exportButtons(for: report)
                 }
+                VStack(alignment: .leading, spacing: 10) {
+                    differencesToggle(for: report)
+                    HStack(spacing: 8) {
+                        exportButtons(for: report)
+                    }
+                }
             }
+
+            specFilterField
         }
         .padding(density.cardPadding)
         .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private var specFilterField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField("Filter specifications…", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .focused($isSearchFocused)
+                .onSubmit {}
+                .onKeyPress(.escape) {
+                    guard !searchText.isEmpty || isSearchFocused else { return .ignored }
+                    if !searchText.isEmpty {
+                        StudioHaptics.selection()
+                        searchText = ""
+                    } else {
+                        isSearchFocused = false
+                    }
+                    return .handled
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    StudioHaptics.selection()
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                    .help("Clear filter (Esc)")
+                #endif
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
+        #if os(macOS)
+            .background {
+                Button("") {
+                    isSearchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+            }
+        #endif
     }
 
     private func differencesToggle(for report: MediaSpecMatrixReport) -> some View {
@@ -249,6 +356,10 @@ struct MediaSpecMatrixView: View {
         .controlSize(.small)
         .tint(copiedMarkdown ? .green : model.action.color)
         .disabled(isDisabled)
+        .keyboardShortcut(.return, modifiers: .command)
+        #if os(macOS)
+            .help("Copy Markdown table (⌘↩)")
+        #endif
         .accessibilityIdentifier("metadata.specMatrix.copyMarkdown")
 
         Button {
@@ -265,22 +376,36 @@ struct MediaSpecMatrixView: View {
         .controlSize(.small)
         .tint(copiedCSV ? .green : model.action.color)
         .disabled(isDisabled)
+        #if os(macOS)
+            .help("Copy CSV table")
+        #endif
         .accessibilityIdentifier("metadata.specMatrix.copyCSV")
     }
 
     // MARK: - Comparison Table
 
     @ViewBuilder private func matrixSection(for report: MediaSpecMatrixReport) -> some View {
-        let displayedRows = report.rows(onlyDifferences: model.specMatrixOnlyDifferences)
+        let baseRows = report.rows(onlyDifferences: model.specMatrixOnlyDifferences)
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayedRows =
+            trimmedQuery.isEmpty
+            ? baseRows
+            : baseRows.filter { row in
+                row.label.localizedCaseInsensitiveContains(trimmedQuery)
+                    || row.values.contains { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+            }
 
         if displayedRows.isEmpty {
             HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                Image(systemName: trimmedQuery.isEmpty ? "checkmark.circle.fill" : "magnifyingglass")
+                    .foregroundStyle(trimmedQuery.isEmpty ? Color.green : Color.secondary)
+                    .accessibilityHidden(true)
                 Text(
-                    model.specMatrixOnlyDifferences
-                        ? "All inspected specifications match across these files."
-                        : "No readable specifications were found for the selected files."
+                    !trimmedQuery.isEmpty
+                        ? "No specifications match \"\(trimmedQuery)\"."
+                        : model.specMatrixOnlyDifferences
+                            ? "All inspected specifications match across these files."
+                            : "No readable specifications were found for the selected files."
                 )
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -368,13 +493,14 @@ struct MediaSpecMatrixView: View {
                 Image(systemName: iconName(for: column.kind))
                     .font(.caption)
                     .foregroundStyle(model.action.color)
+                    .accessibilityHidden(true)
                 Text(column.fileName)
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             Text(columnSubtitle(for: column))
-                .font(.caption2)
+                .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -401,6 +527,8 @@ struct MediaSpecMatrixView: View {
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(model.action.color, lineWidth: 3)
                 .padding(8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 

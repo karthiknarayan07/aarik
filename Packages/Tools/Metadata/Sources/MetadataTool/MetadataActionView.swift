@@ -181,19 +181,41 @@ private struct MetadataActionContent: View {
                 .frame(maxWidth: 620)
 
                 if let error = model.error {
-                    Text(error)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                    errorBanner(error)
+                        .padding(.horizontal, density.cardPadding)
+                        .padding(.vertical, density.rowVerticalPadding + 2)
                         .frame(maxWidth: 620, alignment: .leading)
-                        .background(Color.red.opacity(0.1), in: .rect(cornerRadius: 10))
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
                 }
             }
             .padding(density.cardPadding)
             Spacer(minLength: 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
+        }
     }
 
     private var mainForm: some View {
@@ -238,7 +260,7 @@ private struct MetadataActionContent: View {
 
             if let error = model.error {
                 Section {
-                    Text(error).foregroundStyle(.red)
+                    errorBanner(error)
                 }
             }
         }
@@ -251,6 +273,7 @@ private struct MetadataActionContent: View {
                 HStack {
                     Image(systemName: iconName(for: url))
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text(url.lastPathComponent)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -308,6 +331,7 @@ private struct MetadataActionContent: View {
                                     .foregroundStyle(isSelected ? Color.white : Color.primary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .accessibilityIdentifier("metadata.profile.\(profile.id)")
                         }
                     }
@@ -377,7 +401,7 @@ private struct MetadataActionContent: View {
                             .truncationMode(.middle)
                         Spacer()
                         Text("\(item.removedItems.count) tags stripped")
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     HStack(spacing: 12) {
@@ -519,6 +543,7 @@ private struct MetadataActionContent: View {
                 .font(.caption)
                 .foregroundStyle(color)
                 .frame(width: 16)
+                .accessibilityHidden(true)
             Text(label)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -658,6 +683,7 @@ private struct MetadataActionContent: View {
                     step: 0.5
                 ) {
                     Text("Shift: \(model.shiftHours, specifier: "%+.1f") hours")
+                        .monospacedDigit()
                 }
             } else {
                 Text("Aligns file creation & modified timestamps to embedded EXIF/QuickTime capture dates.")
@@ -740,7 +766,10 @@ private struct MetadataActionContent: View {
             Text("Tokens: {Date}, {Year}, {Month}, {Day}, {Name}, {CleanName}, {Counter}, {Resolution}")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            Stepper("Start Counter at \(model.startingCounter)", value: $model.startingCounter, in: 1...9999)
+            Stepper(value: $model.startingCounter, in: 1...9999) {
+                Text("Start Counter at \(model.startingCounter)")
+                    .monospacedDigit()
+            }
             Picker("Letter Case", selection: $model.caseStyle) {
                 ForEach(RenameCaseStyle.allCases) { style in
                     Text(style.title).tag(style)
@@ -844,15 +873,27 @@ private struct MetadataActionContent: View {
                 case .scrub:
                     Button("Create Clean Copies") { model.runScrub() }
                         .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        #if os(macOS)
+                            .help("Create clean copies (⌘↩)")
+                        #endif
                         .disabled(model.inputURLs.isEmpty)
                 case .inspect:
                     Button("Compare File…") { isImportingSecondCompare = true }
                         .buttonStyle(.bordered)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        #if os(macOS)
+                            .help("Compare with another file (⌘↩)")
+                        #endif
                 case .specMatrix:
                     EmptyView()
                 case .fixDates:
                     Button("Apply Date Changes…") { isConfirmingDateFix = true }
                         .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        #if os(macOS)
+                            .help("Review and apply date changes (⌘↩)")
+                        #endif
                         .disabled(model.datePreviews.isEmpty)
                 case .rename:
                     let renameCount = model.renamePlan.filter(\.needsRename).count
@@ -860,7 +901,12 @@ private struct MetadataActionContent: View {
                     Button("Rename \(renameCount) \(fileWord)…") {
                         isConfirmingRename = true
                     }
+                    .monospacedDigit()
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    #if os(macOS)
+                        .help("Review and rename matched files (⌘↩)")
+                    #endif
                     .disabled(renameCount == 0)
                 }
             }

@@ -41,9 +41,28 @@ private struct CleanerActionContent: View {
     @State private var isConfirmingPhotoDelete = false
     @State private var isTargeted = false
     @State private var previewURL: URL?
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
 
     private var isEmpty: Bool {
         model.action == .photosAudit ? false : model.targetURLs.isEmpty
+    }
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasFilterableResults: Bool {
+        switch model.action {
+        case .duplicates:
+            !model.clusters.isEmpty
+        case .clutter:
+            !model.clutterItems.isEmpty
+        case .photosAudit:
+            !(model.photosReport?.findings.isEmpty ?? true)
+        case .folderDiff, .organizeFolder, .photosDeepHygiene:
+            false
+        }
     }
 
     var body: some View {
@@ -109,21 +128,107 @@ private struct CleanerActionContent: View {
     private var emptyState: some View {
         VStack {
             Spacer(minLength: 16)
-            StudioHeroDropCanvas(
-                title: model.action.title,
-                subtitle: model.action.summary,
-                systemImage: model.action.systemImage,
-                tint: model.action.color,
-                badges: ["SHA-256", "Vision Bursts", "Trash Only"],
-                primaryButtonTitle: "Choose Folders…",
-                isTargeted: isTargeted,
-                onPrimaryAction: { isPickingFolder = true }
-            )
-            .frame(maxWidth: 640)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: model.action.title,
+                    subtitle: model.action.summary,
+                    systemImage: model.action.systemImage,
+                    tint: model.action.color,
+                    badges: ["SHA-256", "Vision Bursts", "Trash Only"],
+                    primaryButtonTitle: "Choose Folders…",
+                    isTargeted: isTargeted,
+                    onPrimaryAction: { isPickingFolder = true }
+                )
+                .frame(maxWidth: 640)
+
+                if let error = model.error {
+                    errorBanner(error)
+                        .padding(.horizontal, density.cardPadding)
+                        .padding(.vertical, density.rowVerticalPadding + 2)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+                }
+            }
             .padding(density.cardPadding)
             Spacer(minLength: 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
+        }
+    }
+
+    private var resultsFilterSection: some View {
+        Section {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                TextField("Filter findings…", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .focused($isSearchFocused)
+                    .onSubmit {}
+                    .onKeyPress(.escape) {
+                        guard !searchText.isEmpty || isSearchFocused else { return .ignored }
+                        if !searchText.isEmpty {
+                            StudioHaptics.selection()
+                            searchText = ""
+                        } else {
+                            isSearchFocused = false
+                        }
+                        return .handled
+                    }
+
+                if !searchText.isEmpty {
+                    Button {
+                        StudioHaptics.selection()
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    #if os(macOS)
+                        .help("Clear filter (Esc)")
+                    #endif
+                    .accessibilityLabel("Clear filter")
+                }
+            }
+            #if os(macOS)
+                .background {
+                    Button("") {
+                        isSearchFocused = true
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .hidden()
+                }
+            #endif
+        }
     }
 
     private var mainForm: some View {
@@ -142,8 +247,12 @@ private struct CleanerActionContent: View {
 
             if let error = model.error {
                 Section {
-                    Text(error).foregroundStyle(.red)
+                    errorBanner(error)
                 }
+            }
+
+            if hasFilterableResults {
+                resultsFilterSection
             }
 
             switch model.action {
@@ -185,8 +294,11 @@ private struct CleanerActionContent: View {
                 Button("Add Folder…") { isPickingFolder = true }
                     .disabled(model.isWorking)
                 Spacer()
-                Button("Clear", role: .destructive) { model.clearAll() }
-                    .disabled(model.isWorking)
+                Button("Clear", role: .destructive) {
+                    searchText = ""
+                    model.clearAll()
+                }
+                .disabled(model.isWorking)
             }
         }
     }
@@ -214,8 +326,16 @@ private struct CleanerActionContent: View {
     }
 
     @ViewBuilder private var duplicatesResultsSection: some View {
-        if !model.clusters.isEmpty {
-            ForEach(model.clusters) { cluster in
+        let query = trimmedQuery
+        let visibleClusters =
+            query.isEmpty
+            ? model.clusters
+            : model.clusters.filter { cluster in
+                cluster.items.contains { $0.name.localizedCaseInsensitiveContains(query) }
+            }
+
+        if !visibleClusters.isEmpty {
+            ForEach(visibleClusters) { cluster in
                 Section {
                     ForEach(cluster.items) { item in
                         let marked = model.markedForTrashIDs.contains(item.id)
@@ -226,6 +346,7 @@ private struct CleanerActionContent: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: marked ? "checkmark.circle.fill" : "circle")
                                         .foregroundStyle(marked ? .pink : .secondary)
+                                        .accessibilityHidden(true)
                                     AsyncFileThumbnail(url: item.url)
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
@@ -242,7 +363,7 @@ private struct CleanerActionContent: View {
                                             }
                                         }
                                         Text(itemDetailText(item))
-                                            .font(.caption2)
+                                            .font(.caption2.monospacedDigit())
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -250,6 +371,7 @@ private struct CleanerActionContent: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(marked ? .isSelected : [])
 
                             Button {
                                 previewURL = item.url
@@ -278,6 +400,14 @@ private struct CleanerActionContent: View {
                     Text(cluster.kind.rawValue)
                 }
             }
+        } else if !model.clusters.isEmpty && !query.isEmpty {
+            Section {
+                ContentUnavailableView(
+                    "No Matching Duplicates",
+                    systemImage: "magnifyingglass",
+                    description: Text("No duplicate clusters match \"\(query)\".")
+                )
+            }
         } else if model.hasCompletedScan && !model.isWorking {
             Section {
                 ContentUnavailableView(
@@ -290,6 +420,15 @@ private struct CleanerActionContent: View {
     }
 
     @ViewBuilder private var clutterResultsSection: some View {
+        let query = trimmedQuery
+        let visibleClutter =
+            query.isEmpty
+            ? model.clutterItems
+            : model.clutterItems.filter { item in
+                item.name.localizedCaseInsensitiveContains(query)
+                    || item.category.title.localizedCaseInsensitiveContains(query)
+            }
+
         if let breakdown = model.storageBreakdown {
             StorageBreakdownSections(
                 report: breakdown,
@@ -299,9 +438,9 @@ private struct CleanerActionContent: View {
                 onPreview: { previewURL = $0 })
         }
 
-        if !model.clutterItems.isEmpty {
-            Section("Clutter Findings (\(model.clutterItems.count))") {
-                ForEach(model.clutterItems) { item in
+        if !visibleClutter.isEmpty {
+            Section("Clutter Findings (\(visibleClutter.count))") {
+                ForEach(visibleClutter) { item in
                     let marked = model.markedForTrashIDs.contains(item.id)
                     HStack(spacing: 10) {
                         Button {
@@ -310,6 +449,7 @@ private struct CleanerActionContent: View {
                             HStack {
                                 Image(systemName: marked ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(marked ? .orange : .secondary)
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name)
                                         .lineLimit(1)
@@ -326,6 +466,7 @@ private struct CleanerActionContent: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(marked ? .isSelected : [])
 
                         Button {
                             previewURL = item.url
@@ -350,6 +491,14 @@ private struct CleanerActionContent: View {
                         #endif
                     }
                 }
+            }
+        } else if !model.clutterItems.isEmpty && !query.isEmpty {
+            Section {
+                ContentUnavailableView(
+                    "No Matching Clutter",
+                    systemImage: "magnifyingglass",
+                    description: Text("No clutter items match \"\(query)\".")
+                )
             }
         } else if model.hasCompletedScan && !model.isWorking {
             if let breakdown = model.storageBreakdown, breakdown.totalFileCount > 0 {
@@ -385,46 +534,75 @@ private struct CleanerActionContent: View {
             Section("Library Breakdown (\(report.totalAssetsScanned) items)") {
                 LabeledContent(
                     "Total Measured Size",
-                    value: ByteCountFormatter.string(fromByteCount: report.totalLibraryBytes, countStyle: .file))
+                    value: ByteCountFormatter.string(fromByteCount: report.totalLibraryBytes, countStyle: .file)
+                )
+                .monospacedDigit()
                 LabeledContent(
                     "Large 4K Videos (\(report.largeVideosCount))",
-                    value: ByteCountFormatter.string(fromByteCount: report.largeVideosBytes, countStyle: .file))
+                    value: ByteCountFormatter.string(fromByteCount: report.largeVideosBytes, countStyle: .file)
+                )
+                .monospacedDigit()
                 LabeledContent(
                     "Live Photo Paired Videos (\(report.livePhotosCount))",
                     value: ByteCountFormatter.string(
-                        fromByteCount: report.livePhotoPairedVideoBytes, countStyle: .file))
+                        fromByteCount: report.livePhotoPairedVideoBytes, countStyle: .file)
+                )
+                .monospacedDigit()
                 LabeledContent(
                     "RAW Photos (\(report.rawPhotosCount))",
-                    value: ByteCountFormatter.string(fromByteCount: report.rawPhotosBytes, countStyle: .file))
+                    value: ByteCountFormatter.string(fromByteCount: report.rawPhotosBytes, countStyle: .file)
+                )
+                .monospacedDigit()
             }
             if !report.findings.isEmpty {
-                let shownCount = min(60, report.findings.count)
-                let headerText =
-                    report.findings.count > 60
-                    ? "Top \(shownCount) of \(report.findings.count) Space Hogs"
-                    : "Top Space Hogs (\(report.findings.count))"
-                Section(headerText) {
-                    ForEach(report.findings.prefix(60)) { item in
-                        let marked = model.markedPhotoIDs.contains(item.id)
-                        Button {
-                            model.togglePhotoMark(id: item.id)
-                        } label: {
-                            HStack {
-                                Image(systemName: marked ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(marked ? .blue : .secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.fileName).lineLimit(1).truncationMode(.middle)
-                                    Text("\(item.kind.title) · \(item.pixelWidth)×\(item.pixelHeight)")
-                                        .font(.caption2)
+                let query = trimmedQuery
+                let filteredFindings =
+                    query.isEmpty
+                    ? report.findings
+                    : report.findings.filter { item in
+                        item.fileName.localizedCaseInsensitiveContains(query)
+                            || item.kind.title.localizedCaseInsensitiveContains(query)
+                    }
+
+                if filteredFindings.isEmpty {
+                    Section {
+                        ContentUnavailableView(
+                            "No Matching Photos",
+                            systemImage: "magnifyingglass",
+                            description: Text("No audited photos match \"\(query)\".")
+                        )
+                    }
+                } else {
+                    let shownCount = min(60, filteredFindings.count)
+                    let headerText =
+                        filteredFindings.count > 60
+                        ? "Top \(shownCount) of \(filteredFindings.count) Space Hogs"
+                        : "Top Space Hogs (\(filteredFindings.count))"
+                    Section(headerText) {
+                        ForEach(filteredFindings.prefix(60)) { item in
+                            let marked = model.markedPhotoIDs.contains(item.id)
+                            Button {
+                                model.togglePhotoMark(id: item.id)
+                            } label: {
+                                HStack {
+                                    Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(marked ? .blue : .secondary)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.fileName).lineLimit(1).truncationMode(.middle)
+                                        Text("\(item.kind.title) · \(item.pixelWidth)×\(item.pixelHeight)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file))
+                                        .font(.callout.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
-                                Spacer()
-                                Text(ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file))
-                                    .font(.callout.monospacedDigit())
-                                    .foregroundStyle(.secondary)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(marked ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -455,6 +633,10 @@ private struct CleanerActionContent: View {
                     model.startScan()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Audit Photos library (⌘↩)")
+                #endif
                 Spacer()
                 if !model.markedPhotoIDs.isEmpty {
                     let bytes = ByteCountFormatter.string(
@@ -462,11 +644,16 @@ private struct CleanerActionContent: View {
                     Button("Move \(model.markedPhotoIDs.count) to Recently Deleted (\(bytes))…", role: .destructive) {
                         isConfirmingPhotoDelete = true
                     }
+                    .monospacedDigit()
                     .buttonStyle(.bordered)
                 }
             } else {
                 Button("Scan") { model.startScan() }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    #if os(macOS)
+                        .help("Scan selected folders (⌘↩)")
+                    #endif
                     .disabled(model.targetURLs.isEmpty)
                 Spacer()
                 if !model.markedURLs.isEmpty {
@@ -474,6 +661,7 @@ private struct CleanerActionContent: View {
                     Button("Move \(model.markedURLs.count) to Trash (\(bytes))…", role: .destructive) {
                         isConfirmingTrash = true
                     }
+                    .monospacedDigit()
                     .buttonStyle(.bordered)
                 }
             }
@@ -518,6 +706,7 @@ private struct AsyncFileThumbnail: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.quaternary.opacity(0.5))
+                    .accessibilityHidden(true)
             }
         }
         .frame(width: 34, height: 34)

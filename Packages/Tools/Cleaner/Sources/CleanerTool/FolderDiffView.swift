@@ -392,6 +392,8 @@ public struct FolderDiffView: View {
     @State private var isRightDropTargeted = false
     @State private var previewURL: URL?
     @State private var showAllEntries = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
 
     private let initialDisplayLimit = 200
 
@@ -401,6 +403,10 @@ public struct FolderDiffView: View {
 
     private var showsHeroEmptyState: Bool {
         model.leftFolderURL == nil && model.rightFolderURL == nil && model.report == nil
+    }
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public var body: some View {
@@ -486,8 +492,11 @@ public struct FolderDiffView: View {
         .onChange(of: model.selectedFilter) {
             showAllEntries = false
         }
-        .onChange(of: model.report) {
+        .onChange(of: model.report) { _, newReport in
             showAllEntries = false
+            if newReport == nil {
+                searchText = ""
+            }
         }
         .onChange(of: model.lastToast) { _, newToast in
             guard let newToast else { return }
@@ -536,10 +545,9 @@ public struct FolderDiffView: View {
                 }
 
                 if let error = model.error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .padding(12)
+                    errorBanner(error)
+                        .padding(.horizontal, density.cardPadding)
+                        .padding(.vertical, density.rowVerticalPadding + 2)
                         .frame(maxWidth: 640, alignment: .leading)
                         .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
                 }
@@ -548,6 +556,30 @@ public struct FolderDiffView: View {
             Spacer(minLength: 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
+        }
     }
 
     private var diffForm: some View {
@@ -564,8 +596,7 @@ public struct FolderDiffView: View {
 
             if let error = model.error {
                 Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                    errorBanner(error)
                 }
             }
 
@@ -776,7 +807,7 @@ public struct FolderDiffView: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Copy \(count) Left-Only \(fileWord) (\(bytes))")
-                            .font(.callout.weight(.medium))
+                            .font(.callout.weight(.medium).monospacedDigit())
                         Text("Adds missing files into Right without overwriting anything already there.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -798,7 +829,7 @@ public struct FolderDiffView: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Reclaim \(bytes) from \(count) Identical Right \(copyWord)")
-                            .font(.callout.weight(.medium))
+                            .font(.callout.weight(.medium).monospacedDigit())
                         Text("Moves Right duplicates to Trash while keeping every Left original intact.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -880,14 +911,72 @@ public struct FolderDiffView: View {
 
     // MARK: - Results List
 
+    private var resultsFilterField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField("Filter files by path…", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .focused($isSearchFocused)
+                .onSubmit {}
+                .onKeyPress(.escape) {
+                    guard !searchText.isEmpty || isSearchFocused else { return .ignored }
+                    if !searchText.isEmpty {
+                        StudioHaptics.selection()
+                        searchText = ""
+                    } else {
+                        isSearchFocused = false
+                    }
+                    return .handled
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    StudioHaptics.selection()
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                    .help("Clear filter (Esc)")
+                #endif
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        #if os(macOS)
+            .background {
+                Button("") {
+                    isSearchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+            }
+        #endif
+    }
+
     @ViewBuilder
     private func resultsSection(_ report: FolderDiffReport) -> some View {
-        let entries = model.filteredEntries
+        let query = trimmedQuery
+        let entries =
+            query.isEmpty
+            ? model.filteredEntries
+            : model.filteredEntries.filter { $0.relativePath.localizedCaseInsensitiveContains(query) }
         let visibleEntries = showAllEntries ? entries : Array(entries.prefix(initialDisplayLimit))
 
         Section(resultsHeaderTitle(count: entries.count)) {
+            if !report.entries.isEmpty {
+                resultsFilterField
+            }
+
             if entries.isEmpty {
-                Text(emptyResultsMessage(for: report))
+                Text(emptyResultsMessage(for: report, query: query))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
@@ -900,6 +989,7 @@ public struct FolderDiffView: View {
                     Button("Show All \(entries.count) Files") {
                         showAllEntries = true
                     }
+                    .monospacedDigit()
                 }
             }
         }
@@ -912,7 +1002,10 @@ public struct FolderDiffView: View {
         return "Files (\(count))"
     }
 
-    private func emptyResultsMessage(for report: FolderDiffReport) -> String {
+    private func emptyResultsMessage(for report: FolderDiffReport, query: String) -> String {
+        if !query.isEmpty {
+            return "No files match \"\(query)\"."
+        }
         if let status = model.selectedFilter {
             return "No files classified as \(status.title)."
         }
@@ -1044,6 +1137,10 @@ public struct FolderDiffView: View {
                     model.compareFolders()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Compare selected folders (⌘↩)")
+                #endif
                 .disabled(!model.canCompare)
 
                 Button {
@@ -1062,6 +1159,7 @@ public struct FolderDiffView: View {
                 if model.leftFolderURL != nil || model.rightFolderURL != nil {
                     Button("Clear", role: .destructive) {
                         StudioHaptics.selection()
+                        searchText = ""
                         model.clearAll()
                     }
                     .buttonStyle(.borderless)

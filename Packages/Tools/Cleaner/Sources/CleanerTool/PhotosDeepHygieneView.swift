@@ -276,10 +276,16 @@ public struct PhotosDeepHygieneView: View {
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
     @State private var isConfirmingDelete = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
 
     public init(model: PhotosDeepHygieneViewModel, tint: Color = .purple) {
         self.model = model
         self.tint = tint
+    }
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public var body: some View {
@@ -297,14 +303,14 @@ public struct PhotosDeepHygieneView: View {
                         "Moved \(deletedCount) \(photoWord) to Recently Deleted (recoverable for 30 days).",
                         systemImage: "checkmark.circle.fill"
                     )
+                    .monospacedDigit()
                     .foregroundStyle(.green)
                 }
             }
 
             if let error = model.error {
                 Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                    errorBanner(error)
                 }
             }
 
@@ -366,6 +372,30 @@ public struct PhotosDeepHygieneView: View {
         }
     }
 
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Dismiss") {
+                model.error = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+            #if os(macOS)
+                .help("Dismiss error")
+            #endif
+        }
+    }
+
     // MARK: - Sections
 
     private var configurationSection: some View {
@@ -402,6 +432,7 @@ public struct PhotosDeepHygieneView: View {
 
                 if model.report != nil && !model.isWorking {
                     Button("Clear", role: .destructive) {
+                        searchText = ""
                         model.clear()
                     }
                 }
@@ -452,14 +483,14 @@ public struct PhotosDeepHygieneView: View {
                             "\(report.findings.count) \(issueWord) across "
                             + "\(report.inspectedPhotoCount) inspected photos"
                         Text(inspectedSummary)
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     if report.skippedFavoritesCount > 0 {
                         let favWord = report.skippedFavoritesCount == 1 ? "favorite" : "favorites"
                         Label("\(report.skippedFavoritesCount) \(favWord) protected", systemImage: "heart.fill")
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -502,18 +533,86 @@ public struct PhotosDeepHygieneView: View {
         }
     }
 
+    private var findingsFilterField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField("Filter findings by filename or reason…", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .focused($isSearchFocused)
+                .onSubmit {}
+                .onKeyPress(.escape) {
+                    guard !searchText.isEmpty || isSearchFocused else { return .ignored }
+                    if !searchText.isEmpty {
+                        StudioHaptics.selection()
+                        searchText = ""
+                    } else {
+                        isSearchFocused = false
+                    }
+                    return .handled
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    StudioHaptics.selection()
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                    .help("Clear filter (Esc)")
+                #endif
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        #if os(macOS)
+            .background {
+                Button("") {
+                    isSearchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+            }
+        #endif
+    }
+
     @ViewBuilder
     private func findingsSection(_ report: PhotosDeepHygieneReport) -> some View {
-        let items = model.visibleFindings
-        if items.isEmpty {
+        let query = trimmedQuery
+        let items =
+            query.isEmpty
+            ? model.visibleFindings
+            : model.visibleFindings.filter { finding in
+                finding.fileName.localizedCaseInsensitiveContains(query)
+                    || finding.reason.localizedCaseInsensitiveContains(query)
+                    || finding.kind.title.localizedCaseInsensitiveContains(query)
+            }
+
+        if report.findings.isEmpty {
             Section {
-                if report.findings.isEmpty {
+                ContentUnavailableView(
+                    "No Hygiene Issues Found",
+                    systemImage: "checkmark.circle",
+                    description: Text(
+                        "Your inspected photos look sharp, well-exposed, and free of old screenshots."
+                    )
+                )
+            }
+        } else if items.isEmpty {
+            Section {
+                findingsFilterField
+                if !query.isEmpty {
                     ContentUnavailableView(
-                        "No Hygiene Issues Found",
-                        systemImage: "checkmark.circle",
-                        description: Text(
-                            "Your inspected photos look sharp, well-exposed, and free of old screenshots."
-                        )
+                        "No Matching Findings",
+                        systemImage: "magnifyingglass",
+                        description: Text("No findings match \"\(query)\".")
                     )
                 } else {
                     ContentUnavailableView(
@@ -525,6 +624,7 @@ public struct PhotosDeepHygieneView: View {
             }
         } else {
             Section {
+                findingsFilterField
                 ForEach(items) { finding in
                     FindingRow(
                         finding: finding,
@@ -537,6 +637,7 @@ public struct PhotosDeepHygieneView: View {
             } header: {
                 HStack {
                     Text(findingsHeaderText(visibleCount: items.count, totalCount: report.findings.count))
+                        .monospacedDigit()
                     Spacer()
                     if model.allVisibleMarked {
                         Button("Unmark All") {
@@ -569,7 +670,7 @@ public struct PhotosDeepHygieneView: View {
                         ProgressView(value: progress.fraction)
                             .frame(maxWidth: 220)
                         Text(model.statusText ?? "Scanning…")
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 } else {
@@ -589,6 +690,10 @@ public struct PhotosDeepHygieneView: View {
                     model.startScan()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                #if os(macOS)
+                    .help("Scan Photos library (⌘↩)")
+                #endif
                 .disabled(!model.canScan)
 
                 Spacer()
@@ -599,6 +704,7 @@ public struct PhotosDeepHygieneView: View {
                     Button("Move \(count) to Recently Deleted (\(bytes))", role: .destructive) {
                         isConfirmingDelete = true
                     }
+                    .monospacedDigit()
                     .buttonStyle(.bordered)
                 }
             }
@@ -606,6 +712,9 @@ public struct PhotosDeepHygieneView: View {
     }
 
     private func findingsHeaderText(visibleCount: Int, totalCount: Int) -> String {
+        if !trimmedQuery.isEmpty {
+            return "Matches (\(visibleCount))"
+        }
         if let filter = model.selectedFilter {
             return "\(filter.shortTitle) (\(visibleCount))"
         }
@@ -631,7 +740,7 @@ private struct CategoryFilterPill: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(title) (\(count))")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(isSelected ? Color.white : Color.primary)
                     Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
                         .font(.caption2.monospacedDigit())
@@ -689,7 +798,7 @@ private struct FindingRow: View {
                     }
 
                     Text(metadataCaption)
-                        .font(.caption2)
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
