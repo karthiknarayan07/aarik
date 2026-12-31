@@ -9,19 +9,34 @@ import UniformTypeIdentifiers
 public struct MetadataActionView: View {
     private let workspace: MetadataWorkspace
     private let action: MetadataAction
+    private let onOpenAction: ((MetadataAction) -> Void)?
 
-    public init(workspace: MetadataWorkspace, action: MetadataAction) {
+    public init(
+        workspace: MetadataWorkspace,
+        action: MetadataAction,
+        onOpenAction: ((MetadataAction) -> Void)? = nil
+    ) {
         self.workspace = workspace
         self.action = action
+        self.onOpenAction = onOpenAction
     }
 
     public var body: some View {
-        MetadataActionContent(model: workspace.model(for: action))
+        MetadataActionContent(
+            workspace: workspace,
+            model: workspace.model(for: action),
+            onOpenAction: onOpenAction
+        )
     }
 }
 
 private struct MetadataActionContent: View {
+    let workspace: MetadataWorkspace
     @Bindable var model: MetadataToolModel
+    let onOpenAction: ((MetadataAction) -> Void)?
+    #if os(iOS)
+        @Environment(\.openToolRoute) private var openToolRoute
+    #endif
     @State private var isImporting = false
     @State private var isImportingSecondCompare = false
     @State private var exportURLs: [URL] = []
@@ -121,11 +136,15 @@ private struct MetadataActionContent: View {
 
             switch model.action {
             case .scrub:
+                scrubRiskSection
                 scrubOptionsSection
                 if !model.scrubResults.isEmpty {
                     scrubResultsSection
                 }
             case .inspect:
+                if let report = model.inspectedAuditReport {
+                    inspectAuditSection(report)
+                }
                 inspectSection
                 if let comparison = model.comparison {
                     compareDiffSection(comparison)
@@ -175,8 +194,54 @@ private struct MetadataActionContent: View {
 
     // MARK: - Scrub
 
+    @ViewBuilder private var scrubRiskSection: some View {
+        if let report = model.scrubAuditReport {
+            Section("Privacy Risk") {
+                privacyRiskBadge(report)
+            }
+        } else if model.isAuditingScrubInputs {
+            Section("Privacy Risk") {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking privacy risk…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var scrubOptionsSection: some View {
         Section("What to Remove") {
+            VStack(alignment: .leading, spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(MetadataPrivacyProfile.allCases) { profile in
+                            let isSelected = model.activePrivacyProfile == profile
+                            Button {
+                                model.applyPrivacyProfile(profile)
+                            } label: {
+                                Label(profile.title, systemImage: profile.systemImage)
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        isSelected ? model.action.color : Color.secondary.opacity(0.14),
+                                        in: .capsule
+                                    )
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("metadata.profile.\(profile.id)")
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                Text(model.activePrivacyProfile?.subtitle ?? "Custom tag selection")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Toggle("GPS & Location Coordinates", isOn: $model.scrubOptions.stripLocation)
             Toggle("Camera Model, Serial & Maker Notes", isOn: $model.scrubOptions.stripCameraAndDevice)
             Toggle("Author, Creator App & Keywords", isOn: $model.scrubOptions.stripAuthorAndDocument)
@@ -229,6 +294,139 @@ private struct MetadataActionContent: View {
     }
 
     // MARK: - Inspect & Compare
+
+    private func inspectAuditSection(_ report: PrivacyAuditReport) -> some View {
+        Section("Privacy Risk Audit") {
+            VStack(alignment: .leading, spacing: 10) {
+                privacyRiskBadge(report, showInlineGPS: false)
+
+                if report.gpsSummary != nil || report.deviceSummary != nil || report.authorSummary != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let gps = report.gpsSummary {
+                            auditCallout(icon: "location.fill", color: .red, label: "GPS", value: gps)
+                        }
+                        if let device = report.deviceSummary {
+                            auditCallout(icon: "camera.fill", color: .orange, label: "Device", value: device)
+                        }
+                        if let author = report.authorSummary {
+                            auditCallout(icon: "person.fill", color: .orange, label: "Author", value: author)
+                        }
+                    }
+                } else if let dateFinding = report.findings.first(where: { $0.id == "dates" }) {
+                    auditCallout(icon: "calendar", color: .blue, label: "Dates", value: dateFinding.detail)
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        scrubInspectedButton
+                        copyExportButtons
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        scrubInspectedButton
+                        HStack(spacing: 8) {
+                            copyExportButtons
+                        }
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder private var scrubInspectedButton: some View {
+        if let firstURL = model.inputURLs.first {
+            Button {
+                openScrub(for: firstURL)
+            } label: {
+                Label("Scrub This File", systemImage: "shield.checkered")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .accessibilityIdentifier("metadata.inspect.scrubFile")
+        }
+    }
+
+    @ViewBuilder private var copyExportButtons: some View {
+        Button {
+            model.copyInspectedMetadata(as: .json)
+        } label: {
+            let copied = model.copiedExportFormat == .json
+            Label(copied ? "Copied JSON" : "Copy JSON", systemImage: copied ? "checkmark" : "curlybraces")
+        }
+        .buttonStyle(.bordered)
+        .tint(model.copiedExportFormat == .json ? .green : model.action.color)
+        .accessibilityIdentifier("metadata.inspect.copyJSON")
+
+        Button {
+            model.copyInspectedMetadata(as: .csv)
+        } label: {
+            let copied = model.copiedExportFormat == .csv
+            Label(copied ? "Copied CSV" : "Copy CSV", systemImage: copied ? "checkmark" : "tablecells")
+        }
+        .buttonStyle(.bordered)
+        .tint(model.copiedExportFormat == .csv ? .green : model.action.color)
+        .accessibilityIdentifier("metadata.inspect.copyCSV")
+    }
+
+    private func privacyRiskBadge(_ report: PrivacyAuditReport, showInlineGPS: Bool = true) -> some View {
+        let color = riskColor(report.riskLevel)
+        let subtitle = showInlineGPS ? (report.gpsSummary ?? report.riskLevel.summary) : report.riskLevel.summary
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: report.riskLevel.systemImage)
+                .font(.title3)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(report.badgeSummary)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(color)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(color.opacity(0.12), in: .rect(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func auditCallout(icon: String, color: Color, label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(color)
+                .frame(width: 16)
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+        }
+    }
+
+    private func riskColor(_ level: PrivacyRiskLevel) -> Color {
+        switch level {
+        case .clean: .green
+        case .low: .blue
+        case .medium: .orange
+        case .high: .red
+        }
+    }
+
+    private func openScrub(for url: URL) {
+        workspace.sendToScrub(url)
+        if let onOpenAction {
+            onOpenAction(.scrub)
+        } else {
+            #if os(iOS)
+                openToolRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.scrub.id))
+            #endif
+        }
+    }
 
     private var inspectSection: some View {
         Section {

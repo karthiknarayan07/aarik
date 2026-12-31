@@ -18,6 +18,7 @@ let package = Package(
             name: "MetadataToolTests",
             dependencies: [
                 "MetadataTool",
+                .product(name: "AppCore", package: "Core"),
                 .product(name: "Assistant", package: "Core"),
                 .product(name: "MediaTestSupport", package: "Core"),
             ]),

@@ -117,7 +117,7 @@ struct MetadataActionRow: View {
 
         public var body: some View {
             if let page, let action = MetadataAction(rawValue: page) {
-                MetadataActionView(workspace: workspace, action: action)
+                MetadataActionView(workspace: workspace, action: action, onOpenAction: { open($0.id) })
             } else {
                 MetadataOverviewView(
                     open: { open($0.id) },

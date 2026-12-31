@@ -87,6 +87,11 @@ public final class MetadataWorkspace {
         model(for: action).addFiles(supported)
     }
 
+    public func sendToScrub(_ url: URL) {
+        guard Self.isSupported(url) else { return }
+        model(for: .scrub).replaceFiles([url])
+    }
+
     public func cancelAllAndWait() async {
         for model in models.values {
             await model.cancelAndWait()
@@ -99,6 +104,12 @@ public final class MetadataWorkspace {
     }
 }
 
+/// Export formats supported by the metadata inspector clipboard actions.
+enum MetadataExportFormat: String, Sendable {
+    case json
+    case csv
+}
+
 /// Observable per-action view model for Clean Metadata, Inspect & Compare, Fix Capture Dates, and Batch Rename.
 @MainActor
 @Observable
@@ -109,6 +120,8 @@ final class MetadataToolModel {
     @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var currentTask: Task<Void, Never>?
+    @ObservationIgnored private var scrubAuditTask: Task<Void, Never>?
+    @ObservationIgnored private var exportCopyTask: Task<Void, Never>?
 
     private(set) var inputURLs: [URL] = []
     private(set) var isWorking = false
@@ -117,9 +130,13 @@ final class MetadataToolModel {
     // Scrub options & outputs
     var scrubOptions = MetadataScrubOptions.shareSafe
     private(set) var scrubResults: [MetadataScrubResult] = []
+    private(set) var scrubAuditReport: PrivacyAuditReport?
+    private(set) var isAuditingScrubInputs = false
 
     // Inspect & Compare state
     private(set) var inspectedInventory: MetadataInventory?
+    private(set) var inspectedAuditReport: PrivacyAuditReport?
+    private(set) var copiedExportFormat: MetadataExportFormat?
     private(set) var compareSecondURL: URL?
     private(set) var comparison: MetadataComparisonResult?
 
@@ -146,6 +163,10 @@ final class MetadataToolModel {
     private(set) var smartStemOverrides: [String: String] = [:]
     private(set) var lastRenameUndoReceipt: RenameUndoReceipt?
     private(set) var renameStatusMessage: String?
+
+    var activePrivacyProfile: MetadataPrivacyProfile? {
+        MetadataPrivacyProfile.matching(scrubOptions)
+    }
 
     var canSuggestSmartNames: Bool {
         action == .rename && !inputURLs.isEmpty && !isWorking && assistantClient?.isAvailable == true
@@ -184,6 +205,15 @@ final class MetadataToolModel {
         onInputsChanged()
     }
 
+    func replaceFiles(_ urls: [URL]) {
+        guard !isWorking else {
+            addFiles(urls)
+            return
+        }
+        clearAll()
+        addFiles(urls)
+    }
+
     func setSecondComparisonFile(_ url: URL) {
         guard MetadataWorkspace.isSupported(url) else { return }
         compareSecondURL = url
@@ -201,18 +231,29 @@ final class MetadataToolModel {
     func cancelWork() {
         currentTask?.cancel()
         currentTask = nil
+        scrubAuditTask?.cancel()
+        scrubAuditTask = nil
         isWorking = false
+        isAuditingScrubInputs = false
     }
 
     func clearAll() {
         currentTask?.cancel()
         currentTask = nil
+        scrubAuditTask?.cancel()
+        scrubAuditTask = nil
+        exportCopyTask?.cancel()
+        exportCopyTask = nil
         for result in scrubResults {
             store.removeItem(at: result.outputURL.deletingLastPathComponent())
         }
         scrubResults = []
+        scrubAuditReport = nil
+        isAuditingScrubInputs = false
         inputURLs = []
         inspectedInventory = nil
+        inspectedAuditReport = nil
+        copiedExportFormat = nil
         compareSecondURL = nil
         comparison = nil
         datePreviews = []
@@ -225,14 +266,21 @@ final class MetadataToolModel {
 
     func cancelAndWait() async {
         currentTask?.cancel()
+        scrubAuditTask?.cancel()
+        exportCopyTask?.cancel()
         await currentTask?.value
+        await scrubAuditTask?.value
+        await exportCopyTask?.value
         currentTask = nil
+        scrubAuditTask = nil
+        exportCopyTask = nil
     }
 
     private func onInputsChanged() {
         switch action {
         case .scrub:
             scrubResults = []
+            refreshScrubAudit()
         case .inspect:
             refreshInspection()
         case .fixDates:
@@ -243,6 +291,38 @@ final class MetadataToolModel {
     }
 
     // MARK: - Scrubbing
+
+    func applyPrivacyProfile(_ profile: MetadataPrivacyProfile) {
+        scrubOptions = profile.scrubOptions
+    }
+
+    private func refreshScrubAudit() {
+        scrubAuditTask?.cancel()
+        guard !inputURLs.isEmpty else {
+            scrubAuditReport = nil
+            isAuditingScrubInputs = false
+            return
+        }
+        let urls = inputURLs
+        isAuditingScrubInputs = true
+
+        scrubAuditTask = Task { [weak self] in
+            let report = await Task.detached(priority: .userInitiated) { () -> PrivacyAuditReport? in
+                var reports: [PrivacyAuditReport] = []
+                for url in urls {
+                    if Task.isCancelled { return nil }
+                    if let inventory = try? await MetadataInspectorService.inventory(of: url) {
+                        reports.append(MetadataPrivacyAuditor.audit(inventory))
+                    }
+                }
+                guard !Task.isCancelled, !reports.isEmpty else { return nil }
+                return PrivacyAuditReport.aggregate(reports)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.scrubAuditReport = report
+            self.isAuditingScrubInputs = false
+        }
+    }
 
     func runScrub() {
         guard !isWorking, !inputURLs.isEmpty else { return }
@@ -298,9 +378,12 @@ final class MetadataToolModel {
 
     private func refreshInspection() {
         currentTask?.cancel()
+        exportCopyTask?.cancel()
         comparison = nil
+        copiedExportFormat = nil
         guard let first = inputURLs.first else {
             inspectedInventory = nil
+            inspectedAuditReport = nil
             return
         }
         isWorking = true
@@ -308,27 +391,58 @@ final class MetadataToolModel {
 
         currentTask = Task { [weak self] in
             do {
-                let inventory = try await MetadataInspectorService.inventory(of: first)
-                let diffResult: MetadataComparisonResult? =
-                    if let second {
-                        try await MetadataInspectorService.compare(first: first, second: second)
-                    } else {
-                        nil
-                    }
+                let (inventory, auditReport, diffResult) = try await Task.detached(priority: .userInitiated) {
+                    let inventory = try await MetadataInspectorService.inventory(of: first)
+                    let report = MetadataPrivacyAuditor.audit(inventory)
+                    let diffResult: MetadataComparisonResult? =
+                        if let second {
+                            try await MetadataInspectorService.compare(first: first, second: second)
+                        } else {
+                            nil
+                        }
+                    return (inventory, report, diffResult)
+                }.value
                 try Task.checkCancellation()
-                await MainActor.run {
-                    guard let self else { return }
-                    self.inspectedInventory = inventory
-                    self.comparison = diffResult
-                    self.isWorking = false
-                }
+                guard let self else { return }
+                self.inspectedInventory = inventory
+                self.inspectedAuditReport = auditReport
+                self.comparison = diffResult
+                self.isWorking = false
             } catch is CancellationError {
-                await MainActor.run { self?.isWorking = false }
+                self?.isWorking = false
             } catch {
-                await MainActor.run {
-                    self?.error = error.localizedDescription
-                    self?.isWorking = false
-                }
+                self?.error = error.localizedDescription
+                self?.isWorking = false
+            }
+        }
+    }
+
+    func copyInspectedMetadata(as format: MetadataExportFormat, pasteboard: (any Pasteboarding)? = nil) {
+        guard let inventory = inspectedInventory else { return }
+        exportCopyTask?.cancel()
+        let targetPasteboard = pasteboard ?? SystemPasteboard()
+
+        exportCopyTask = Task { [weak self] in
+            let exported: String
+            do {
+                exported = try await Task.detached(priority: .userInitiated) {
+                    switch format {
+                    case .json: try MetadataPrivacyAuditor.exportJSON(inventory)
+                    case .csv: MetadataPrivacyAuditor.exportCSV(inventory)
+                    }
+                }.value
+            } catch is CancellationError {
+                return
+            } catch {
+                self?.error = "Could not export metadata: \(error.localizedDescription)"
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            targetPasteboard.copy(text: exported)
+            self.copiedExportFormat = format
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled, self.copiedExportFormat == format {
+                self.copiedExportFormat = nil
             }
         }
     }
