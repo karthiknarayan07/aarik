@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// Browse tab's stack, with no tab bar of its own) and answers Search. The tab and the open tool are kept in
 /// `SceneStorage`, so a relaunch lands in the same place, and a first launch shows the short onboarding once.
 struct IOSRootView: View {
-    let shell: IOSShell
+    @Bindable var shell: IOSShell
     @SceneStorage("rootTab") private var storedTab = ""
     @SceneStorage("openTool") private var storedTool = ""
     @AppStorage(IOSOnboarding.completedKey) private var hasOnboarded = false
@@ -25,6 +25,16 @@ struct IOSRootView: View {
                 NavigationStack {
                     if let scene = shell.scenes.first {
                         scene.summary()
+                            .toolbar {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    Button {
+                                        shell.openSettings()
+                                    } label: {
+                                        Label("Settings", systemImage: "gearshape")
+                                    }
+                                    .accessibilityIdentifier("home.settings")
+                                }
+                            }
                     } else {
                         ContentUnavailableView("Nothing Here Yet", systemImage: "house")
                     }
@@ -43,7 +53,7 @@ struct IOSRootView: View {
                 }
             }
             Tab(value: IOSTab.search, role: .search) {
-                IOSSearchTab(scenes: shell.scenes)
+                IOSSearchTab(shell: shell)
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -79,7 +89,20 @@ struct IOSRootView: View {
             }
         }
         .animation(.smooth, value: hasOnboarded)
+        .preferredColorScheme(shell.appearance.preferredColorScheme)
         .modifier(SheetsModifier(scenes: shell.scenes))
+        .sheet(isPresented: $shell.isShowingSettings) {
+            IOSSettingsSheet(shell: shell) {
+                shell.isShowingSettings = false
+            }
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
+        }
+        .sheet(isPresented: $shell.isShowingWhatsNew) {
+            IOSWhatsNewView {
+                shell.isShowingWhatsNew = false
+            }
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
+        }
         .task {
             restore()
             routePending()
@@ -125,7 +148,9 @@ struct IOSRootView: View {
             // The demo launch (a scripted assistant, for screenshots) opens on Ask.
             if CommandLine.arguments.contains("-AssistantDemo") { tab = .ask }
         #endif
-        if shell.scenes.contains(where: { $0.id == storedTool }) { toolsPath = [ToolRoute(toolID: storedTool)] }
+        if shell.visibleScenes.contains(where: { $0.id == storedTool }) {
+            toolsPath = [ToolRoute(toolID: storedTool)]
+        }
     }
 }
 
@@ -141,12 +166,13 @@ private struct IOSToolsGrid: View {
     @State private var isImporterPresented = false
 
     private var orderedScenes: [AnyIOSToolScene] {
-        let byID = Dictionary(uniqueKeysWithValues: shell.scenes.map { ($0.id, $0) })
-        return shell.toolUsage.orderedToolIDs(from: shell.scenes.map(\.id)).compactMap { byID[$0] }
+        let active = shell.visibleScenes
+        let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
+        return shell.toolUsage.orderedToolIDs(from: active.map(\.id)).compactMap { byID[$0] }
     }
 
     private var recentPills: [(entry: ToolLaunchRecord, scene: AnyIOSToolScene)] {
-        let byID = Dictionary(uniqueKeysWithValues: shell.scenes.map { ($0.id, $0) })
+        let byID = Dictionary(uniqueKeysWithValues: shell.visibleScenes.map { ($0.id, $0) })
         return shell.toolUsage.recentEntries.prefix(6).compactMap { entry in
             guard let scene = byID[entry.toolID] else { return nil }
             return (entry, scene)
@@ -172,6 +198,14 @@ private struct IOSToolsGrid: View {
         }
         .navigationTitle("Browse")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    shell.openSettings()
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .accessibilityIdentifier("browse.settings")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     isImporterPresented = true
@@ -351,15 +385,25 @@ private enum IOSTint {
     }
 }
 
-/// Search across every tool and the primary library; a result pushes in the Search tab's own stack.
+/// Search across every enabled tool and the primary library; a result pushes in the Search tab's own stack.
 private struct IOSSearchTab: View {
-    let scenes: [AnyIOSToolScene]
+    let shell: IOSShell
     @State private var query = ""
 
     private var matchingTools: [AnyIOSToolScene] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        return scenes.filter { $0.tool.title.localizedCaseInsensitiveContains(trimmed) }
+        let matched = shell.visibleScenes.filter { $0.tool.title.localizedCaseInsensitiveContains(trimmed) }
+        let normalized = CommandBarQueryMemory.normalized(trimmed)
+        guard !normalized.isEmpty else { return matched }
+        return matched.enumerated().sorted { lhs, rhs in
+            let leftBoost = shell.queryMemory.boost(normalizedQuery: normalized, id: lhs.element.id)
+            let rightBoost = shell.queryMemory.boost(normalizedQuery: normalized, id: rhs.element.id)
+            if leftBoost != rightBoost {
+                return leftBoost > rightBoost
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
     }
 
     var body: some View {
@@ -377,6 +421,11 @@ private struct IOSSearchTab: View {
                                         .background(IOSTint.color(for: scene.id).opacity(0.16), in: .capsule)
                                 }
                                 .buttonStyle(.plain)
+                                .simultaneousGesture(
+                                    TapGesture().onEnded {
+                                        shell.queryMemory.record(query: query, id: scene.id)
+                                    }
+                                )
                             }
                         }
                         .padding(.horizontal)
@@ -384,7 +433,7 @@ private struct IOSSearchTab: View {
                     }
                 }
                 Group {
-                    if let scene = scenes.first {
+                    if let scene = shell.scenes.first {
                         scene.search(query: query)
                     } else {
                         ContentUnavailableView.search(text: query)
@@ -393,7 +442,7 @@ private struct IOSSearchTab: View {
             }
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Search tools and library")
-            .routeDestinations(scenes)
+            .routeDestinations(shell.scenes)
         }
     }
 }

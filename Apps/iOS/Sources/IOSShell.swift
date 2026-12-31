@@ -23,11 +23,30 @@ final class IOSShell {
     let tools: [any Tool]
     /// One scene per tool offered on iOS; the shell knows only `Tool` and `IOSToolScene`.
     let scenes: [AnyIOSToolScene]
+    /// On-device application support directory storing queues and local workspace state.
+    let storageDirectory: URL
     /// Tracks pinned favorite tools and recently opened tool pages across the Browse launchpad.
     let toolUsage: ToolUsageStore
+    /// Controls which optional tools are enabled across Browse and Search without deleting their settings.
+    let toolAvailability: ToolAvailabilityStore
+    /// In-memory query frequency memory for ranking frequent Search picks first.
+    let queryMemory = CommandBarQueryMemoryStore()
+    /// Tracks which app version's release highlights the user has seen on this device.
+    let highlightsTracker: ReleaseHighlightsTracker
+    /// User-selected app appearance (System, Light, or Dark).
+    var appearance: AppAppearance {
+        didSet {
+            guard appearance != oldValue else { return }
+            services.defaults.set(appearance.rawValue, forKey: AppAppearance.defaultsKey)
+        }
+    }
+    /// Whether the iOS Settings sheet is presented.
+    var isShowingSettings = false
+    /// Whether the What’s New release highlights sheet is presented.
+    var isShowingWhatsNew = false
     /// Tracks recent output batches across tools so users can quickly share or inspect them.
     let recentOutputs: RecentOutputsStore
-    /// Where a hand-off should land (Convert's Queue); the root view consumes it once it is showing the tabs, so a
+    /// Where a hand-off should land (the Queue); the root view consumes it once it is showing the tabs, so a
     /// cold launch or the onboarding never loses or interrupts it.
     var handoff = HandoffGate()
     private let backgroundRun: BackgroundRunCoordinator
@@ -38,6 +57,11 @@ final class IOSShell {
     @ObservationIgnored private var quickLaunchObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var recordedJobIDs: Set<UUID> = []
     @ObservationIgnored private var hasSeededRecordedJobs = false
+
+    /// Scenes currently enabled by `toolAvailability`, preserving registration order.
+    var visibleScenes: [AnyIOSToolScene] {
+        scenes.filter { toolAvailability.isEnabled($0.id) }
+    }
 
     init(
         directory: URL = IOSShell.supportDirectory(),
@@ -50,8 +74,8 @@ final class IOSShell {
                 defaults.set(false, forKey: IOSOnboarding.completedKey)
             }
         #endif
-        // On iOS a run starts only when the person starts it (Convert Now, or Start on the Queue): it holds a Live
-        // Activity and background time. The Mac's auto-start setting, if an earlier build stored one, doesn't apply.
+        // On iOS a run starts only when the person starts it: it holds a Live Activity and background time.
+        // The Mac's auto-start setting, if an earlier build stored one, doesn't apply.
         defaults.removeObject(forKey: SettingsStore.Keys.autoStartQueue)
         let services = AppServices(
             directory: directory, defaults: defaults, photoStore: photoStore,
@@ -60,7 +84,12 @@ final class IOSShell {
         let convert = ConvertModel(services: services)
         self.services = services
         self.convert = convert
+        self.storageDirectory = directory
         self.toolUsage = ToolUsageStore(defaults: defaults)
+        self.toolAvailability = ToolAvailabilityStore(
+            defaults: defaults, protectedToolIDs: [convert.tool.id])
+        self.highlightsTracker = ReleaseHighlightsTracker(defaults: defaults)
+        self.appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
         let recentOutputs = RecentOutputsStore(defaults: defaults)
         self.recentOutputs = recentOutputs
         let tools = ToolRegistry.tools(
@@ -125,6 +154,32 @@ final class IOSShell {
         observeQuickLaunchNotifications()
         consumeQuickLaunchRoute()
         pickUpStaged()
+        let args = ProcessInfo.processInfo.arguments
+        let isAutomated = args.contains("-uiTesting") || args.contains("-uiTestingFreshOnboarding")
+        if !isAutomated, highlightsTracker.shouldPresentOnLaunch(currentVersion: AppInfo.version) {
+            highlightsTracker.markSeen(version: AppInfo.version)
+            isShowingWhatsNew = true
+        }
+    }
+
+    func openSettings() {
+        isShowingSettings = true
+    }
+
+    func openWhatsNew() {
+        highlightsTracker.markSeen(version: AppInfo.version)
+        isShowingSettings = false
+        isShowingWhatsNew = true
+    }
+
+    /// Re-reads in-memory stores after importing a settings backup or resetting portable preferences.
+    func reloadPreferencesAfterBackupChange() {
+        let defaults = services.defaults
+        appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
+        toolAvailability.reloadFromDefaults()
+        services.speed = services.settings.speed
+        convert.applyDefaultAdvancedOptions()
+        convert.applyDefaultSaveLocation()
     }
 
     private func recordCompletedJobs(_ jobs: [Job]) {
@@ -345,7 +400,7 @@ final class IOSShell {
             }
         }
 
-        /// With `-uiTestingProbe <file>`, samples this process's memory and CPU into that file for the performance tests.
+        /// With `-uiTestingProbe <file>`, samples this process's memory and CPU into that file for performance tests.
         private func startPerformanceProbe() {
             guard
                 let path = LaunchArguments.value(of: "-uiTestingProbe", in: ProcessInfo.processInfo.arguments)
@@ -356,8 +411,8 @@ final class IOSShell {
         private func startPerformanceProbe() {}
     #endif
 
-    /// The real library, or in a Debug build with `-uiTestingFakePhotos <count>` a synthetic one of that many videos (the
-    /// scroll performance test).
+    /// The real library, or in a Debug build with `-uiTestingFakePhotos <count>` a synthetic one of that many videos
+    /// (the scroll performance test).
     nonisolated static func defaultPhotoStore() -> any PhotoStore {
         #if DEBUG
             if let count = LaunchArguments.value(of: "-uiTestingFakePhotos", in: ProcessInfo.processInfo.arguments)
