@@ -20,6 +20,12 @@ struct PendingSmartPaste: Equatable, Sendable {
     let payload: SmartPastePayload
 }
 
+/// Imported files paired with their contextual Universal Action Lens recommendations.
+struct IOSPendingActionLens: Equatable, Sendable {
+    let urls: [URL]
+    let plan: StudioLensPlan
+}
+
 /// The iOS composition root: builds `AppServices`, `ConvertModel` and `ConvertIOSScene`, filters tools by `.iOS`,
 /// and wires the iOS platform host actions.
 @MainActor
@@ -87,6 +93,8 @@ final class IOSShell {
     let fileLabWorkspace: FileLabWorkspace
     /// Multi-option clipboard payload waiting for a one-tap tool choice on Studio Home.
     var pendingSmartPaste: PendingSmartPaste?
+    /// Imported files awaiting a one-tap tool pick in the Universal Action Lens sheet.
+    var pendingActionLens: IOSPendingActionLens?
     /// Local encrypted peer-to-peer Continuity Drop session model.
     @ObservationIgnored lazy var continuityDrop = LocalContinuityDropModel(
         recentOutputs: recentOutputs
@@ -473,6 +481,120 @@ final class IOSShell {
         toast.show("Sent to \(target.title)", systemImage: target.systemImage, tint: target.tint)
     }
 
+    /// Stages security-scoped imported files off the main actor and presents the Universal Action Lens sheet.
+    func presentActionLens(for urls: [URL]) {
+        let validURLs = urls.filter(\.isFileURL)
+        guard !validURLs.isEmpty else { return }
+        Task { [weak self] in
+            let staged = await Task.detached(priority: .userInitiated) {
+                Self.stageImportedFiles(validURLs)
+            }.value
+            let resolved = staged.isEmpty ? validURLs : staged
+            guard !resolved.isEmpty else { return }
+            let plan = StudioUniversalActionLensEngine.plan(for: resolved, includeMacShelf: false)
+            guard !plan.suggestions.isEmpty else {
+                await self?.routeImportedFiles(resolved)
+                return
+            }
+            self?.pendingActionLens = IOSPendingActionLens(urls: resolved, plan: plan)
+        }
+    }
+
+    /// Routes the staged Action Lens files into the chosen studio action, dismisses the sheet, and posts a toast.
+    func executeActionLens(_ kind: StudioLensActionKind) {
+        guard let pending = pendingActionLens else { return }
+        pendingActionLens = nil
+
+        let files = pending.urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+
+        switch kind {
+        case .mediaOptimize:
+            Task { await routeImportedFiles(files) }
+            toast.show("Sent to \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .videoCrop:
+            fileLabWorkspace.receive(urls: files, action: .videoCrop)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.videoCrop.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .videoStoryboard:
+            fileLabWorkspace.receive(urls: files, action: .videoStoryboard)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.videoStoryboard.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .imageStudio:
+            fileLabWorkspace.receive(urls: files, action: .imageStudio)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.imageStudio.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .batchResize:
+            fileLabWorkspace.receive(urls: files, action: .batchResize)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.batchResize.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .colorPalette:
+            fileLabWorkspace.receive(urls: files, action: .colorPalette)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.colorPalette.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .photoCollage:
+            fileLabWorkspace.receive(urls: files, action: .photoCollage)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.photoCollage.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .pdfCompress:
+            pdfWorkspace.receive(PDFServiceRequest(action: .compress, urls: files))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.compress.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .pdfMerge:
+            pdfWorkspace.receive(PDFServiceRequest(action: .merge, urls: files))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.merge.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .pdfOrganize:
+            pdfWorkspace.receive(PDFServiceRequest(action: .organize, urls: files))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.organize.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .pdfBatchOCR:
+            pdfWorkspace.receive(PDFServiceRequest(action: .batchOCR, urls: files))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.batchOCR.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .pdfFillForm:
+            pdfWorkspace.receive(PDFServiceRequest(action: .fillForm, urls: files))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.fillForm.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .stripMetadata:
+            metadataWorkspace.receive(urls: files, action: .scrub)
+            stageRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.scrub.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .specMatrix:
+            metadataWorkspace.receive(urls: files, action: .specMatrix)
+            stageRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.specMatrix.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .cleanArchive:
+            fileLabWorkspace.receive(urls: files, action: .archive)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archive.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .continuityDrop:
+            continuityDrop.addFiles(files)
+            openContinuityDrop()
+            toast.show("Sent to \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .dropShelf:
+            continuityDrop.addFiles(files)
+            openContinuityDrop()
+            toast.show("Sent to Continuity Drop", systemImage: "antenna.radiowaves.left.and.right", tint: .teal)
+        }
+    }
+
     private func stageRoute(_ route: ToolRoute) {
         guard scenes.contains(where: { $0.id == route.toolID }) else { return }
         handoff.stage(route)
@@ -815,21 +937,35 @@ final class IOSShell {
     func routeImportedFiles(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
         let partition = await Task.detached(priority: .userInitiated) {
-            let importRoot = FileManager.default.temporaryDirectory.appending(
-                path: "quick-import", directoryHint: .isDirectory)
-            let store = StagedInputs(directory: importRoot)
-            var staged: [URL] = []
-            for url in urls {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard !StagedInputs.isSymbolicLink(url) else { continue }
-                if let copied = try? store.stage(copying: url) {
-                    staged.append(copied)
-                }
-            }
+            let staged = Self.stageImportedFiles(urls)
             return UniversalDropClassifier.partition(staged)
         }.value
         deliver(partition: partition)
+    }
+
+    private nonisolated static func stageImportedFiles(_ urls: [URL]) -> [URL] {
+        let importRoot = FileManager.default.temporaryDirectory.appending(
+            path: "quick-import", directoryHint: .isDirectory
+        )
+        let normalizedRoot = importRoot.standardizedFileURL.path(percentEncoded: false)
+        let store = StagedInputs(directory: importRoot)
+        var staged: [URL] = []
+        for url in urls {
+            let normalizedURL = url.standardizedFileURL.path(percentEncoded: false)
+            if normalizedURL.hasPrefix(normalizedRoot + "/"),
+                FileManager.default.fileExists(atPath: normalizedURL)
+            {
+                staged.append(url)
+                continue
+            }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard !StagedInputs.isSymbolicLink(url) else { continue }
+            if let copied = try? store.stage(copying: url) {
+                staged.append(copied)
+            }
+        }
+        return staged
     }
 
     /// Picks up files the share extension or App Intent staged in the App Group, and routes them to the matching tool.

@@ -1,18 +1,30 @@
 import AppCore
 import AppServices
 import Convert
+import PDFTool
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Unified cross-tool Studio Home for iPhone and iPad: universal file drop canvas, quick studio actions,
-/// live pulse summary, pinned-first Bento suite gallery, and shareable recent outputs.
+/// Action-first iOS 26 Studio command center: universal import drop canvas launching the Action Lens, tactile
+/// 4-tile quick action dock, smart paste strip, live studio pulse, pinned quick-jump strip, and utility shortcuts.
 struct IOSStudioHomeView: View {
     @Bindable var shell: IOSShell
     let onOpen: (ToolRoute) -> Void
+    var onBrowseTools: (() -> Void)? = nil
 
     @Environment(\.studioDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isImporting = false
+
+    private struct QuickJumpItem: Identifiable {
+        let id: String
+        let scene: AnyIOSToolScene
+        let route: ToolRoute
+        let subtitle: String
+        let isPinned: Bool
+        let badge: String?
+    }
 
     private var orderedScenes: [AnyIOSToolScene] {
         let active = shell.visibleScenes
@@ -20,20 +32,57 @@ struct IOSStudioHomeView: View {
         return shell.toolUsage.orderedToolIDs(from: active.map(\.id)).compactMap { byID[$0] }
     }
 
+    private var quickJumpItems: [QuickJumpItem] {
+        let byID = Dictionary(uniqueKeysWithValues: shell.visibleScenes.map { ($0.id, $0) })
+        var items: [QuickJumpItem] = []
+        var seenRoutes: Set<String> = []
+
+        // Show pinned tools first so favorites stay anchored at the leading edge.
+        for scene in orderedScenes where shell.toolUsage.isPinned(scene.id) {
+            let key = scene.id
+            guard seenRoutes.insert(key).inserted else { continue }
+            items.append(makeQuickJumpItem(scene: scene, page: nil))
+        }
+
+        // Next include recently opened tool pages for 1-tap resume.
+        for entry in shell.toolUsage.recentEntries.prefix(6) {
+            guard let scene = byID[entry.toolID] else { continue }
+            let key = entry.page.map { "\(entry.toolID).\($0)" } ?? entry.toolID
+            guard seenRoutes.insert(key).inserted else { continue }
+            items.append(makeQuickJumpItem(scene: scene, page: entry.page))
+        }
+
+        // Fill remaining slots with enabled suites so a fresh install still offers immediate quick-jumps.
+        for scene in orderedScenes where items.count < 6 {
+            let key = scene.id
+            guard seenRoutes.insert(key).inserted else { continue }
+            items.append(makeQuickJumpItem(scene: scene, page: nil))
+        }
+
+        return items
+    }
+
+    private var dockColumns: [GridItem] {
+        [
+            GridItem(.flexible(), spacing: density.gridSpacing),
+            GridItem(.flexible(), spacing: density.gridSpacing),
+        ]
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 heroDropSection
+                quickActionDock
                 if let pending = shell.pendingSmartPaste {
                     smartPasteStrip(for: pending)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                quickActionsStrip
                 studioPulseCard
-                suitesGridSection
-                if !shell.recentOutputs.entries.isEmpty {
-                    recentOutputsSection
+                if !quickJumpItems.isEmpty {
+                    pinnedQuickJumpSection
                 }
+                utilityShortcutsSection
             }
             .padding(density.cardPadding)
             .padding(.bottom, 16)
@@ -41,23 +90,23 @@ struct IOSStudioHomeView: View {
         }
         .studioFileImporter(
             isPresented: $isImporting,
-            allowedContentTypes: [.movie, .image, .pdf, .data],
+            allowedContentTypes: [.movie, .image, .pdf, .audio, .data],
             allowsMultipleSelection: true
         ) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
-            Task { await shell.routeImportedFiles(urls) }
+            shell.presentActionLens(for: urls)
         }
     }
 
-    // MARK: - Hero Drop Canvas
+    // MARK: - Hero Import Drop Canvas
 
     private var heroDropSection: some View {
         StudioHeroDropCanvas(
-            title: "Import Files to Begin",
-            subtitle: "Pick videos, photos, PDFs, or archives — routed straight to the right offline tool.",
+            title: "Drop or Import Any File",
+            subtitle: "Pick videos, photos, PDFs, audio, or archives — choose the sharpest offline action in one tap.",
             systemImage: "sparkles.rectangle.stack.fill",
             tint: .blue,
-            badges: ["Video", "Photo", "PDF", "Archive"],
+            badges: ["Video", "Photo", "PDF", "Audio", "Archive"],
             primaryButtonTitle: "Choose Files…",
             onPrimaryAction: {
                 StudioHaptics.lightImpact()
@@ -67,6 +116,127 @@ struct IOSStudioHomeView: View {
         .accessibilityIdentifier("home.heroDrop")
     }
 
+    // MARK: - Tactile 4-Tile Quick Action Dock
+
+    private var quickActionDock: some View {
+        let peerCount = shell.continuityDrop.peers.count
+        let scanAvailable = shell.visibleScenes.contains(where: { $0.id == DocumentTool().id })
+
+        return LazyVGrid(columns: dockColumns, spacing: density.gridSpacing) {
+            dockTile(
+                title: "Import",
+                subtitle: "Any file to Action Lens",
+                systemImage: "plus.circle.fill",
+                tint: .blue,
+                badge: nil
+            ) {
+                StudioHaptics.lightImpact()
+                isImporting = true
+            }
+            .accessibilityIdentifier("home.quickImport")
+
+            dockTile(
+                title: "Scan Document",
+                subtitle: "Capture pages to PDF",
+                systemImage: "doc.viewfinder",
+                tint: .orange,
+                badge: nil
+            ) {
+                StudioHaptics.lightImpact()
+                if scanAvailable {
+                    onOpen(ToolRoute(toolID: DocumentTool().id, page: "scan"))
+                } else if let first = shell.visibleScenes.first {
+                    onOpen(ToolRoute(toolID: first.id))
+                }
+            }
+            .accessibilityIdentifier("home.quickScan")
+
+            dockTile(
+                title: "Paste Clipboard",
+                subtitle: "Smart route text & media",
+                systemImage: "doc.on.clipboard.fill",
+                tint: .purple,
+                badge: nil
+            ) {
+                StudioHaptics.lightImpact()
+                shell.smartPasteFromClipboard()
+            }
+            .accessibilityIdentifier("home.quickPaste")
+
+            dockTile(
+                title: "Nearby Mac",
+                subtitle: peerCount > 0 ? "\(peerCount) device(s) nearby" : "Encrypted local Wi-Fi",
+                systemImage: "antenna.radiowaves.left.and.right",
+                tint: .teal,
+                badge: peerCount > 0 ? "\(peerCount)" : nil
+            ) {
+                StudioHaptics.selection()
+                shell.openContinuityDrop()
+            }
+            .accessibilityLabel(
+                peerCount > 0 ? "Nearby Mac, \(peerCount) nearby" : "Nearby Mac"
+            )
+            .accessibilityIdentifier("home.quickContinuity")
+        }
+    }
+
+    private func dockTile(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        tint: Color,
+        badge: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: density == .compact ? 7 : 9) {
+                HStack(alignment: .top) {
+                    Image(systemName: systemImage)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            tint.opacity(reduceTransparency ? 0.24 : 0.15),
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        )
+                        .accessibilityHidden(true)
+
+                    Spacer(minLength: 4)
+
+                    if let badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(tint, in: Capsule())
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: tint,
+                interactive: true
+            )
+            .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Smart Paste Action Strip
 
     private func smartPasteStrip(for pending: PendingSmartPaste) -> some View {
@@ -74,7 +244,7 @@ struct IOSStudioHomeView: View {
             HStack(spacing: 8) {
                 Image(systemName: "doc.on.clipboard.fill")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(.purple)
                     .accessibilityHidden(true)
 
                 Text(pending.summary)
@@ -133,105 +303,12 @@ struct IOSStudioHomeView: View {
         }
         .padding(density.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .purple)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.smartPaste")
     }
 
-    // MARK: - Quick Studio Actions
-
-    private var quickActionsStrip: some View {
-        let peerCount = shell.continuityDrop.peers.count
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: density == .compact ? 8 : 10) {
-                quickActionPill(
-                    title: "Paste",
-                    systemImage: "doc.on.clipboard",
-                    tint: .blue,
-                    badge: nil
-                ) {
-                    StudioHaptics.lightImpact()
-                    shell.smartPasteFromClipboard()
-                }
-                .accessibilityIdentifier("home.quickPaste")
-
-                quickActionPill(
-                    title: "Workflow Recipes",
-                    systemImage: "flowchart",
-                    tint: .purple,
-                    badge: nil
-                ) {
-                    StudioHaptics.selection()
-                    shell.openRecipes()
-                }
-                .accessibilityIdentifier("home.quickRecipes")
-
-                quickActionPill(
-                    title: "Continuity Drop",
-                    systemImage: "antenna.radiowaves.left.and.right",
-                    tint: .teal,
-                    badge: peerCount > 0 ? "\(peerCount)" : nil
-                ) {
-                    StudioHaptics.selection()
-                    shell.openContinuityDrop()
-                }
-                .accessibilityLabel(
-                    peerCount > 0 ? "Continuity Drop, \(peerCount) nearby" : "Continuity Drop"
-                )
-                .accessibilityIdentifier("home.quickContinuity")
-
-                quickActionPill(
-                    title: "Diagnostics",
-                    systemImage: "stethoscope",
-                    tint: .orange,
-                    badge: nil
-                ) {
-                    StudioHaptics.selection()
-                    shell.openDiagnostics()
-                }
-                .accessibilityIdentifier("home.quickDiagnostics")
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private func quickActionPill(
-        title: String,
-        systemImage: String,
-        tint: Color,
-        badge: String?,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: systemImage)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
-
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                if let badge, !badge.isEmpty {
-                    Text(badge)
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(tint, in: Capsule())
-                }
-            }
-            .padding(.horizontal, density == .compact ? 11 : 13)
-            .padding(.vertical, density == .compact ? 7 : 9)
-            .studioGlassSurface(cornerRadius: 20, tint: tint, interactive: true)
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Compact Studio Pulse / Media Summary Card
+    // MARK: - Compact Live Studio Pulse Card
 
     private var studioPulseCard: some View {
         let activity = shell.convert.activity
@@ -360,107 +437,43 @@ struct IOSStudioHomeView: View {
         return "\(shell.visibleScenes.count) offline suites ready on device"
     }
 
-    // MARK: - Pinned & Studio Suites Bento Grid
+    // MARK: - Pinned & Recent Quick-Jump Strip
 
-    private var suitesGridSection: some View {
+    private var pinnedQuickJumpSection: some View {
         VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
             HStack {
-                Text("Studio Suites")
+                Text("Pinned & Recent")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
                     .accessibilityAddTraits(.isHeader)
+
                 Spacer()
-                Text("\(orderedScenes.count)")
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(.quaternary.opacity(0.65), in: Capsule())
-                    .accessibilityLabel("\(orderedScenes.count) suites")
-            }
-            .padding(.horizontal, 2)
 
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 155), spacing: density.gridSpacing)],
-                spacing: density.gridSpacing
-            ) {
-                ForEach(orderedScenes) { scene in
-                    suiteCard(for: scene)
+                if let onBrowseTools {
+                    Button {
+                        StudioHaptics.selection()
+                        onBrowseTools()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Browse All Tools")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(.blue)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("home.browseAllTools")
                 }
-            }
-        }
-    }
-
-    private func suiteCard(for scene: AnyIOSToolScene) -> some View {
-        let isPinned = shell.toolUsage.isPinned(scene.id)
-        let badge =
-            scene.id == shell.convert.tool.id && shell.convert.activity.queue > 0
-            ? "\(shell.convert.activity.queue)"
-            : nil
-
-        return Button {
-            StudioHaptics.selection()
-            onOpen(ToolRoute(toolID: scene.id))
-        } label: {
-            StudioBentoCard(
-                title: scene.tool.title,
-                subtitle: IOSTint.subtitle(for: scene.id),
-                systemImage: scene.tool.systemImage,
-                tint: IOSTint.color(for: scene.id),
-                badge: badge,
-                isPinned: isPinned
-            )
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                StudioHaptics.selection()
-                onOpen(ToolRoute(toolID: scene.id))
-            } label: {
-                Label("Open", systemImage: "arrow.up.right.square")
-            }
-            Button {
-                StudioHaptics.selection()
-                shell.toolUsage.togglePin(toolID: scene.id)
-            } label: {
-                Label(
-                    isPinned ? "Unpin" : "Pin to Top",
-                    systemImage: isPinned ? "pin.slash" : "pin"
-                )
-            }
-        }
-        .accessibilityIdentifier("home.tool.\(scene.id)")
-        .accessibilityLabel(scene.tool.title)
-        .accessibilityHint(IOSTint.subtitle(for: scene.id))
-    }
-
-    // MARK: - Recent Outputs Horizontal Strip
-
-    private var recentOutputsSection: some View {
-        let items = Array(shell.recentOutputs.entries.prefix(8))
-        return VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
-            HStack {
-                Text("Recent Outputs")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Clear") {
-                    StudioHaptics.selection()
-                    shell.recentOutputs.clear()
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Clear recent outputs")
             }
             .padding(.horizontal, 2)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: density.gridSpacing) {
-                    ForEach(items) { record in
-                        recentOutputCard(for: record)
+                    ForEach(quickJumpItems) { item in
+                        quickJumpCard(for: item)
                     }
                 }
                 .padding(.vertical, 2)
@@ -468,72 +481,187 @@ struct IOSStudioHomeView: View {
         }
     }
 
-    @ViewBuilder
-    private func recentOutputCard(for record: RecentOutputRecord) -> some View {
-        let existing = shell.recentOutputs.existingURLs(for: record)
-        let tint = IOSTint.color(for: record.toolID)
-        let card = recentOutputCardContent(record: record, existing: existing, tint: tint)
+    private func quickJumpCard(for item: QuickJumpItem) -> some View {
+        let tint = IOSTint.color(for: item.scene.id)
+        return Button {
+            StudioHaptics.selection()
+            onOpen(item.route)
+        } label: {
+            VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
+                HStack(alignment: .top) {
+                    Image(systemName: item.scene.tool.systemImage)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            tint.opacity(reduceTransparency ? 0.24 : 0.15),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .accessibilityHidden(true)
 
-        if let firstURL = existing.first {
-            card.draggable(firstURL)
-        } else {
-            card
+                    Spacer(minLength: 4)
+
+                    if let badge = item.badge {
+                        Text(badge)
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(tint, in: Capsule())
+                    } else if item.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(tint)
+                            .accessibilityHidden(true)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.scene.tool.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(item.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(density.cardPadding)
+            .frame(width: density == .compact ? 156 : 172, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: tint,
+                interactive: true
+            )
+            .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                StudioHaptics.selection()
+                onOpen(item.route)
+            } label: {
+                Label("Open", systemImage: "arrow.up.right.square")
+            }
+            Button {
+                StudioHaptics.selection()
+                shell.toolUsage.togglePin(toolID: item.scene.id)
+            } label: {
+                Label(
+                    item.isPinned ? "Unpin" : "Pin to Top",
+                    systemImage: item.isPinned ? "pin.slash" : "pin"
+                )
+            }
+        }
+        .accessibilityIdentifier("home.tool.\(item.scene.id)")
+        .accessibilityLabel(item.scene.tool.title)
+        .accessibilityHint(item.subtitle)
+    }
+
+    private func makeQuickJumpItem(scene: AnyIOSToolScene, page: String?) -> QuickJumpItem {
+        let isPinned = shell.toolUsage.isPinned(scene.id)
+        let queueBadge =
+            scene.id == shell.convert.tool.id && shell.convert.activity.queue > 0
+            ? "\(shell.convert.activity.queue)"
+            : nil
+        let subtitle: String =
+            if let page, !page.isEmpty {
+                page.replacingOccurrences(of: "-", with: " ").localizedCapitalized
+            } else {
+                IOSTint.subtitle(for: scene.id)
+            }
+        let id = page.map { "\(scene.id).\($0)" } ?? scene.id
+        return QuickJumpItem(
+            id: id,
+            scene: scene,
+            route: ToolRoute(toolID: scene.id, page: page),
+            subtitle: subtitle,
+            isPinned: isPinned,
+            badge: queueBadge
+        )
+    }
+
+    // MARK: - Workflow Recipes & Diagnostics Shortcuts
+
+    private var utilityShortcutsSection: some View {
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+            Text("Workflow & System")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .padding(.horizontal, 2)
+                .accessibilityAddTraits(.isHeader)
+
+            LazyVGrid(columns: dockColumns, spacing: density.gridSpacing) {
+                utilityShortcutCard(
+                    title: "Workflow Recipes",
+                    subtitle: "Multi-step pipelines",
+                    systemImage: "flowchart",
+                    tint: .purple
+                ) {
+                    StudioHaptics.selection()
+                    shell.openRecipes()
+                }
+                .accessibilityIdentifier("home.quickRecipes")
+
+                utilityShortcutCard(
+                    title: "Diagnostics",
+                    subtitle: "Logs & offline report",
+                    systemImage: "stethoscope",
+                    tint: .orange
+                ) {
+                    StudioHaptics.selection()
+                    shell.openDiagnostics()
+                }
+                .accessibilityIdentifier("home.quickDiagnostics")
+            }
         }
     }
 
-    private func recentOutputCardContent(
-        record: RecentOutputRecord,
-        existing: [URL],
-        tint: Color
+    private func utilityShortcutCard(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        tint: Color,
+        action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: existing.isEmpty ? "doc.questionmark" : "doc.fill")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(existing.isEmpty ? Color.secondary : tint)
-                .frame(width: 30, height: 30)
-                .background(tint.opacity(0.14), in: Circle())
-                .accessibilityHidden(true)
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        tint.opacity(reduceTransparency ? 0.24 : 0.14),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(record.actionTitle)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Text(
-                    record.bytesSaved > 0
-                        ? "Saved \(ByteFormat.string(record.bytesSaved))"
-                        : "\(record.outputPaths.count) file(s)"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            if let first = existing.first {
-                ShareLink(items: existing) {
-                    Image(systemName: "square.and.arrow.up")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
                         .font(.subheadline.weight(.semibold))
-                        .accessibilityHidden(true)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Share \(first.lastPathComponent)")
-            } else {
-                Text("Moved")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+
+                Spacer(minLength: 0)
             }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: tint,
+                interactive: true
+            )
+            .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
         }
-        .padding(.horizontal, density.cardPadding - 2)
-        .padding(.vertical, density.rowVerticalPadding + 4)
-        .frame(width: density == .compact ? 215 : 245, alignment: .leading)
-        .studioGlassSurface(
-            cornerRadius: density.cardCornerRadius,
-            tint: existing.isEmpty ? nil : tint
-        )
-        .accessibilityElement(children: .contain)
+        .buttonStyle(.plain)
     }
 }

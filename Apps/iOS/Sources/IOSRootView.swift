@@ -1,15 +1,17 @@
 import AppCore
 import AppServices
 import AppUI
+import AudioTool
+import CleanerTool
 import Convert
+import FileLabTool
+import Foundation
+import MetadataTool
+import PDFTool
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// The iOS root: one native tab bar (Liquid Glass) with Home, Browse, Ask and Search. The tab bar folds away as a
-/// list scrolls, and an accessory over it shows the job converting now. The shell knows only `Tool` and
-/// `IOSToolScene` (ADR 0006): a tool fills Home with its numbers, is opened from a card in Browse (pushed on the
-/// Browse tab's stack, with no tab bar of its own) and answers Search. The tab and the open tool are kept in
-/// `SceneStorage`, so a relaunch lands in the same place, and a first launch shows the short onboarding once.
+/// The iOS 26 intent-first Liquid Glass root: Studio command center, flat 1-tap Tools catalog, unified Outputs
+/// vault, optional Ask tab, and Search across actions, recipes, outputs, and the media library.
 struct IOSRootView: View {
     @Bindable var shell: IOSShell
     @SceneStorage("rootTab") private var storedTab = ""
@@ -19,47 +21,80 @@ struct IOSRootView: View {
     @State private var toolsPath: [ToolRoute] = []
     @State private var hasRestored = false
 
+    private var outputsBadgeCount: Int {
+        let nearbyPaths = Set(
+            shell.continuityDrop.receivedFiles.map {
+                $0.url.standardizedFileURL.path(percentEncoded: false)
+            }
+        )
+        let exportCount = shell.recentOutputs.entries.reduce(into: 0) { count, record in
+            if record.toolID == "continuity",
+                let firstPath = record.outputURLs.first?.standardizedFileURL.path(percentEncoded: false),
+                nearbyPaths.contains(firstPath)
+            {
+                return
+            }
+            count += 1
+        }
+        return shell.continuityDrop.receivedFiles.count + exportCount
+    }
+
     private var tabs: some View {
         TabView(selection: $tab) {
-            Tab("Home", systemImage: "house.fill", value: IOSTab.home) {
+            Tab("Studio", systemImage: "sparkles.rectangle.stack.fill", value: IOSTab.home) {
                 NavigationStack {
-                    IOSStudioHomeView(shell: shell, onOpen: open)
-                        .navigationTitle("Home")
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button {
-                                    shell.openSettings()
-                                } label: {
-                                    Label("Settings", systemImage: "gearshape")
-                                }
-                                .accessibilityIdentifier("home.settings")
+                    IOSStudioHomeView(
+                        shell: shell,
+                        onOpen: open,
+                        onBrowseTools: { tab = .browse }
+                    )
+                    .navigationTitle("Studio")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                shell.openSettings()
+                            } label: {
+                                Label("Settings", systemImage: "gearshape")
                             }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button {
-                                    StudioHaptics.selection()
-                                    shell.openContinuityDrop()
-                                } label: {
-                                    Label("Continuity Drop", systemImage: "antenna.radiowaves.left.and.right")
-                                }
-                                .accessibilityIdentifier("home.continuityDrop")
-                            }
+                            .accessibilityIdentifier("home.settings")
                         }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                StudioHaptics.selection()
+                                shell.openContinuityDrop()
+                            } label: {
+                                Label("Continuity Drop", systemImage: "antenna.radiowaves.left.and.right")
+                            }
+                            .accessibilityIdentifier("home.continuityDrop")
+                        }
+                    }
                 }
             }
-            Tab("Browse", systemImage: "square.grid.2x2.fill", value: IOSTab.browse) {
+
+            Tab("Tools", systemImage: "square.grid.2x2.fill", value: IOSTab.browse) {
                 NavigationStack(path: $toolsPath) {
-                    IOSToolsGrid(shell: shell, onOpen: open)
+                    IOSToolsCatalogView(shell: shell, onOpen: open)
                         .routeDestinations(shell.scenes)
                 }
             }
+
+            Tab("Outputs", systemImage: "tray.full.fill", value: IOSTab.outputs) {
+                NavigationStack {
+                    IOSOutputsVaultView(shell: shell, onOpen: open)
+                        .routeDestinations(shell.scenes)
+                }
+            }
+            .badge(outputsBadgeCount)
+
             // Without Apple Intelligence there is no Ask tab at all; it comes back when the model becomes available.
             if shell.services.assistantAvailability.isAvailable {
                 Tab("Ask", systemImage: "sparkles", value: IOSTab.ask) {
                     AssistantTabRoot(services: shell.services)
                 }
             }
+
             Tab(value: IOSTab.search, role: .search) {
-                IOSSearchTab(shell: shell)
+                IOSSearchTab(shell: shell, onOpen: open)
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -105,6 +140,29 @@ struct IOSRootView: View {
                 tab: $tab,
                 onTriggerQuickImport: { tab = .browse }
             )
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { shell.pendingActionLens != nil },
+                set: { if !$0 { shell.pendingActionLens = nil } }
+            )
+        ) {
+            Group {
+                if let pending = shell.pendingActionLens {
+                    IOSUniversalActionLensSheet(
+                        pending: pending,
+                        onSelect: { kind in
+                            shell.executeActionLens(kind)
+                        },
+                        onDismiss: {
+                            shell.pendingActionLens = nil
+                        }
+                    )
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
         }
         .sheet(isPresented: $shell.isShowingSettings) {
             IOSSettingsSheet(shell: shell) {
@@ -194,7 +252,7 @@ struct IOSRootView: View {
         }
     }
 
-    /// Shows a tool's home or page in the Browse tab, whichever tab asked.
+    /// Shows a tool's home or page in the Tools tab, whichever tab asked.
     private func open(_ route: ToolRoute) {
         let home = ToolRoute(toolID: route.toolID)
         toolsPath = route.page == nil ? [home] : [home, route]
@@ -202,8 +260,7 @@ struct IOSRootView: View {
         shell.toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
     }
 
-    /// Brings a staged hand-off to Convert's Queue (Browse tab, Convert pushed, Queue on top). It waits for the
-    /// onboarding to finish and for the restored tab and stack, which would otherwise replace it on a cold launch.
+    /// Brings a staged hand-off to the destination screen in Tools. Waits for onboarding and state restore.
     private func routePending() {
         if let route = shell.handoff.take(hasOnboarded: hasOnboarded, hasRestored: hasRestored) { open(route) }
     }
@@ -227,234 +284,7 @@ struct IOSRootView: View {
 }
 
 enum IOSTab: String, Hashable {
-    case home, browse, ask, search
-}
-
-/// The Browse tab: a launchpad with recent quick-jump pills, pinned-first Bento tool cards, and universal file import.
-private struct IOSToolsGrid: View {
-    let shell: IOSShell
-    let onOpen: (ToolRoute) -> Void
-    @Environment(\.studioDensity) private var density
-    @State private var isImporterPresented = false
-
-    private var orderedScenes: [AnyIOSToolScene] {
-        let active = shell.visibleScenes
-        let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
-        return shell.toolUsage.orderedToolIDs(from: active.map(\.id)).compactMap { byID[$0] }
-    }
-
-    private var recentPills: [(entry: ToolLaunchRecord, scene: AnyIOSToolScene)] {
-        let byID = Dictionary(uniqueKeysWithValues: shell.visibleScenes.map { ($0.id, $0) })
-        return shell.toolUsage.recentEntries.prefix(6).compactMap { entry in
-            guard let scene = byID[entry.toolID] else { return nil }
-            return (entry, scene)
-        }
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: density.sectionSpacing) {
-                if !recentPills.isEmpty {
-                    recentBar
-                }
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 155), spacing: density.gridSpacing)],
-                    spacing: density.gridSpacing
-                ) {
-                    ForEach(orderedScenes) { scene in
-                        toolCard(for: scene)
-                    }
-                }
-                if !shell.recentOutputs.entries.isEmpty {
-                    recentOutputsSection
-                }
-            }
-            .padding(density.cardPadding)
-        }
-        .navigationTitle("Browse")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    shell.openSettings()
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .accessibilityIdentifier("browse.settings")
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    shell.openRecipes()
-                } label: {
-                    Label("Recipes", systemImage: "flowchart")
-                }
-                .accessibilityIdentifier("browse.recipes")
-
-                Button {
-                    shell.openContinuityDrop()
-                } label: {
-                    Label("Continuity Drop", systemImage: "antenna.radiowaves.left.and.right")
-                }
-                .accessibilityIdentifier("browse.continuityDrop")
-
-                Button {
-                    isImporterPresented = true
-                } label: {
-                    Label("Import", systemImage: "plus.circle.fill")
-                }
-                .accessibilityIdentifier("browse.quickImport")
-            }
-        }
-        .studioFileImporter(
-            isPresented: $isImporterPresented,
-            allowedContentTypes: [.movie, .image, .pdf, .audio],
-            allowsMultipleSelection: true
-        ) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            Task { await shell.routeImportedFiles(urls) }
-        }
-    }
-
-    private var recentBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recent")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(recentPills, id: \.entry.id) { item in
-                        let route = ToolRoute(toolID: item.entry.toolID, page: item.entry.page)
-                        Button {
-                            StudioHaptics.selection()
-                            onOpen(route)
-                        } label: {
-                            Label(
-                                recentTitle(for: item.entry, scene: item.scene),
-                                systemImage: item.scene.tool.systemImage
-                            )
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, density.rowVerticalPadding + 2)
-                            .studioGlassSurface(
-                                cornerRadius: 18,
-                                tint: IOSTint.color(for: item.scene.id),
-                                interactive: true
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("recent.\(item.entry.id)")
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-    }
-
-    private func toolCard(for scene: AnyIOSToolScene) -> some View {
-        let isPinned = shell.toolUsage.isPinned(scene.id)
-        let badge =
-            scene.id == shell.convert.tool.id && shell.convert.activity.queue > 0
-            ? "\(shell.convert.activity.queue)"
-            : nil
-        return NavigationLink(value: ToolRoute(toolID: scene.id)) {
-            StudioBentoCard(
-                title: scene.tool.title,
-                subtitle: IOSTint.subtitle(for: scene.id),
-                systemImage: scene.tool.systemImage,
-                tint: IOSTint.color(for: scene.id),
-                badge: badge,
-                isPinned: isPinned
-            )
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                StudioHaptics.selection()
-                onOpen(ToolRoute(toolID: scene.id))
-            } label: {
-                Label("Open", systemImage: "arrow.up.right.square")
-            }
-            Button {
-                StudioHaptics.selection()
-                shell.toolUsage.togglePin(toolID: scene.id)
-            } label: {
-                Label(
-                    isPinned ? "Unpin" : "Pin to Top",
-                    systemImage: isPinned ? "pin.slash" : "pin"
-                )
-            }
-        }
-        .accessibilityIdentifier("tool.\(scene.id)")
-        .accessibilityLabel(scene.tool.title)
-    }
-
-    private func recentTitle(for entry: ToolLaunchRecord, scene: AnyIOSToolScene) -> String {
-        guard let page = entry.page, !page.isEmpty else { return scene.tool.title }
-        return "\(scene.tool.title) · \(page.localizedCapitalized)"
-    }
-
-    private var recentOutputsSection: some View {
-        let items = Array(shell.recentOutputs.entries.prefix(4))
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Recent Outputs")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Clear") {
-                    shell.recentOutputs.clear()
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 4)
-
-            VStack(spacing: density == .compact ? 6 : 8) {
-                ForEach(items) { record in
-                    let existing = shell.recentOutputs.existingURLs(for: record)
-                    HStack(spacing: 12) {
-                        Image(systemName: existing.isEmpty ? "doc.questionmark" : "doc.fill")
-                            .font(.body)
-                            .foregroundStyle(
-                                existing.isEmpty ? Color.secondary : IOSTint.color(for: record.toolID)
-                            )
-                            .frame(width: 28, height: 28)
-                            .background(
-                                IOSTint.color(for: record.toolID).opacity(0.14), in: .circle
-                            )
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(record.actionTitle)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            Text(
-                                record.bytesSaved > 0
-                                    ? "Saved \(ByteFormat.string(record.bytesSaved))"
-                                    : "\(record.outputPaths.count) file(s)"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        if let first = existing.first {
-                            ShareLink(items: existing) {
-                                Image(systemName: "square.and.arrow.up")
-                                    .font(.subheadline.weight(.medium))
-                            }
-                            .accessibilityLabel("Share \(first.lastPathComponent)")
-                        } else {
-                            Text("Moved")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .padding(.horizontal, density.cardPadding - 2)
-                    .padding(.vertical, density.rowVerticalPadding + 2)
-                    .studioGlassSurface(cornerRadius: density.cardCornerRadius)
-                }
-            }
-        }
-    }
+    case home, browse, outputs, ask, search
 }
 
 /// System tints and concise descriptions per tool, aligned with the Mac sidebar and free of hash collisions.
@@ -482,16 +312,192 @@ enum IOSTint {
     }
 }
 
-/// Search across every enabled tool and the primary library; a result pushes in the Search tab's own stack.
+/// Contextual Liquid Glass sheet presented when files are imported via Studio Home, suggesting 1-tap offline actions.
+private struct IOSUniversalActionLensSheet: View {
+    let pending: IOSPendingActionLens
+    let onSelect: (StudioLensActionKind) -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.studioDensity) private var density
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var columns: [GridItem] {
+        [
+            GridItem(.flexible(), spacing: density.gridSpacing),
+            GridItem(.flexible(), spacing: density.gridSpacing),
+        ]
+    }
+
+    private var fileNamesPreview: String {
+        let names = pending.urls.map(\.lastPathComponent).filter { !$0.isEmpty }
+        guard let first = names.first else {
+            return "Offline · Originals stay untouched"
+        }
+        if names.count == 1 {
+            return first
+        }
+        return "\(first) +\(names.count - 1) more"
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                    headerCard
+
+                    LazyVGrid(columns: columns, spacing: density.gridSpacing) {
+                        ForEach(pending.plan.suggestions) { suggestion in
+                            actionTile(for: suggestion)
+                        }
+                    }
+                }
+                .padding(density.cardPadding)
+                .padding(.bottom, 12)
+            }
+            .navigationTitle("Action Lens")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        StudioHaptics.selection()
+                        onDismiss()
+                    }
+                    .accessibilityIdentifier("actionLens.cancel")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("actionLens.sheet")
+    }
+
+    private var headerCard: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [.blue, .indigo.opacity(0.85)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "sparkles.rectangle.stack.fill")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 40, height: 40)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pending.plan.summary)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(fileNamesPreview)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 6)
+
+            Text("\(pending.plan.fileCount)")
+                .font(.caption.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.blue)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.blue.opacity(reduceTransparency ? 0.24 : 0.14), in: Capsule())
+                .accessibilityLabel("\(pending.plan.fileCount) files ready")
+        }
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
+    }
+
+    private func actionTile(for suggestion: StudioLensSuggestion) -> some View {
+        Button {
+            StudioHaptics.lightImpact()
+            onSelect(suggestion.kind)
+        } label: {
+            VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+                Image(systemName: suggestion.systemImage)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(suggestion.tint)
+                    .frame(width: 34, height: 34)
+                    .background(
+                        suggestion.tint.opacity(reduceTransparency ? 0.24 : 0.16),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(suggestion.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    Text(suggestion.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, minHeight: density == .compact ? 108 : 120, alignment: .topLeading)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: suggestion.tint,
+                interactive: true
+            )
+            .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("actionLens.option.\(suggestion.kind.rawValue)")
+        .accessibilityLabel(suggestion.title)
+        .accessibilityHint(suggestion.subtitle)
+    }
+}
+
+/// Unified Search across all 40+ offline actions, Workflow Recipes, Recent Outputs, and the media library.
 private struct IOSSearchTab: View {
     let shell: IOSShell
+    let onOpen: (ToolRoute) -> Void
+
+    @Environment(\.studioDensity) private var density
     @State private var query = ""
 
-    private var matchingTools: [AnyIOSToolScene] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let matched = shell.visibleScenes.filter { $0.tool.title.localizedCaseInsensitiveContains(trimmed) }
-        let normalized = CommandBarQueryMemory.normalized(trimmed)
+    private struct SearchActionItem: Identifiable, Sendable {
+        let id: String
+        let suiteTitle: String
+        let title: String
+        let subtitle: String
+        let systemImage: String
+        let tint: Color
+        let route: ToolRoute
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var allActions: [SearchActionItem] {
+        shell.visibleScenes.flatMap { actions(for: $0) }
+    }
+
+    private var matchingActions: [SearchActionItem] {
+        guard !trimmedQuery.isEmpty else { return [] }
+        let matched = allActions.filter { item in
+            item.title.localizedCaseInsensitiveContains(trimmedQuery)
+                || item.subtitle.localizedCaseInsensitiveContains(trimmedQuery)
+                || item.suiteTitle.localizedCaseInsensitiveContains(trimmedQuery)
+        }
+        let normalized = CommandBarQueryMemory.normalized(trimmedQuery)
         guard !normalized.isEmpty else { return matched }
         return matched.enumerated().sorted { lhs, rhs in
             let leftBoost = shell.queryMemory.boost(normalizedQuery: normalized, id: lhs.element.id)
@@ -503,31 +509,39 @@ private struct IOSSearchTab: View {
         }.map(\.element)
     }
 
+    private var matchingRecipes: [WorkflowRecipe] {
+        guard !trimmedQuery.isEmpty else { return [] }
+        let store = RecipeStore(defaults: shell.services.defaults)
+        return store.allRecipes().filter { recipe in
+            recipe.name.localizedCaseInsensitiveContains(trimmedQuery)
+                || recipe.summary.localizedCaseInsensitiveContains(trimmedQuery)
+                || recipe.pipelineSummary.localizedCaseInsensitiveContains(trimmedQuery)
+        }
+    }
+
+    private var matchingOutputs: [RecentOutputRecord] {
+        guard !trimmedQuery.isEmpty else { return [] }
+        return shell.recentOutputs.entries.filter { record in
+            if record.actionTitle.localizedCaseInsensitiveContains(trimmedQuery)
+                || record.toolID.localizedCaseInsensitiveContains(trimmedQuery)
+            {
+                return true
+            }
+            return record.outputURLs.contains { url in
+                url.lastPathComponent.localizedCaseInsensitiveContains(trimmedQuery)
+            }
+        }
+    }
+
+    private var hasStudioMatches: Bool {
+        !matchingActions.isEmpty || !matchingRecipes.isEmpty || !matchingOutputs.isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if !matchingTools.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(matchingTools) { scene in
-                                NavigationLink(value: ToolRoute(toolID: scene.id)) {
-                                    Label(scene.tool.title, systemImage: scene.tool.systemImage)
-                                        .font(.callout.weight(.semibold))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(IOSTint.color(for: scene.id).opacity(0.16), in: .capsule)
-                                }
-                                .buttonStyle(.plain)
-                                .simultaneousGesture(
-                                    TapGesture().onEnded {
-                                        shell.queryMemory.record(query: query, id: scene.id)
-                                    }
-                                )
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
-                    }
+                if hasStudioMatches {
+                    studioMatchesTray
                 }
                 Group {
                     if let scene = shell.scenes.first {
@@ -538,8 +552,330 @@ private struct IOSSearchTab: View {
                 }
             }
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Search tools and library")
+            .searchable(text: $query, prompt: "Search actions, recipes, outputs & library")
             .routeDestinations(shell.scenes)
+        }
+    }
+
+    private var studioMatchesTray: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !matchingActions.isEmpty {
+                searchTrayHeader("Actions", count: matchingActions.count)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(matchingActions.prefix(16)) { item in
+                            NavigationLink(value: item.route) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: item.systemImage)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(item.tint)
+                                        .accessibilityHidden(true)
+
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+
+                                        Text(item.suiteTitle)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .studioGlassSurface(cornerRadius: 16, tint: item.tint, interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .simultaneousGesture(
+                                TapGesture().onEnded {
+                                    StudioHaptics.selection()
+                                    shell.queryMemory.record(query: query, id: item.id)
+                                }
+                            )
+                            .accessibilityIdentifier("search.action.\(item.id)")
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 2)
+                }
+            }
+
+            if !matchingRecipes.isEmpty {
+                searchTrayHeader("Recipes", count: matchingRecipes.count)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(matchingRecipes.prefix(8)) { recipe in
+                            Button {
+                                StudioHaptics.selection()
+                                shell.openRecipes()
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "flowchart")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.purple)
+                                        .accessibilityHidden(true)
+
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(recipe.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+
+                                        Text("\(recipe.steps.count) steps")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .studioGlassSurface(cornerRadius: 16, tint: .purple, interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("search.recipe.\(recipe.id.uuidString)")
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 2)
+                }
+            }
+
+            if !matchingOutputs.isEmpty {
+                searchTrayHeader("Recent Outputs", count: matchingOutputs.count)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(matchingOutputs.prefix(8)) { record in
+                            searchOutputCard(for: record)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
+    private func searchTrayHeader(_ title: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            Text("\(count)")
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.quaternary.opacity(0.65), in: Capsule())
+
+            Spacer()
+        }
+        .padding(.horizontal)
+    }
+
+    private func searchOutputCard(for record: RecentOutputRecord) -> some View {
+        let existing = shell.recentOutputs.existingURLs(for: record)
+        let tint = IOSTint.color(for: record.toolID)
+        let primaryName = existing.first?.lastPathComponent
+            ?? record.outputURLs.first?.lastPathComponent
+            ?? record.actionTitle
+        let hasTool = shell.visibleScenes.contains(where: { $0.id == record.toolID })
+
+        return HStack(spacing: 8) {
+            Button {
+                guard hasTool else { return }
+                StudioHaptics.selection()
+                onOpen(ToolRoute(toolID: record.toolID))
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: existing.isEmpty ? "doc.questionmark" : "doc.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(existing.isEmpty ? Color.secondary : tint)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(primaryName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Text(
+                            record.bytesSaved > 0
+                                ? "Saved \(ByteFormat.string(record.bytesSaved))"
+                                : record.actionTitle
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasTool)
+
+            if let first = existing.first {
+                ShareLink(items: existing) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .accessibilityLabel("Share \(first.lastPathComponent)")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: density == .compact ? 220 : 250, alignment: .leading)
+        .studioGlassSurface(cornerRadius: 16, tint: existing.isEmpty ? nil : tint, interactive: true)
+    }
+
+    private func actions(for scene: AnyIOSToolScene) -> [SearchActionItem] {
+        let suiteID = scene.id
+        let suiteTitle = scene.tool.title
+
+        if suiteID == shell.convert.tool.id {
+            return [
+                SearchActionItem(
+                    id: "\(suiteID).\(IOSPage.photos.rawValue)",
+                    suiteTitle: suiteTitle,
+                    title: IOSPage.photos.title,
+                    subtitle: "Browse 4K videos and photos from your library",
+                    systemImage: IOSPage.photos.systemImage,
+                    tint: .blue,
+                    route: ToolRoute(toolID: suiteID, page: IOSPage.photos.rawValue)
+                ),
+                SearchActionItem(
+                    id: "\(suiteID).\(IOSPage.files.rawValue)",
+                    suiteTitle: suiteTitle,
+                    title: IOSPage.files.title,
+                    subtitle: "Pick local videos and images straight from Files",
+                    systemImage: IOSPage.files.systemImage,
+                    tint: .cyan,
+                    route: ToolRoute(toolID: suiteID, page: IOSPage.files.rawValue)
+                ),
+                SearchActionItem(
+                    id: "\(suiteID).\(IOSPage.queue.rawValue)",
+                    suiteTitle: suiteTitle,
+                    title: IOSPage.queue.title,
+                    subtitle: "Inspect, pause, and run queued media jobs offline",
+                    systemImage: IOSPage.queue.systemImage,
+                    tint: .indigo,
+                    route: ToolRoute(toolID: suiteID, page: IOSPage.queue.rawValue)
+                ),
+            ]
+        }
+
+        if suiteID == DocumentTool().id {
+            let scan = SearchActionItem(
+                id: "\(suiteID).scan",
+                suiteTitle: suiteTitle,
+                title: "Scan Document",
+                subtitle: "Capture paper pages into a crisp PDF",
+                systemImage: "doc.viewfinder",
+                tint: .orange,
+                route: ToolRoute(toolID: suiteID, page: "scan")
+            )
+            let items = PDFAction.allCases.map { action in
+                SearchActionItem(
+                    id: "\(suiteID).\(action.id)",
+                    suiteTitle: suiteTitle,
+                    title: action.title,
+                    subtitle: action.summary,
+                    systemImage: action.systemImage,
+                    tint: color(for: action.tint),
+                    route: ToolRoute(toolID: suiteID, page: action.id)
+                )
+            }
+            return [scan] + items
+        }
+
+        if suiteID == FileLabTool().id {
+            return FileLabAction.allCases.map { action in
+                SearchActionItem(
+                    id: "\(suiteID).\(action.id)",
+                    suiteTitle: suiteTitle,
+                    title: action.title,
+                    subtitle: action.summary,
+                    systemImage: action.systemImage,
+                    tint: action.color,
+                    route: ToolRoute(toolID: suiteID, page: action.id)
+                )
+            }
+        }
+
+        if suiteID == CleanerTool().id {
+            return CleanerAction.allCases.map { action in
+                SearchActionItem(
+                    id: "\(suiteID).\(action.id)",
+                    suiteTitle: suiteTitle,
+                    title: action.title,
+                    subtitle: action.summary,
+                    systemImage: action.systemImage,
+                    tint: action.color,
+                    route: ToolRoute(toolID: suiteID, page: action.id)
+                )
+            }
+        }
+
+        if suiteID == MetadataTool().id {
+            return MetadataAction.allCases.map { action in
+                SearchActionItem(
+                    id: "\(suiteID).\(action.id)",
+                    suiteTitle: suiteTitle,
+                    title: action.title,
+                    subtitle: action.summary,
+                    systemImage: action.systemImage,
+                    tint: action.color,
+                    route: ToolRoute(toolID: suiteID, page: action.id)
+                )
+            }
+        }
+
+        if suiteID == AudioTool().id {
+            return AudioAction.allCases.map { action in
+                SearchActionItem(
+                    id: "\(suiteID).\(action.id)",
+                    suiteTitle: suiteTitle,
+                    title: action.title,
+                    subtitle: action.summary,
+                    systemImage: action.systemImage,
+                    tint: color(for: action.tint),
+                    route: ToolRoute(toolID: suiteID, page: action.id)
+                )
+            }
+        }
+
+        return [
+            SearchActionItem(
+                id: suiteID,
+                suiteTitle: suiteTitle,
+                title: suiteTitle,
+                subtitle: IOSTint.subtitle(for: suiteID),
+                systemImage: scene.tool.systemImage,
+                tint: IOSTint.color(for: suiteID),
+                route: ToolRoute(toolID: suiteID)
+            )
+        ]
+    }
+
+    private func color(for tint: SidebarTint) -> Color {
+        switch tint {
+        case .blue: .blue
+        case .green: .green
+        case .orange: .orange
+        case .red: .red
+        case .purple: .purple
+        case .pink: .pink
+        case .teal: .teal
+        case .indigo: .indigo
+        case .yellow: .yellow
+        case .gray: .gray
         }
     }
 }
@@ -564,7 +900,7 @@ private struct SheetsModifier: ViewModifier {
     }
 }
 
-/// Hardware keyboard shortcuts for iPadOS and iOS external keyboards (`⌘1–⌘4`, `⌘,`, `⌘O`, `⌥⌘P`, `⌘F`).
+/// Hardware keyboard shortcuts for iPadOS and iOS external keyboards (`⌘1–⌘5`, `⌘,`, `⌘O`, `⌥⌘P`, `⌘F`).
 private struct IOSKeyboardShortcutsOverlay: View {
     let shell: IOSShell
     @Binding var tab: IOSTab
@@ -572,21 +908,26 @@ private struct IOSKeyboardShortcutsOverlay: View {
 
     var body: some View {
         ZStack {
-            Button("Home") { tab = .home }
+            Button("Studio") { tab = .home }
                 .keyboardShortcut("1", modifiers: .command)
-            Button("Browse") { tab = .browse }
+            Button("Tools") { tab = .browse }
                 .keyboardShortcut("2", modifiers: .command)
+            Button("Outputs") { tab = .outputs }
+                .keyboardShortcut("3", modifiers: .command)
             if shell.services.assistantAvailability.isAvailable {
                 Button("Ask") { tab = .ask }
-                    .keyboardShortcut("3", modifiers: .command)
+                    .keyboardShortcut("4", modifiers: .command)
+                Button("Search") { tab = .search }
+                    .keyboardShortcut("5", modifiers: .command)
+            } else {
+                Button("Search") { tab = .search }
+                    .keyboardShortcut("4", modifiers: .command)
             }
-            Button("Search") { tab = .search }
-                .keyboardShortcut("4", modifiers: .command)
             Button("Find") { tab = .search }
                 .keyboardShortcut("f", modifiers: .command)
             Button("Settings") { shell.openSettings() }
                 .keyboardShortcut(",", modifiers: .command)
-            Button("Browse Files") { onTriggerQuickImport() }
+            Button("Import Files") { onTriggerQuickImport() }
                 .keyboardShortcut("o", modifiers: .command)
             Button("Workflow Recipes") { shell.openRecipes() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
