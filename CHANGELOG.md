@@ -4,6 +4,12 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## Unreleased
 
+- Improve cross-tool fluidity, keyboard navigation, and zero-jank reliability across Mac and iOS:
+  - Add **Output Chaining (`Continue in…`), Universal Drag-Out (`.draggable`), and Quick Look** directly on `StudioResultBar` across visual editors (`ImageStudioView`, `VideoStoryboardView`, `VideoCropWatermarkView`, `PhotoCollageView`, `ColorPaletteAndSlicerView`, `PDFPageOrganizerView`) and Recent Outputs cards so finished files can be dragged straight to Finder/Slack/Mail or chained into Strip Metadata, Media Studio, Clean Archive, Continuity Drop, or Floating Drop Shelf in one click.
+  - Add **Global Smart Paste (`⇧⌘V` / `⌘V` on Mac, Paste pill on iOS Home)** backed by `SmartPasteClassifier` — instantaneously routing unambiguous JSON/JWT snippets, URLs, and `.aar` vaults while presenting 1-click smart choice chips for pasted images, PDFs, videos, or mixed files.
+  - Add **Browser-Grade Mac Keyboard Navigation & History** (`StudioNavigationHistory`: `⌘[` Back, `⌘]` Forward, `⌘1`–`⌘6` direct suite switching, plus updated `StudioShortcutRegistry`).
+  - Add a **Unified Top-Center Liquid Glass Micro-Toast** (`StudioToastCenter`, `StudioToastOverlay`) with optional inline action buttons (such as 1-click `"Undo"` after Smart Folder Organize) and upgrade `PDFFormFillerView`, `BatchVisionOCRView`, `SmartFolderOrganizerView`, and `MediaSpecMatrixView` to `StudioHeroDropCanvas` + toast feedback.
+  - Complete a **Zero-Jank & Hygiene Sweep**: migrate all 15 remaining raw `.fileImporter` call sites onto `.studioFileImporter`, guard all remaining `withAnimation` transitions behind `accessibilityReduceMotion`, and remove unused legacy `MacHomeHeaderView.swift`.
 - Complete the **Apple Pro Studio + Liquid Glass** visual rollout across Mac and iOS:
   - Upgrade all 4 remaining visual editors (`ImageStudioView`, `VideoStoryboardView`, `ColorPaletteAndSlicerView`, `PDFPageOrganizerView`) to the unified `StudioCanvasInspectorLayout` (Mac right-hand `.inspector` / iPhone detent sheet), `StudioHeroDropCanvas`, and `StudioResultBar`.
   - Unify Mac floating surfaces (`MenuBarPanel`, `FloatingDropShelf`, `InstantActionHUD`, `CommandPaletteView`) with `.studioGlassSurface`, `StudioDensity`, and consistent monospaced status badges and keyboard hints.
