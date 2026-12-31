@@ -21,6 +21,8 @@ public struct CleanerActionView: View {
         switch action {
         case .folderDiff:
             FolderDiffView(model: workspace.folderDiffModel)
+        case .organizeFolder:
+            SmartFolderOrganizerView(model: workspace.organizerModel, tint: CleanerAction.organizeFolder.color)
         case .duplicates, .clutter, .photosAudit:
             CleanerActionContent(model: workspace.model(for: action))
         }
@@ -127,7 +129,7 @@ private struct CleanerActionContent: View {
                 clutterResultsSection
             case .photosAudit:
                 photosAuditSection
-            case .folderDiff:
+            case .folderDiff, .organizeFolder:
                 EmptyView()
             }
         }

@@ -12,6 +12,7 @@ public final class CleanerWorkspace {
     @ObservationIgnored private let photoStore: any PhotoStore
     @ObservationIgnored private var models: [CleanerAction: CleanerToolModel] = [:]
     public let folderDiffModel: FolderDiffViewModel
+    public let organizerModel: SmartFolderOrganizerViewModel
 
     public init(
         relaunchGate: RelaunchGate? = nil,
@@ -22,6 +23,7 @@ public final class CleanerWorkspace {
         self.trasher = trasher
         self.photoStore = photoStore
         self.folderDiffModel = FolderDiffViewModel(relaunchGate: relaunchGate, trasher: trasher)
+        self.organizerModel = SmartFolderOrganizerViewModel(relaunchGate: relaunchGate)
         build()
     }
 
@@ -33,12 +35,16 @@ public final class CleanerWorkspace {
     }
 
     public var hasWork: Bool {
-        folderDiffModel.isWorking || models.values.contains(where: \.isWorking)
+        folderDiffModel.isWorking || organizerModel.isWorking || models.values.contains(where: \.isWorking)
     }
 
     public func receive(urls: [URL], action: CleanerAction = .duplicates) {
         if action == .folderDiff {
             folderDiffModel.receiveFolders(urls)
+            return
+        }
+        if action == .organizeFolder {
+            organizerModel.receiveFolders(urls)
             return
         }
         model(for: action).addLocations(urls)
@@ -51,6 +57,7 @@ public final class CleanerWorkspace {
 
     public func cancelAllAndWait() async {
         await folderDiffModel.cancelAndWait()
+        await organizerModel.cancelAndWait()
         for model in models.values {
             await model.cancelAndWait()
         }
@@ -168,7 +175,7 @@ final class CleanerToolModel {
             startPhotosAudit()
             return
         }
-        guard action != .folderDiff else { return }
+        guard action != .folderDiff && action != .organizeFolder else { return }
         guard !isWorking, !targetURLs.isEmpty else { return }
         error = nil
         lastTrashSummary = nil
@@ -401,7 +408,7 @@ final class CleanerToolModel {
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.map(\.url)
         case .clutter:
             markedClutterAndBreakdownEntries.map(\.url)
-        case .photosAudit, .folderDiff:
+        case .photosAudit, .folderDiff, .organizeFolder:
             []
         }
     }
@@ -412,7 +419,7 @@ final class CleanerToolModel {
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
         case .clutter:
             markedClutterAndBreakdownEntries.reduce(0) { $0 + $1.byteSize }
-        case .photosAudit, .folderDiff:
+        case .photosAudit, .folderDiff, .organizeFolder:
             0
         }
     }

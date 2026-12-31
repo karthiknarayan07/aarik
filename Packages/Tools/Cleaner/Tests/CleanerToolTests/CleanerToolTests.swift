@@ -96,9 +96,10 @@ private func makePhotoScene(at url: URL, width: Int, height: Int, format: UTType
     @Test func catalogIncludesAllActionsWithDistinctIDs() {
         let tool = CleanerTool()
         #expect(tool.id == "cleaner")
-        #expect(CleanerAction.allCases.count == 4)
-        #expect(Set(CleanerAction.allCases.map(\.id)).count == 4)
+        #expect(CleanerAction.allCases.count == 5)
+        #expect(Set(CleanerAction.allCases.map(\.id)).count == 5)
         #expect(CleanerAction.from(page: "folderDiff") == .folderDiff)
+        #expect(CleanerAction.from(page: "organizeFolder") == .organizeFolder)
     }
 
     @Test func exactDuplicateFinderGroupsIdenticalCopiesAndIgnoresUniqueFiles() async throws {
