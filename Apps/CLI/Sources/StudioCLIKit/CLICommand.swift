@@ -1,3 +1,4 @@
+import AppCore
 import AudioTool
 import CleanerTool
 import FileLabTool
@@ -17,6 +18,12 @@ public enum CLIDevOperation: Equatable, Sendable {
     case uuid(lowercase: Bool)
 }
 
+public enum CLISettingsOperation: Equatable, Sendable {
+    case export(output: String)
+    case `import`(input: String)
+    case reset
+}
+
 public enum CLICommand: Equatable, Sendable {
     case help
     case shrink(input: String, output: String, shortSide: Int?, h264: Bool, targetMB: Double?)
@@ -26,6 +33,7 @@ public enum CLICommand: Equatable, Sendable {
     case pdfSplit(input: String, every: Int, outputDirectory: String)
     case cleanAudit(folder: String, json: Bool)
     case dev(CLIDevOperation)
+    case settings(CLISettingsOperation)
     case scrub(input: String, output: String)
     case transcribe(input: String, format: TranscriptExportFormat)
     case checksum(input: String, expected: String?)
@@ -44,6 +52,7 @@ public enum CLICommand: Equatable, Sendable {
           studiocli dev url <encode|decode> <input>
           studiocli dev jwt [decode] <token>
           studiocli dev uuid [--lowercase]
+          studiocli settings <export <file.json>|import <file.json>|reset>
           studiocli scrub <in> <out>
           studiocli transcribe <in> [--format txt|md|srt|vtt]
           studiocli checksum <file> [--expect HEX]
@@ -170,6 +179,9 @@ public enum CLIParser {
 
         case "dev":
             return try parseDev(Array(args.dropFirst()))
+
+        case "settings":
+            return try parseSettings(Array(args.dropFirst()))
 
         case "scrub":
             guard args.count == 3 else { throw CLIParseError.usage(helpText) }
@@ -375,6 +387,31 @@ public enum CLIParser {
             throw CLIParseError.usage(helpText)
         }
     }
+
+    private static func parseSettings(_ args: [String]) throws -> CLICommand {
+        guard let action = args.first else {
+            throw CLIParseError.usage(helpText)
+        }
+        switch action {
+        case "export":
+            guard args.count == 2, !args[1].isEmpty, !args[1].hasPrefix("-") else {
+                throw CLIParseError.usage(helpText)
+            }
+            return .settings(.export(output: args[1]))
+        case "import":
+            guard args.count == 2, !args[1].isEmpty, !args[1].hasPrefix("-") else {
+                throw CLIParseError.usage(helpText)
+            }
+            return .settings(.import(input: args[1]))
+        case "reset":
+            guard args.count == 1 else {
+                throw CLIParseError.usage(helpText)
+            }
+            return .settings(.reset)
+        default:
+            throw CLIParseError.usage(helpText)
+        }
+    }
 }
 
 public enum CLIRunner {
@@ -482,6 +519,9 @@ public enum CLIRunner {
         case .dev(let operation):
             return try executeDev(operation)
 
+        case .settings(let operation):
+            return try executeSettings(operation)
+
         case .scrub(let input, let output):
             let outURL = URL(filePath: output)
             guard !FileManager.default.fileExists(atPath: outURL.path) else {
@@ -586,6 +626,53 @@ public enum CLIRunner {
                 """
         case .uuid(let lowercase):
             return DevTextUtilities.generateUUID(lowercase: lowercase)
+        }
+    }
+
+    public static func executeSettings(
+        _ operation: CLISettingsOperation,
+        defaults: UserDefaults = .standard,
+        appVersion: String = "cli"
+    ) throws -> String {
+        switch operation {
+        case .export(let output):
+            let outURL = URL(filePath: output)
+            guard !FileManager.default.fileExists(atPath: outURL.path) else {
+                throw CLIRunError.outputExists(output)
+            }
+            let document = SettingsBackupService.exportBackup(from: defaults, appVersion: appVersion)
+            let data = try SettingsBackupService.encodeJSON(document)
+            let destDir = outURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+            let partialURL = destDir.appending(
+                path: ".\(outURL.lastPathComponent).partial-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: partialURL) }
+            try data.write(to: partialURL, options: .atomic)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: PrivateFileStore.filePermissions],
+                ofItemAtPath: partialURL.path)
+            do {
+                try AtomicOutput.moveWithoutReplacing(partialURL, to: outURL)
+            } catch let error as POSIXError where error.code == .EEXIST {
+                throw CLIRunError.outputExists(output)
+            }
+            let keyWord = document.preferences.count == 1 ? "preference" : "preferences"
+            return "Exported \(document.preferences.count) \(keyWord) to \(output)"
+
+        case .import(let input):
+            let inURL = URL(filePath: input)
+            guard FileManager.default.fileExists(atPath: inURL.path) else {
+                throw CLIRunError.pathNotFound(input)
+            }
+            let data = try Data(contentsOf: inURL)
+            let document = try SettingsBackupService.decodeJSON(data)
+            SettingsBackupService.apply(document, replacingMissing: true, to: defaults)
+            let keyWord = document.preferences.count == 1 ? "preference" : "preferences"
+            return "Imported \(document.preferences.count) \(keyWord) from \(input)"
+
+        case .reset:
+            SettingsBackupService.resetPortablePreferences(in: defaults)
+            return "Reset portable preferences to defaults"
         }
     }
 

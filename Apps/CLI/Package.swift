@@ -34,6 +34,7 @@ let package = Package(
             name: "StudioCLITests",
             dependencies: [
                 "StudioCLIKit",
+                .product(name: "AppCore", package: "Core"),
                 .product(name: "PDFTool", package: "PDF"),
                 .product(name: "FileLabTool", package: "FileLab"),
             ]),

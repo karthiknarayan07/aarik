@@ -1,3 +1,4 @@
+import AppCore
 import CoreGraphics
 import CoreText
 import FileLabTool
@@ -410,6 +411,66 @@ private func makeTextPDF(at url: URL, pageTexts: [String]) throws {
         }
         await #expect(throws: DevTextUtilityError.self) {
             _ = try await CLIRunner.execute(.dev(.jwtDecode("not-a-jwt")))
+        }
+    }
+
+    @Test func parserHandlesSettingsSubcommandsAndRejectsInvalidArgs() throws {
+        #expect(try CLIParser.parse(["settings", "export", "backup.json"]) == .settings(.export(output: "backup.json")))
+        #expect(try CLIParser.parse(["settings", "import", "backup.json"]) == .settings(.import(input: "backup.json")))
+        #expect(try CLIParser.parse(["settings", "reset"]) == .settings(.reset))
+        #expect(CLICommand.usageText.contains("studiocli settings"))
+
+        let invalidInputs: [[String]] = [
+            ["settings"],
+            ["settings", "export"],
+            ["settings", "export", "a.json", "b.json"],
+            ["settings", "export", "--force"],
+            ["settings", "import"],
+            ["settings", "reset", "extra"],
+            ["settings", "unknown"],
+        ]
+        for args in invalidInputs {
+            #expect(throws: CLIParseError.self) { _ = try CLIParser.parse(args) }
+        }
+    }
+
+    @Test func settingsExportImportAndResetRoundTripWithoutOverwriting() throws {
+        let dir = try makeTempDir("cli-settings")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let suiteName = "cli-settings-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(AppAppearance.dark.rawValue, forKey: AppAppearance.defaultsKey)
+        defaults.set(["audio"], forKey: "tools.disabledIDs")
+        defaults.set("/local/only/path", forKey: "output.defaultSaveFolder")
+
+        let backupFile = dir.appending(path: "settings-backup.json")
+        let exportMessage = try CLIRunner.executeSettings(
+            .export(output: backupFile.path),
+            defaults: defaults,
+            appVersion: "1.0-test")
+        #expect(exportMessage.contains("Exported 2 preferences"))
+        #expect(FileManager.default.fileExists(atPath: backupFile.path))
+
+        #expect(throws: CLIRunError.outputExists(backupFile.path)) {
+            _ = try CLIRunner.executeSettings(.export(output: backupFile.path), defaults: defaults)
+        }
+
+        let resetMessage = try CLIRunner.executeSettings(.reset, defaults: defaults)
+        #expect(resetMessage.contains("Reset portable preferences"))
+        #expect(defaults.string(forKey: AppAppearance.defaultsKey) == nil)
+        #expect(defaults.string(forKey: "output.defaultSaveFolder") == "/local/only/path")
+
+        let importMessage = try CLIRunner.executeSettings(.import(input: backupFile.path), defaults: defaults)
+        #expect(importMessage.contains("Imported 2 preferences"))
+        #expect(defaults.string(forKey: AppAppearance.defaultsKey) == AppAppearance.dark.rawValue)
+        #expect(defaults.stringArray(forKey: "tools.disabledIDs") == ["audio"])
+
+        let missingPath = dir.appending(path: "missing.json").path
+        #expect(throws: CLIRunError.pathNotFound(missingPath)) {
+            _ = try CLIRunner.executeSettings(.import(input: missingPath), defaults: defaults)
         }
     }
 }
