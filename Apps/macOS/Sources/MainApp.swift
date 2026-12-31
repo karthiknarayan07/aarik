@@ -13,6 +13,7 @@ struct MainApp: App {
         // The main window is AppKit's (`MainWindowController`); its menu commands ride on this scene.
         .commands {
             UpdateCommands(updater: delegate.updater)
+            WorkbenchTabCommands(shell: delegate.shell)
             EditCommands(shell: delegate.shell)
             ViewCommands(shell: delegate.shell)
             ToolsCommands(shell: delegate.shell)
@@ -34,6 +35,25 @@ private struct UpdateCommands: Commands {
     }
 }
 
+/// File menu → New Tool Tab… (⌘T) and Close Tab (⌘W).
+private struct WorkbenchTabCommands: Commands {
+    let shell: MacShell
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Tool Tab…") {
+                shell.openCommandPalette()
+            }
+            .keyboardShortcut("t", modifiers: .command)
+            Button("Close Tab") {
+                shell.closeActiveTab()
+            }
+            .keyboardShortcut("w", modifiers: .command)
+            .disabled(shell.workspaceTabs.tabs.count <= 1)
+        }
+    }
+}
+
 /// Edit menu → Smart Paste… (⇧⌘V), below standard pasteboard commands.
 private struct EditCommands: Commands {
     let shell: MacShell
@@ -49,16 +69,28 @@ private struct EditCommands: Commands {
     }
 }
 
-/// View → Sidebar (⌃⌘S), Inspector (⌥⌘I), Back/Forward (⌘[/⌘]), Density, Command Palette (⌘K), Drop Shelf (⇧⌘D).
+/// View → Icon Rail, Sidebar (⌃⌘S), Inspector (⌥⌘I), Session Outputs Tray (⇧⌘O), Tabs, Back/Forward, Density, HUDs.
 private struct ViewCommands: Commands {
     let shell: MacShell
     @AppStorage("sidebar.showSubTools") private var showSubTools = false
 
     var body: some Commands {
         CommandGroup(replacing: .sidebar) {
-            Button(shell.sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar") {
+            Toggle(
+                "Use Compact Icon Rail",
+                isOn: Binding(
+                    get: { shell.useIconRail },
+                    set: { shell.useIconRail = $0 }
+                )
+            )
+            Button((shell.useIconRail || shell.sidebarVisibility == .detailOnly) ? "Show Sidebar" : "Hide Sidebar") {
                 shell.showMainWindow()
-                shell.sidebarVisibility = shell.sidebarVisibility == .detailOnly ? .all : .detailOnly
+                if shell.useIconRail {
+                    shell.useIconRail = false
+                    shell.sidebarVisibility = .all
+                } else {
+                    shell.sidebarVisibility = shell.sidebarVisibility == .detailOnly ? .all : .detailOnly
+                }
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
             Toggle("Show Sub-Tools in Sidebar", isOn: $showSubTools)
@@ -68,6 +100,22 @@ private struct ViewCommands: Commands {
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
             .disabled(shell.scene.selection == nil || !shell.scene.hasInspector(on: shell.scene.selection))
+            Button(shell.isSessionTrayExpanded ? "Hide Session Outputs Tray" : "Show Session Outputs Tray") {
+                shell.showMainWindow()
+                shell.toggleSessionOutputsTray()
+            }
+            .keyboardShortcut("o", modifiers: [.command, .shift])
+            Divider()
+            Button("Next Tab") {
+                shell.selectNextTab()
+            }
+            .keyboardShortcut(.tab, modifiers: .control)
+            .disabled(shell.workspaceTabs.tabs.count <= 1)
+            Button("Previous Tab") {
+                shell.selectPreviousTab()
+            }
+            .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            .disabled(shell.workspaceTabs.tabs.count <= 1)
             Divider()
             Button("Back") {
                 shell.navigateBack()

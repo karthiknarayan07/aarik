@@ -151,6 +151,42 @@ public enum StudioShortcutRegistry: Sendable {
             platform: .macOS
         ),
         StudioShortcutDescriptor(
+            id: "navigation.newToolTab",
+            category: .navigation,
+            title: "New Tool Tab",
+            detail: "Open a new tool tab in the workbench via the Quick Launcher",
+            keyDisplay: "⌘T",
+            keyCharacter: "t",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
+            id: "navigation.closeTab",
+            category: .navigation,
+            title: "Close Tab",
+            detail: "Close the currently active workbench tab",
+            keyDisplay: "⌘W",
+            keyCharacter: "w",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
+            id: "navigation.nextTab",
+            category: .navigation,
+            title: "Next Tab",
+            detail: "Switch to the next open tab in the workbench strip",
+            keyDisplay: "⌃Tab",
+            keyCharacter: "\t",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
+            id: "navigation.sessionOutputsTray",
+            category: .navigation,
+            title: "Session Outputs Tray",
+            detail: "Show or hide the bottom tray of recent session outputs",
+            keyDisplay: "⇧⌘O",
+            keyCharacter: "o",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
             id: "navigation.tabHome",
             category: .navigation,
             title: "Home Tab",

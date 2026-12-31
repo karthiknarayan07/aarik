@@ -60,8 +60,197 @@ private struct MainWindowContent: View {
     }
 
     var body: some View {
+        workbenchLayout
+            .dropDestination(for: URL.self) { urls, _ in
+                guard !urls.isEmpty else { return false }
+                shell.presentUniversalDropLens(for: urls)
+                return true
+            }
+            .onChange(of: shell.scene.selection) { _, selection in
+                shell.syncTabForSceneSelection(selection)
+            }
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
+            .environment(\.studioDensity, shell.density)
+            .environment(\.studioToast, shell.toast)
+            .environment(
+                \.studioChainOutput,
+                StudioOutputChainAction { [weak shell = self.shell] urls, target in
+                    shell?.chainOutputs(urls, to: target)
+                }
+            )
+            .sheet(isPresented: $shell.isShowingCommandPalette) {
+                CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)
+            }
+            .sheet(isPresented: $shell.isShowingRecipesStudio) {
+                RecipesStudioView(shell: shell) {
+                    shell.isShowingRecipesStudio = false
+                }
+            }
+            .sheet(isPresented: $shell.isShowingShortcutsSheet) {
+                KeyboardShortcutsView(shell: shell) {
+                    shell.isShowingShortcutsSheet = false
+                }
+            }
+            .sheet(isPresented: $shell.isShowingWelcomeSetup) {
+                StudioWelcomeSetupView(
+                    selectedPreset: $shell.selectedWelcomePreset,
+                    appearance: $shell.appearance,
+                    density: $shell.density,
+                    onFinish: { shell.finishWelcomeSetup() }
+                )
+                .frame(minWidth: 560, minHeight: 540)
+            }
+            .sheet(isPresented: $shell.isShowingWhatsNew) {
+                WhatsNewView {
+                    shell.isShowingWhatsNew = false
+                }
+            }
+            .sheet(isPresented: $shell.isShowingDiagnostics) {
+                DiagnosticsConsoleView(
+                    errorLog: shell.services.errorLog,
+                    activityLog: shell.services.activityLog,
+                    buildReport: { redact in
+                        await shell.buildDiagnosticsReport(redactUserPaths: redact)
+                    }
+                ) {
+                    shell.isShowingDiagnostics = false
+                }
+                .frame(minWidth: 560, minHeight: 460)
+            }
+            .sheet(isPresented: $shell.isShowingContinuityDrop) {
+                LocalContinuityDropView(model: shell.continuityDrop) {
+                    shell.isShowingContinuityDrop = false
+                }
+                .frame(minWidth: 540, minHeight: 500)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                StudioActivityDrawerPill(
+                    model: shell.globalActivity,
+                    fallbackEntry: shell.services.activityLog.activeBannerEntry,
+                    onTogglePause: {
+                        shell.services.toggleQueuePaused()
+                        shell.syncGlobalActivity(jobs: shell.services.jobs)
+                    },
+                    onOpenQueue: {
+                        shell.showQueue()
+                    },
+                    onOpenDiagnostics: {
+                        shell.openDiagnostics()
+                    },
+                    onRevealURL: { url in
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                )
+                .padding(.trailing, 16)
+                .padding(.bottom, activityPillBottomPadding)
+            }
+            .overlay(alignment: .top) {
+                StudioToastOverlay(center: shell.toast)
+                    .padding(.top, 12)
+            }
+            .overlay {
+                if let lens = shell.pendingDropLens {
+                    StudioUniversalDropLens(
+                        fileCount: lens.plan.fileCount,
+                        summary: lens.plan.summary,
+                        actions: lens.plan.suggestions.map { suggestion in
+                            StudioDropLensActionItem(
+                                id: suggestion.id,
+                                title: suggestion.title,
+                                subtitle: suggestion.subtitle,
+                                systemImage: suggestion.systemImage,
+                                tint: suggestion.tint
+                            )
+                        },
+                        onPick: { item in
+                            if let kind = StudioLensActionKind(rawValue: item.id) {
+                                shell.executeDropLensAction(kind)
+                            } else if let match = lens.plan.suggestions.first(where: { $0.id == item.id }) {
+                                shell.executeDropLensAction(match.kind)
+                            }
+                        },
+                        onDismiss: {
+                            shell.dismissUniversalDropLens()
+                        }
+                    )
+                }
+            }
+    }
+
+    private var activityPillBottomPadding: CGFloat {
+        if shell.isSessionTrayExpanded {
+            return 136
+        }
+        return shell.recentOutputs.entries.isEmpty ? 16 : 56
+    }
+
+    @ViewBuilder
+    private var workbenchLayout: some View {
+        if shell.useIconRail {
+            HStack(spacing: 0) {
+                StudioIconRail(
+                    items: shell.railItems,
+                    activeDestination: shell.workspaceTabs.activeTab.destination,
+                    onSelect: { item in
+                        shell.openRailItem(item)
+                    },
+                    onDropFiles: { item, urls in
+                        shell.deliverDroppedFiles(urls, to: item.destination)
+                    },
+                    onOpenQuickLauncher: { shell.openCommandPalette() },
+                    onSwitchToClassicSidebar: { shell.toggleIconRail() },
+                    onOpenSettings: { shell.openSettings() }
+                )
+
+                Divider()
+
+                VStack(spacing: 0) {
+                    tabBar
+                    Divider()
+                    rootWorkspace(sidebarVisibility: .constant(.detailOnly))
+                    sessionOutputsTray
+                }
+            }
+        } else {
+            VStack(spacing: 0) {
+                tabBar
+                Divider()
+                rootWorkspace(sidebarVisibility: $shell.sidebarVisibility)
+                sessionOutputsTray
+            }
+        }
+    }
+
+    private var tabBar: some View {
+        StudioTabBar(
+            store: shell.workspaceTabs,
+            onSelectTab: { shell.activateTab($0) },
+            onNewTab: { shell.openCommandPalette() },
+            onDropOnTab: { tab, urls in
+                shell.deliverDroppedFiles(urls, to: tab.destination)
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var sessionOutputsTray: some View {
+        if shell.isSessionTrayExpanded || !shell.recentOutputs.entries.isEmpty {
+            StudioSessionOutputsTray(
+                entries: shell.recentOutputs.entries,
+                isExpanded: $shell.isSessionTrayExpanded,
+                onReveal: { NSWorkspace.shared.activateFileViewerSelecting($0) },
+                onClear: { shell.recentOutputs.clear() }
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func rootWorkspace(sidebarVisibility: Binding<NavigationSplitViewVisibility>) -> some View {
         MacRootView(
-            module: shell.scene, services: shell.services, sidebarVisibility: $shell.sidebarVisibility,
+            module: shell.scene,
+            services: shell.services,
+            sidebarVisibility: sidebarVisibility,
             extraTools: extraTools,
             requestedToolRoute: $shell.requestedToolRoute,
             onOpenCommandPalette: { shell.openCommandPalette() },
@@ -72,84 +261,6 @@ private struct MainWindowContent: View {
             onGoForward: { shell.navigateForward() },
             onRouteChanged: { shell.persistSessionRoute(toolID: $0, page: $1) }
         )
-        .preferredColorScheme(shell.appearance.preferredColorScheme)
-        .environment(\.studioDensity, shell.density)
-        .environment(\.studioToast, shell.toast)
-        .environment(
-            \.studioChainOutput,
-            StudioOutputChainAction { [weak shell = self.shell] urls, target in
-                shell?.chainOutputs(urls, to: target)
-            }
-        )
-        .sheet(isPresented: $shell.isShowingCommandPalette) {
-            CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)
-        }
-        .sheet(isPresented: $shell.isShowingRecipesStudio) {
-            RecipesStudioView(shell: shell) {
-                shell.isShowingRecipesStudio = false
-            }
-        }
-        .sheet(isPresented: $shell.isShowingShortcutsSheet) {
-            KeyboardShortcutsView(shell: shell) {
-                shell.isShowingShortcutsSheet = false
-            }
-        }
-        .sheet(isPresented: $shell.isShowingWelcomeSetup) {
-            StudioWelcomeSetupView(
-                selectedPreset: $shell.selectedWelcomePreset,
-                appearance: $shell.appearance,
-                density: $shell.density,
-                onFinish: { shell.finishWelcomeSetup() }
-            )
-            .frame(minWidth: 560, minHeight: 540)
-        }
-        .sheet(isPresented: $shell.isShowingWhatsNew) {
-            WhatsNewView {
-                shell.isShowingWhatsNew = false
-            }
-        }
-        .sheet(isPresented: $shell.isShowingDiagnostics) {
-            DiagnosticsConsoleView(
-                errorLog: shell.services.errorLog,
-                activityLog: shell.services.activityLog,
-                buildReport: { redact in
-                    await shell.buildDiagnosticsReport(redactUserPaths: redact)
-                }
-            ) {
-                shell.isShowingDiagnostics = false
-            }
-            .frame(minWidth: 560, minHeight: 460)
-        }
-        .sheet(isPresented: $shell.isShowingContinuityDrop) {
-            LocalContinuityDropView(model: shell.continuityDrop) {
-                shell.isShowingContinuityDrop = false
-            }
-            .frame(minWidth: 540, minHeight: 500)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            StudioActivityDrawerPill(
-                model: shell.globalActivity,
-                fallbackEntry: shell.services.activityLog.activeBannerEntry,
-                onTogglePause: {
-                    shell.services.toggleQueuePaused()
-                    shell.syncGlobalActivity(jobs: shell.services.jobs)
-                },
-                onOpenQueue: {
-                    shell.showQueue()
-                },
-                onOpenDiagnostics: {
-                    shell.openDiagnostics()
-                },
-                onRevealURL: { url in
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
-            )
-            .padding(16)
-        }
-        .overlay(alignment: .top) {
-            StudioToastOverlay(center: shell.toast)
-                .padding(.top, 12)
-        }
     }
 }
 

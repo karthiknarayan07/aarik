@@ -22,6 +22,12 @@ struct PendingSmartPaste: Equatable {
     let payload: SmartPastePayload
 }
 
+/// Files dropped onto the workbench awaiting a contextual action pick in the Universal Drop Lens.
+struct PendingDropLens: Equatable {
+    let urls: [URL]
+    let plan: StudioLensPlan
+}
+
 /// The Mac composition root: builds `AppServices`, `ConvertModel` and `ConvertMacScene`, and connects the
 /// AppKit/Mac-only entry points (main window, menu bar, Dock, Services, Shortcuts) to them.
 @MainActor
@@ -56,6 +62,7 @@ final class MacShell {
     let declarativeConfigURL: URL
     let toast = StudioToastCenter()
     let navHistory = StudioNavigationHistory()
+    let workspaceTabs: StudioWorkspaceTabStore
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
     @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
     @ObservationIgnored lazy var instantHUD = InstantActionHUDController(shell: self)
@@ -65,6 +72,8 @@ final class MacShell {
     ) { [weak self] received in
         self?.handleContinuityReceived(received)
     }
+
+    private static let useIconRailDefaultsKey = "workbench.useIconRail"
 
     /// User-selected app appearance (`System`, `Light`, or `Dark`).
     var appearance: AppAppearance {
@@ -87,6 +96,13 @@ final class MacShell {
             toolAvailability.applyPreset(selectedWelcomePreset, allToolIDs: tools.map(\.id))
         }
     }
+    /// Whether the compact 64pt Liquid Glass Icon Rail is active instead of the classic sidebar.
+    var useIconRail: Bool {
+        didSet {
+            guard useIconRail != oldValue else { return }
+            services.defaults.set(useIconRail, forKey: Self.useIconRailDefaultsKey)
+        }
+    }
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility: NavigationSplitViewVisibility {
         didSet {
@@ -94,6 +110,10 @@ final class MacShell {
             persistSidebarVisibility()
         }
     }
+    /// Whether the bottom Session Outputs tray is expanded.
+    var isSessionTrayExpanded = false
+    /// Files dropped onto the workbench awaiting a contextual action pick in the Universal Drop Lens.
+    var pendingDropLens: PendingDropLens?
     /// Whether the ⌘K Command Palette sheet is presented in the main window.
     var isShowingCommandPalette = false
     /// Whether the visual Workflow Recipes Studio sheet is presented in the main window.
@@ -148,6 +168,7 @@ final class MacShell {
     @ObservationIgnored private var hasSeededGlobalActivity = false
     @ObservationIgnored private var isSyncingWelcomePreset = false
     @ObservationIgnored private var isReplayingHistory = false
+    @ObservationIgnored private var isActivatingTab = false
     @ObservationIgnored private var sessionState: MacSessionState
 
     init(
@@ -211,6 +232,8 @@ final class MacShell {
             MacSessionStateStore.load(from: defaults),
             enabledToolIDs: enabledToolIDs
         )
+        self.workspaceTabs = StudioWorkspaceTabStore(defaults: defaults)
+        self.useIconRail = defaults.object(forKey: Self.useIconRailDefaultsKey) as? Bool ?? true
         self.sessionState = restoredSession
         self.sidebarVisibility = restoredSession.isSidebarHidden ? .detailOnly : .all
         self.quickRunStore = QuickRunStore(directory: directory)
@@ -257,6 +280,9 @@ final class MacShell {
                 requestedToolRoute = MacToolRoute(toolID: toolID, page: restoredSession.activePage)
             }
             navHistory.record(StudioNavEntry(toolID: toolID, page: restoredSession.activePage))
+            syncTabForTool(id: toolID, page: restoredSession.activePage)
+        } else {
+            syncTabForPrimaryPage(.home)
         }
     }
 
@@ -300,15 +326,25 @@ final class MacShell {
     }
 
     func openTool(id: String, page: String? = nil) {
+        let normalizedPage = page.flatMap { $0.isEmpty ? nil : $0 }
         if !isReplayingHistory {
-            navHistory.record(StudioNavEntry(toolID: id, page: page))
+            navHistory.record(StudioNavEntry(toolID: id, page: normalizedPage))
         }
-        toolUsage.recordLaunch(toolID: id, page: page)
+        toolUsage.recordLaunch(toolID: id, page: normalizedPage)
         if id == convert.tool.id {
-            scene.selection = .page(.localFiles)
+            if let normalizedPage, let resolved = VideoPage(persistenceKey: normalizedPage),
+                resolved != .overview, resolved != .ask
+            {
+                scene.selection = .page(resolved)
+            } else {
+                scene.selection = .page(.localFiles)
+            }
             requestedToolRoute = nil
         } else {
-            requestedToolRoute = MacToolRoute(toolID: id, page: page)
+            requestedToolRoute = MacToolRoute(toolID: id, page: normalizedPage)
+        }
+        if !isActivatingTab {
+            syncTabForTool(id: id, page: normalizedPage)
         }
         showMainWindow()
     }
@@ -320,12 +356,15 @@ final class MacShell {
                 navHistory.record(StudioNavEntry(toolID: "home"))
             case .ask:
                 navHistory.record(StudioNavEntry(toolID: "ask"))
-            case .page:
-                navHistory.record(StudioNavEntry(toolID: convert.tool.id))
+            case .page(let videoPage):
+                navHistory.record(StudioNavEntry(toolID: convert.tool.id, page: videoPage.persistenceKey))
             }
         }
         requestedToolRoute = nil
         scene.selection = page
+        if !isActivatingTab {
+            syncTabForPrimaryPage(page)
+        }
         showMainWindow()
     }
 
@@ -341,6 +380,13 @@ final class MacShell {
 
     func persistSessionRoute(toolID: String?, page: String?) {
         let normalizedPage = toolID == nil ? nil : page.flatMap { $0.isEmpty ? nil : $0 }
+        if !isActivatingTab {
+            if let toolID {
+                syncTabForTool(id: toolID, page: normalizedPage)
+            } else if scene.selection == .home {
+                syncTabForPrimaryPage(.home)
+            }
+        }
         let next = MacSessionState(
             activeToolID: toolID,
             activePage: normalizedPage,
@@ -349,6 +395,514 @@ final class MacShell {
         guard next != sessionState else { return }
         sessionState = next
         MacSessionStateStore.save(next, to: services.defaults)
+    }
+
+    func syncTabForSceneSelection(_ selection: MacShellPage<VideoPage>?) {
+        guard !isActivatingTab, let selection else { return }
+        syncTabForPrimaryPage(selection)
+    }
+
+    /// Iconic suite emblems rendered in the vertical `StudioIconRail`.
+    var railItems: [StudioRailItem] {
+        var items: [StudioRailItem] = [
+            StudioRailItem(
+                id: "home",
+                title: "Home",
+                systemImage: "house.fill",
+                tint: .blue,
+                destination: .home
+            )
+        ]
+
+        for tool in visibleTools {
+            items.append(makeRailItem(for: tool))
+        }
+
+        if services.assistantAvailability.isAvailable {
+            items.append(
+                StudioRailItem(
+                    id: "ask",
+                    title: "Ask",
+                    systemImage: "sparkles",
+                    tint: .purple,
+                    destination: .ask
+                )
+            )
+        }
+
+        return items
+    }
+
+    func openRailItem(_ item: StudioRailItem) {
+        switch item.destination {
+        case .home:
+            openPrimaryPage(.home)
+        case .ask:
+            openPrimaryPage(.ask)
+        case .media(let page):
+            if !isSameSuite(workspaceTabs.activeTab.destination, .media(page: nil)),
+                let existing = workspaceTabs.tabs.first(where: { isSameSuite($0.destination, .media(page: nil)) })
+            {
+                activateTab(existing)
+            } else {
+                openTool(id: convert.tool.id, page: page)
+            }
+        case .suite(let toolID, let page):
+            let suiteTarget = StudioTabDestination.suite(toolID: toolID, page: nil)
+            if !isSameSuite(workspaceTabs.activeTab.destination, suiteTarget),
+                let existing = workspaceTabs.tabs.first(where: { isSameSuite($0.destination, suiteTarget) })
+            {
+                activateTab(existing)
+            } else {
+                openTool(id: toolID, page: page)
+            }
+        }
+    }
+
+    func activateTab(_ tab: StudioWorkspaceTab) {
+        workspaceTabs.selectTab(id: tab.id)
+        isActivatingTab = true
+        defer { isActivatingTab = false }
+        switch tab.destination {
+        case .home:
+            openPrimaryPage(.home)
+        case .ask:
+            openPrimaryPage(.ask)
+        case .media(let page):
+            openTool(id: convert.tool.id, page: page)
+        case .suite(let toolID, let page):
+            openTool(id: toolID, page: page)
+        }
+    }
+
+    func closeActiveTab() {
+        let previousID = workspaceTabs.activeTabID
+        workspaceTabs.closeActiveTab()
+        if workspaceTabs.activeTabID != previousID {
+            activateTab(workspaceTabs.activeTab)
+        }
+    }
+
+    func selectTab(at index: Int) {
+        guard index >= 0, index < workspaceTabs.tabs.count else { return }
+        workspaceTabs.selectTab(at: index)
+        activateTab(workspaceTabs.activeTab)
+    }
+
+    func selectNextTab() {
+        guard workspaceTabs.tabs.count > 1 else { return }
+        workspaceTabs.selectNextTab()
+        activateTab(workspaceTabs.activeTab)
+    }
+
+    func selectPreviousTab() {
+        guard workspaceTabs.tabs.count > 1 else { return }
+        workspaceTabs.selectPreviousTab()
+        activateTab(workspaceTabs.activeTab)
+    }
+
+    func toggleSessionOutputsTray() {
+        isSessionTrayExpanded.toggle()
+    }
+
+    func toggleIconRail() {
+        useIconRail.toggle()
+    }
+
+    func presentUniversalDropLens(for urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let plan = StudioUniversalActionLensEngine.plan(for: urls, includeMacShelf: true)
+        guard !plan.suggestions.isEmpty else { return }
+        pendingDropLens = PendingDropLens(urls: urls, plan: plan)
+        showMainWindow()
+    }
+
+    func dismissUniversalDropLens() {
+        pendingDropLens = nil
+    }
+
+    func executeDropLensAction(_ kind: StudioLensActionKind) {
+        guard let pending = pendingDropLens else { return }
+        let urls = pending.urls
+        pendingDropLens = nil
+
+        switch kind {
+        case .mediaOptimize:
+            openTool(id: convert.tool.id)
+            if !urls.isEmpty { convert.addFiles(urls) }
+        case .videoCrop:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .videoCrop) }
+            openTool(id: FileLabTool().id, page: FileLabAction.videoCrop.id)
+        case .videoStoryboard:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .videoStoryboard) }
+            openTool(id: FileLabTool().id, page: FileLabAction.videoStoryboard.id)
+        case .imageStudio:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .imageStudio) }
+            openTool(id: FileLabTool().id, page: FileLabAction.imageStudio.id)
+        case .batchResize:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .batchResize) }
+            openTool(id: FileLabTool().id, page: FileLabAction.batchResize.id)
+        case .colorPalette:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .colorPalette) }
+            openTool(id: FileLabTool().id, page: FileLabAction.colorPalette.id)
+        case .photoCollage:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .photoCollage) }
+            openTool(id: FileLabTool().id, page: FileLabAction.photoCollage.id)
+        case .pdfCompress:
+            if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .compress, urls: urls)) }
+            openTool(id: DocumentTool().id, page: PDFAction.compress.id)
+        case .pdfMerge:
+            if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .merge, urls: urls)) }
+            openTool(id: DocumentTool().id, page: PDFAction.merge.id)
+        case .pdfOrganize:
+            if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .organize, urls: urls)) }
+            openTool(id: DocumentTool().id, page: PDFAction.organize.id)
+        case .pdfBatchOCR:
+            if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .batchOCR, urls: urls)) }
+            openTool(id: DocumentTool().id, page: PDFAction.batchOCR.id)
+        case .pdfFillForm:
+            if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .fillForm, urls: urls)) }
+            openTool(id: DocumentTool().id, page: PDFAction.fillForm.id)
+        case .stripMetadata:
+            if !urls.isEmpty { metadata.receive(urls: urls, action: .scrub) }
+            openTool(id: MetadataTool().id, page: MetadataAction.scrub.id)
+        case .specMatrix:
+            if !urls.isEmpty { metadata.receive(urls: urls, action: .specMatrix) }
+            openTool(id: MetadataTool().id, page: MetadataAction.specMatrix.id)
+        case .cleanArchive:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .archive) }
+            openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
+        case .continuityDrop:
+            if !urls.isEmpty { continuityDrop.addFiles(urls) }
+            openContinuityDrop()
+        case .dropShelf:
+            if !urls.isEmpty { dropShelf.stage(urls: urls) }
+        }
+
+        let toastMessage = kind == .dropShelf ? "Sent to Drop Shelf" : "Opened in \(kind.title)"
+        toast.show(toastMessage, systemImage: kind.systemImage, tint: kind.tint)
+    }
+
+    @discardableResult
+    func deliverDroppedFiles(_ urls: [URL], to destination: StudioTabDestination) -> Bool {
+        guard !urls.isEmpty else { return false }
+        switch destination {
+        case .home, .ask:
+            presentUniversalDropLens(for: urls)
+            return true
+        case .media(let page):
+            openTool(id: convert.tool.id, page: page)
+            convert.addFiles(urls)
+            let countText = urls.count == 1 ? "1 file" : "\(urls.count) files"
+            toast.show("Added \(countText)", systemImage: convert.tool.systemImage, tint: .blue)
+            return true
+        case .suite(let toolID, let page):
+            if toolID == DocumentTool().id {
+                let action = page.flatMap(PDFAction.init(rawValue:)) ?? (urls.count >= 2 ? .merge : .compress)
+                pdf.receive(PDFServiceRequest(action: action, urls: urls))
+                openTool(id: toolID, page: action.id)
+                toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint.color)
+                return true
+            }
+            if toolID == AudioTool().id {
+                let action = page.flatMap(AudioAction.init(rawValue:)) ?? .transcribe
+                audio.receive(urls: urls, action: action)
+                openTool(id: toolID, page: action.id)
+                toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint.color)
+                return true
+            }
+            if toolID == MetadataTool().id {
+                let action = page.flatMap(MetadataAction.init(rawValue:)) ?? .scrub
+                metadata.receive(urls: urls, action: action)
+                openTool(id: toolID, page: action.id)
+                toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint.color)
+                return true
+            }
+            if toolID == CleanerTool().id {
+                let action = page.flatMap(CleanerAction.from(page:)) ?? .duplicates
+                cleaner.receive(urls: urls, action: action)
+                openTool(id: toolID, page: action.id)
+                toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint.color)
+                return true
+            }
+            if toolID == FileLabTool().id {
+                let action = page.flatMap(FileLabAction.init(rawValue:)) ?? .archive
+                fileLab.receive(urls: urls, action: action)
+                openTool(id: toolID, page: action.id)
+                toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint.color)
+                return true
+            }
+            presentUniversalDropLens(for: urls)
+            return true
+        }
+    }
+
+    private struct TabDescriptor {
+        let destination: StudioTabDestination
+        let title: String
+        let systemImage: String
+        let tint: SidebarTint
+    }
+
+    private func makeRailItem(for tool: any Tool) -> StudioRailItem {
+        if tool.id == convert.tool.id {
+            return StudioRailItem(
+                id: tool.id,
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .blue,
+                destination: .media(page: nil),
+                badgeCount: services.activity.queue,
+                isActiveWork: services.activity.runningProgress != nil
+            )
+        }
+        if tool.id == DocumentTool().id {
+            return StudioRailItem(
+                id: tool.id,
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .orange,
+                destination: .suite(toolID: tool.id, page: nil),
+                isActiveWork: pdf.hasWork
+            )
+        }
+        if tool.id == AudioTool().id {
+            return StudioRailItem(
+                id: tool.id,
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .teal,
+                destination: .suite(toolID: tool.id, page: nil),
+                isActiveWork: audio.hasWork
+            )
+        }
+        if tool.id == MetadataTool().id {
+            return StudioRailItem(
+                id: tool.id,
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .green,
+                destination: .suite(toolID: tool.id, page: nil),
+                isActiveWork: metadata.hasWork
+            )
+        }
+        if tool.id == CleanerTool().id {
+            return StudioRailItem(
+                id: tool.id,
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .pink,
+                destination: .suite(toolID: tool.id, page: nil),
+                isActiveWork: cleaner.hasWork
+            )
+        }
+        if tool.id == FileLabTool().id {
+            return StudioRailItem(
+                id: tool.id,
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .indigo,
+                destination: .suite(toolID: tool.id, page: nil),
+                isActiveWork: fileLab.hasWork
+            )
+        }
+        return StudioRailItem(
+            id: tool.id,
+            title: tool.title,
+            systemImage: tool.systemImage,
+            tint: .blue,
+            destination: .suite(toolID: tool.id, page: nil)
+        )
+    }
+
+    private func syncTabForTool(id: String, page: String?) {
+        let descriptor = tabDescriptor(forToolID: id, page: page)
+        applyTabDescriptor(descriptor)
+    }
+
+    private func syncTabForPrimaryPage(_ page: MacShellPage<VideoPage>) {
+        let descriptor = tabDescriptor(forPrimaryPage: page)
+        applyTabDescriptor(descriptor)
+    }
+
+    private func applyTabDescriptor(_ descriptor: TabDescriptor) {
+        let current = workspaceTabs.activeTab.destination
+        if current == descriptor.destination {
+            return
+        }
+        if isSameSuite(current, descriptor.destination) {
+            workspaceTabs.updateActiveDestination(
+                descriptor.destination,
+                title: descriptor.title,
+                systemImage: descriptor.systemImage,
+                tint: descriptor.tint
+            )
+        } else {
+            workspaceTabs.openOrFocus(
+                destination: descriptor.destination,
+                title: descriptor.title,
+                systemImage: descriptor.systemImage,
+                tint: descriptor.tint
+            )
+        }
+    }
+
+    private func isSameSuite(_ lhs: StudioTabDestination, _ rhs: StudioTabDestination) -> Bool {
+        switch (lhs, rhs) {
+        case (.home, .home), (.ask, .ask), (.media, .media):
+            true
+        case (.suite(let leftID, _), .suite(let rightID, _)):
+            leftID == rightID
+        default:
+            false
+        }
+    }
+
+    private func tabDescriptor(forToolID id: String, page: String?) -> TabDescriptor {
+        if id == convert.tool.id {
+            if let page, let videoPage = VideoPage(persistenceKey: page),
+                videoPage != .overview, videoPage != .ask, videoPage != .localFiles
+            {
+                return TabDescriptor(
+                    destination: .media(page: page),
+                    title: videoPage.title,
+                    systemImage: videoPage.systemImage,
+                    tint: videoPage.tint
+                )
+            }
+            return TabDescriptor(
+                destination: .media(page: nil),
+                title: convert.tool.title,
+                systemImage: convert.tool.systemImage,
+                tint: .blue
+            )
+        }
+        if id == DocumentTool().id {
+            if let page, let action = PDFAction(rawValue: page) {
+                return TabDescriptor(
+                    destination: .suite(toolID: id, page: action.id),
+                    title: action.title,
+                    systemImage: action.systemImage,
+                    tint: action.tint
+                )
+            }
+            let tool = DocumentTool()
+            return TabDescriptor(
+                destination: .suite(toolID: id, page: nil),
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .orange
+            )
+        }
+        if id == AudioTool().id {
+            if let page, let action = AudioAction(rawValue: page) {
+                return TabDescriptor(
+                    destination: .suite(toolID: id, page: action.id),
+                    title: action.title,
+                    systemImage: action.systemImage,
+                    tint: action.tint
+                )
+            }
+            let tool = AudioTool()
+            return TabDescriptor(
+                destination: .suite(toolID: id, page: nil),
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .teal
+            )
+        }
+        if id == MetadataTool().id {
+            if let page, let action = MetadataAction(rawValue: page) {
+                return TabDescriptor(
+                    destination: .suite(toolID: id, page: action.id),
+                    title: action.title,
+                    systemImage: action.systemImage,
+                    tint: action.tint
+                )
+            }
+            let tool = MetadataTool()
+            return TabDescriptor(
+                destination: .suite(toolID: id, page: nil),
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .green
+            )
+        }
+        if id == CleanerTool().id {
+            if let page, let action = CleanerAction.from(page: page) {
+                return TabDescriptor(
+                    destination: .suite(toolID: id, page: action.id),
+                    title: action.title,
+                    systemImage: action.systemImage,
+                    tint: action.tint
+                )
+            }
+            let tool = CleanerTool()
+            return TabDescriptor(
+                destination: .suite(toolID: id, page: nil),
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .pink
+            )
+        }
+        if id == FileLabTool().id {
+            if let page, let action = FileLabAction(rawValue: page) {
+                return TabDescriptor(
+                    destination: .suite(toolID: id, page: action.id),
+                    title: action.title,
+                    systemImage: action.systemImage,
+                    tint: action.tint
+                )
+            }
+            let tool = FileLabTool()
+            return TabDescriptor(
+                destination: .suite(toolID: id, page: nil),
+                title: tool.title,
+                systemImage: tool.systemImage,
+                tint: .indigo
+            )
+        }
+        let matched = tools.first(where: { $0.id == id })
+        return TabDescriptor(
+            destination: .suite(toolID: id, page: page),
+            title: matched?.title ?? id,
+            systemImage: matched?.systemImage ?? "square.grid.2x2",
+            tint: .blue
+        )
+    }
+
+    private func tabDescriptor(forPrimaryPage page: MacShellPage<VideoPage>) -> TabDescriptor {
+        switch page {
+        case .home:
+            return TabDescriptor(
+                destination: .home,
+                title: "Studio",
+                systemImage: "sparkles.rectangle.stack.fill",
+                tint: .blue
+            )
+        case .ask:
+            return TabDescriptor(
+                destination: .ask,
+                title: "Ask",
+                systemImage: "sparkles",
+                tint: .purple
+            )
+        case .page(let videoPage):
+            if videoPage == .localFiles {
+                return TabDescriptor(
+                    destination: .media(page: nil),
+                    title: convert.tool.title,
+                    systemImage: convert.tool.systemImage,
+                    tint: .blue
+                )
+            }
+            return TabDescriptor(
+                destination: .media(page: videoPage.persistenceKey),
+                title: videoPage.title,
+                systemImage: videoPage.systemImage,
+                tint: videoPage.tint
+            )
+        }
     }
 
     private func persistSidebarVisibility() {
@@ -660,6 +1214,7 @@ final class MacShell {
         let defaults = services.defaults
         appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
         density = StudioDensity.current(in: defaults)
+        useIconRail = defaults.object(forKey: Self.useIconRailDefaultsKey) as? Bool ?? true
         toolAvailability.reloadFromDefaults()
         syncWelcomePresetFromAvailability()
         globalHotkey.reloadFromDefaults()
