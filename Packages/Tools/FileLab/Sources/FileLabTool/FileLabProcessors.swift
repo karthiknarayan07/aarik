@@ -314,7 +314,10 @@ public enum ArchiveService {
             let accessed = archiveURL.startAccessingSecurityScopedResource()
             defer { if accessed { archiveURL.stopAccessingSecurityScopedResource() } }
 
-            try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+            let stageDir = URL.temporaryDirectory.appending(
+                path: "filelab-extract-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: stageDir) }
 
             let key = SymmetricKey(data: SHA256.hash(data: Data(passphrase.utf8)))
             guard
@@ -345,7 +348,7 @@ public enum ArchiveService {
             }
             defer { try? decodeStream.close() }
 
-            guard let extractStream = ArchiveStream.extractStream(extractingTo: FilePath(outputDirectory.path)) else {
+            guard let extractStream = ArchiveStream.extractStream(extractingTo: FilePath(stageDir.path)) else {
                 throw FileLabError.archiveFailed
             }
             defer { try? extractStream.close() }
@@ -355,12 +358,25 @@ public enum ArchiveService {
             } catch {
                 throw FileLabError.wrongPasswordOrCorrupt
             }
+
+            try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+            let extracted = try FileManager.default.contentsOfDirectory(
+                at: stageDir, includingPropertiesForKeys: nil)
+            for item in extracted {
+                let target = uniqueChildURL(named: item.lastPathComponent, inside: outputDirectory)
+                try FileManager.default.moveItem(at: item, to: target)
+            }
         }.value
     }
 
     private static func copyCleanTree(from source: URL, into destinationParent: URL) throws {
+        try Task.checkCancellation()
         let name = source.lastPathComponent
         if ignoredNames.contains(name) || name.hasPrefix("._") { return }
+
+        // Skip symlinks so directory symlink loops cannot recurse infinitely or escape the chosen folder.
+        let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        if values?.isSymbolicLink == true { return }
 
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDir) else {
@@ -370,7 +386,7 @@ public enum ArchiveService {
         if isDir.boolValue {
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
             let children = try FileManager.default.contentsOfDirectory(
-                at: source, includingPropertiesForKeys: nil)
+                at: source, includingPropertiesForKeys: [.isSymbolicLinkKey])
             for child in children {
                 try copyCleanTree(from: child, into: target)
             }

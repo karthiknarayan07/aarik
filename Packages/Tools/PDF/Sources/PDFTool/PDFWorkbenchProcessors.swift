@@ -81,8 +81,8 @@ enum PDFWatermarker {
             options.color.cgColor.copy(alpha: CGFloat(max(0.05, min(0.95, options.opacity))))
             ?? options.color.cgColor
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: cgColor,
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor,
         ]
         let attrString = NSAttributedString(string: trimmed, attributes: attributes)
         let line = CTLineCreateWithAttributedString(attrString)
@@ -109,9 +109,16 @@ enum PDFWatermarker {
         }
         context.closePDF()
 
-        // Preserve original document metadata attributes while writing final verified PDF.
+        // Preserve original document metadata, page rotation, and display boxes before verification.
         if let rendered = PDFDocument(url: partial) {
             rendered.documentAttributes = document.documentAttributes
+            for index in 0..<min(document.pageCount, rendered.pageCount) {
+                guard let src = document.page(at: index), let dst = rendered.page(at: index) else { continue }
+                dst.rotation = src.rotation
+                for displayBox: PDFDisplayBox in [.cropBox, .bleedBox, .trimBox, .artBox] {
+                    dst.setBounds(src.bounds(for: displayBox), for: displayBox)
+                }
+            }
             let stampedPartial = output.deletingLastPathComponent().appending(
                 path: ".\(UUID().uuidString).partial2.pdf")
             defer { try? FileManager.default.removeItem(at: stampedPartial) }
@@ -509,9 +516,29 @@ public enum PDFImageConverter {
 
         for (index, url) in images.enumerated() {
             try checkpoint()
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
-            else { throw PDFError.invalidInput }
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+                throw PDFError.invalidInput
+            }
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            let rawW = props?[kCGImagePropertyPixelWidth] as? Int ?? 0
+            let rawH = props?[kCGImagePropertyPixelHeight] as? Int ?? 0
+            let maxPixel = max(rawW, rawH)
+            let cgImage: CGImage
+            if maxPixel > 0,
+                let oriented = CGImageSourceCreateThumbnailAtIndex(
+                    source, 0,
+                    [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+                    ] as CFDictionary)
+            {
+                cgImage = oriented
+            } else if let fallback = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                cgImage = fallback
+            } else {
+                throw PDFError.invalidInput
+            }
 
             let imgSize = CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
             guard imgSize.width > 0, imgSize.height > 0 else { throw PDFError.invalidInput }

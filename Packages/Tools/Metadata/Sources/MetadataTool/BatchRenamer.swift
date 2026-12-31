@@ -192,6 +192,13 @@ public enum BatchRenamer {
         let pending = plan.filter(\.needsRename)
         guard !pending.isEmpty else { return RenameUndoReceipt(moves: []) }
 
+        let scoped = pending.map { ($0.originalURL, $0.originalURL.startAccessingSecurityScopedResource()) }
+        defer {
+            for (url, started) in scoped where started {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
         // Two-phase move (originals -> unique staging sibling -> final URL via `AtomicOutput.moveWithoutReplacing`)
         // eliminates intra-batch collisions like swapping A <-> B or shifting 001 -> 002 -> 003.
         var staged: [(original: URL, staged: URL, final: URL)] = []
@@ -203,18 +210,21 @@ public enum BatchRenamer {
                 staged.append((original: item.originalURL, staged: stagedURL, final: item.proposedURL))
             }
 
-            var finalizedMoves: [RenameUndoReceipt.Move] = []
+            var finalizedEntries: [(original: URL, staged: URL, final: URL)] = []
             do {
                 for entry in staged {
                     try AtomicOutput.moveWithoutReplacing(entry.staged, to: entry.final)
-                    finalizedMoves.append(RenameUndoReceipt.Move(fromURL: entry.original, toURL: entry.final))
+                    finalizedEntries.append(entry)
                 }
-                return RenameUndoReceipt(moves: finalizedMoves)
+                let moves = finalizedEntries.map { RenameUndoReceipt.Move(fromURL: $0.original, toURL: $0.final) }
+                return RenameUndoReceipt(moves: moves)
             } catch {
-                // Revert finalized items back to staging, then all staged back to originals.
-                for move in finalizedMoves.reversed() {
-                    try? AtomicOutput.moveWithoutReplacing(move.toURL, to: move.fromURL)
+                // Phase 1 rollback: move every finalized file back to its guaranteed-unique staging path so
+                // cyclic/shifted moves never collide with already-occupied slots.
+                for entry in finalizedEntries.reversed() {
+                    try? AtomicOutput.moveWithoutReplacing(entry.final, to: entry.staged)
                 }
+                // Phase 2 rollback: restore every staged file back to its original path.
                 for entry in staged where FileManager.default.fileExists(atPath: entry.staged.path) {
                     try? AtomicOutput.moveWithoutReplacing(entry.staged, to: entry.original)
                 }

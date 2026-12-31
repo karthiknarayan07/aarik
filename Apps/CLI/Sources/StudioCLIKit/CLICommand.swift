@@ -6,6 +6,7 @@ import MetadataTool
 import PDFTool
 
 public enum CLICommand: Equatable, Sendable {
+    case help
     case shrink(input: String, output: String, shortSide: Int?, h264: Bool, targetMB: Double?)
     case pdfCompress(input: String, output: String, preset: PDFCompressionPreset, targetMB: Double?)
     case pdfOCR(input: String, output: String)
@@ -21,6 +22,20 @@ public enum CLIParseError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .usage(let message): message
+        }
+    }
+}
+
+public enum CLIRunError: Error, Equatable, LocalizedError {
+    case outputExists(String)
+    case checksumMismatch(expected: String, actual: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .outputExists(let path):
+            "Output file already exists and will not be overwritten: \(path)"
+        case .checksumMismatch(let expected, let actual):
+            "MISMATCH expected \(expected), got \(actual)"
         }
     }
 }
@@ -42,6 +57,9 @@ public enum CLIParser {
             throw CLIParseError.usage(helpText)
         }
         switch first {
+        case "--help", "-h", "help":
+            return .help
+
         case "shrink":
             guard args.count >= 3 else { throw CLIParseError.usage(helpText) }
             let input = args[1]
@@ -54,13 +72,13 @@ public enum CLIParser {
                 switch args[i] {
                 case "--short-side":
                     i += 1
-                    guard i < args.count, let v = Int(args[i]) else { throw CLIParseError.usage(helpText) }
+                    guard i < args.count, let v = Int(args[i]), v > 0 else { throw CLIParseError.usage(helpText) }
                     shortSide = v
                 case "--h264":
                     h264 = true
                 case "--target-mb":
                     i += 1
-                    guard i < args.count, let mb = Double(args[i]), mb > 0 else {
+                    guard i < args.count, let mb = Double(args[i]), mb.isFinite, mb > 0 else {
                         throw CLIParseError.usage(helpText)
                     }
                     targetMB = mb
@@ -90,7 +108,7 @@ public enum CLIParser {
                         preset = p
                     case "--target-mb":
                         i += 1
-                        guard i < args.count, let mb = Double(args[i]), mb > 0 else {
+                        guard i < args.count, let mb = Double(args[i]), mb.isFinite, mb > 0 else {
                             throw CLIParseError.usage(helpText)
                         }
                         targetMB = mb
@@ -118,10 +136,14 @@ public enum CLIParser {
             let input = args[1]
             var format = TranscriptExportFormat.txt
             if args.count == 4, args[2] == "--format" {
-                guard let parsed = TranscriptExportFormat(rawValue: args[3]) else {
+                let raw = args[3].lowercased()
+                if raw == "md" {
+                    format = .markdown
+                } else if let parsed = TranscriptExportFormat(rawValue: raw) {
+                    format = parsed
+                } else {
                     throw CLIParseError.usage(helpText)
                 }
-                format = parsed
             } else if args.count != 2 {
                 throw CLIParseError.usage(helpText)
             }
@@ -153,6 +175,9 @@ public enum CLIParser {
 public enum CLIRunner {
     public static func execute(_ command: CLICommand) async throws -> String {
         switch command {
+        case .help:
+            return CLIParser.helpText
+
         case .shrink(let input, let output, let shortSide, let h264, let targetMB):
             let spec = DownscaleSpec(
                 targetShortSide: shortSide,
@@ -193,16 +218,24 @@ public enum CLIRunner {
 
         case .scrub(let input, let output):
             let outURL = URL(filePath: output)
+            guard !FileManager.default.fileExists(atPath: outURL.path) else {
+                throw CLIRunError.outputExists(output)
+            }
             let destDir = outURL.deletingLastPathComponent()
             let res = try await MetadataScrubber.scrub(
                 sourceURL: URL(filePath: input),
                 destinationDirectory: destDir,
                 options: .shareSafe)
             if res.outputURL.standardizedFileURL != outURL.standardizedFileURL {
-                try? FileManager.default.removeItem(at: outURL)
-                try FileManager.default.moveItem(at: res.outputURL, to: outURL)
+                do {
+                    try AtomicOutput.moveWithoutReplacing(res.outputURL, to: outURL)
+                } catch {
+                    try? FileManager.default.removeItem(at: res.outputURL)
+                    throw error
+                }
             }
-            return "Scrubbed \(res.removedItems.count) tag(s) into \(output)"
+            let tagWord = res.removedItems.count == 1 ? "tag" : "tags"
+            return "Scrubbed \(res.removedItems.count) \(tagWord) into \(output)"
 
         case .transcribe(let input, let format):
             let doc = try await SystemAudioTranscriber().transcribe(
@@ -212,8 +245,12 @@ public enum CLIRunner {
         case .checksum(let input, let expected):
             let report = try await FileChecksumService.compute(for: URL(filePath: input))
             if let expected {
-                let matched = report.matches(expected: expected) == true
-                return matched ? "MATCH \(report.sha256)" : "MISMATCH expected \(expected), got \(report.sha256)"
+                let normalized = expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let actual = normalized.count == report.sha512.count ? report.sha512 : report.sha256
+                guard report.matches(expected: expected) == true else {
+                    throw CLIRunError.checksumMismatch(expected: expected, actual: actual)
+                }
+                return "MATCH \(actual)"
             }
             return "SHA256 \(report.sha256)\nSHA512 \(report.sha512)"
 

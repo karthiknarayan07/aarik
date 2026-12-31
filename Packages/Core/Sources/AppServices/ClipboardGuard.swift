@@ -146,6 +146,9 @@ public protocol ClipboardPasteboardProviding: AnyObject {
         public var changeCount: Int { pasteboard.changeCount }
 
         public func readImage() -> ClipboardImagePayload? {
+            if pasteboard.types?.contains(.fileURL) == true {
+                return nil
+            }
             if let png = pasteboard.data(forType: .png), !png.isEmpty {
                 return ClipboardImagePayload(data: png, format: .png)
             }
@@ -256,7 +259,8 @@ public enum ClipboardImageOptimizer {
         case .none, .noneSkipFirst, .noneSkipLast:
             return false
         default:
-            // Scan alpha channel quickly if declared pre-multiplied/last; screenshots from macOS often have opaque alpha.
+            // Scan alpha channel quickly if declared pre-multiplied/last; screenshots from macOS often have
+            // opaque alpha.
             return alphaChannelHasTransparency(cgImage)
         }
     }
@@ -271,10 +275,11 @@ public enum ClipboardImageOptimizer {
         guard bpp == 4, width > 0, height > 0 else { return true }
         let bytesPerRow = image.bytesPerRow
         guard let ptr = CFDataGetBytePtr(cfData) else { return true }
+        let isLittleEndian32 = image.bitmapInfo.contains(.byteOrder32Little)
         let alphaOffset: Int
         switch image.alphaInfo {
-        case .first, .premultipliedFirst: alphaOffset = 0
-        case .last, .premultipliedLast: alphaOffset = 3
+        case .first, .premultipliedFirst: alphaOffset = isLittleEndian32 ? 3 : 0
+        case .last, .premultipliedLast: alphaOffset = isLittleEndian32 ? 0 : 3
         default: return true
         }
         let stepY = max(1, height / 64)
@@ -465,6 +470,7 @@ public final class ClipboardGuard {
     @discardableResult
     public func optimizeCurrentClipboard(automatic: Bool = false) async -> Bool {
         guard !isWorking else { return false }
+        let initialChangeCount = pasteboard.changeCount
         guard let payload = pasteboard.readImage() else {
             if !automatic { statusMessage = "Copy an image or screenshot first." }
             return false
@@ -481,6 +487,12 @@ public final class ClipboardGuard {
         let currentMode = mode
         let shouldStrip = stripMetadata
         let outcome = await optimizer(payload, currentMode, shouldStrip)
+
+        // Do not overwrite if the user copied something else while we were optimizing.
+        guard pasteboard.changeCount == initialChangeCount else {
+            if !automatic { statusMessage = "Clipboard changed; kept your latest copy." }
+            return false
+        }
 
         switch outcome {
         case .optimized(let compact, let originalBytes):
@@ -538,6 +550,7 @@ public final class ClipboardGuard {
     @discardableResult
     public func extractTextToClipboard() async -> String? {
         guard !isWorking else { return nil }
+        let initialChangeCount = pasteboard.changeCount
         guard let payload = pasteboard.readImage() else {
             statusMessage = "Copy an image or screenshot to read text from it."
             return nil
@@ -551,6 +564,13 @@ public final class ClipboardGuard {
             return nil
         }
 
+        guard pasteboard.changeCount == initialChangeCount else {
+            statusMessage = "Clipboard changed; kept your latest copy."
+            return nil
+        }
+
+        lastOriginalPayload = payload
+        lastRecord = nil
         pasteboard.writeText(text)
         let updatedCount = pasteboard.changeCount
         lastObservedChangeCount = updatedCount

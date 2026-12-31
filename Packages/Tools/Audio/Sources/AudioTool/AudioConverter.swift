@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Darwin
 import Foundation
+import os
 
 public enum AudioOutputFormat: String, CaseIterable, Identifiable, Sendable {
     case m4aAAC
@@ -327,6 +328,12 @@ public enum AudioConverter {
         let writerInput: AVAssetWriterInput
     }
 
+    private final class PumpCancellation: Sendable {
+        private let flag = OSAllocatedUnfairLock(initialState: false)
+        var isCancelled: Bool { flag.withLock { $0 } }
+        func cancel() { flag.withLock { $0 = true } }
+    }
+
     private static func pumpSamples(
         reader: AVAssetReader,
         readerOutput: AVAssetReaderTrackOutput,
@@ -336,49 +343,55 @@ public enum AudioConverter {
         progress: @escaping @Sendable (Double) -> Void
     ) async throws {
         let state = PumpState(reader: reader, readerOutput: readerOutput, writerInput: writerInput)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            let queue = DispatchQueue(label: "AudioConverter.pump")
-            nonisolated(unsafe) var finished = false
-            state.writerInput.requestMediaDataWhenReady(on: queue) {
-                while state.writerInput.isReadyForMoreMediaData {
-                    if Task.isCancelled {
-                        state.reader.cancelReading()
-                        state.writerInput.markAsFinished()
-                        if !finished {
-                            finished = true
-                            continuation.resume(throwing: CancellationError())
-                        }
-                        return
-                    }
-                    if let rawBuffer = state.readerOutput.copyNextSampleBuffer() {
-                        let sampleBuffer = scaledSampleBuffer(rawBuffer, gain: gain)
-                        let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-                        if timestamp.isFinite, totalDuration > 0 {
-                            progress(min(max(timestamp / totalDuration, 0), 0.99))
-                        }
-                        if !state.writerInput.append(sampleBuffer) {
+        let cancellation = PumpCancellation()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let queue = DispatchQueue(label: "AudioConverter.pump")
+                nonisolated(unsafe) var finished = false
+                state.writerInput.requestMediaDataWhenReady(on: queue) {
+                    while state.writerInput.isReadyForMoreMediaData {
+                        if cancellation.isCancelled {
                             state.reader.cancelReading()
                             state.writerInput.markAsFinished()
                             if !finished {
                                 finished = true
-                                continuation.resume(throwing: AudioError.write)
+                                continuation.resume(throwing: CancellationError())
                             }
                             return
                         }
-                    } else {
-                        state.writerInput.markAsFinished()
-                        if !finished {
-                            finished = true
-                            if state.reader.status == .failed {
-                                continuation.resume(throwing: state.reader.error ?? AudioError.write)
-                            } else {
-                                continuation.resume()
+                        if let rawBuffer = state.readerOutput.copyNextSampleBuffer() {
+                            let sampleBuffer = scaledSampleBuffer(rawBuffer, gain: gain)
+                            let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+                            if timestamp.isFinite, totalDuration > 0 {
+                                progress(min(max(timestamp / totalDuration, 0), 0.99))
                             }
+                            if !state.writerInput.append(sampleBuffer) {
+                                state.reader.cancelReading()
+                                state.writerInput.markAsFinished()
+                                if !finished {
+                                    finished = true
+                                    continuation.resume(throwing: AudioError.write)
+                                }
+                                return
+                            }
+                        } else {
+                            state.writerInput.markAsFinished()
+                            if !finished {
+                                finished = true
+                                if state.reader.status == .failed {
+                                    continuation.resume(throwing: state.reader.error ?? AudioError.write)
+                                } else {
+                                    continuation.resume()
+                                }
+                            }
+                            return
                         }
-                        return
                     }
                 }
             }
+        } onCancel: {
+            cancellation.cancel()
+            state.reader.cancelReading()
         }
     }
 

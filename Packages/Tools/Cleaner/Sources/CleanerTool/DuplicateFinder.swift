@@ -179,13 +179,14 @@ public enum DuplicateFinder {
     static func chooseKeeper(from items: [CleanableFileItem]) -> CleanableFileItem {
         items.max { lhs, rhs in
             if lhs.pixelCount != rhs.pixelCount { return lhs.pixelCount < rhs.pixelCount }
-            if abs(lhs.sharpnessScore - rhs.sharpnessScore) > 0.01 {
-                return lhs.sharpnessScore < rhs.sharpnessScore
-            }
-            if let lDate = lhs.creationDate, let rDate = rhs.creationDate, lDate != rDate {
-                return lDate > rDate
-            }
-            return lhs.fileSize < rhs.fileSize
+            let lhsSharp = Int((lhs.sharpnessScore * 100).rounded())
+            let rhsSharp = Int((rhs.sharpnessScore * 100).rounded())
+            if lhsSharp != rhsSharp { return lhsSharp < rhsSharp }
+            let lDate = lhs.creationDate ?? .distantFuture
+            let rDate = rhs.creationDate ?? .distantFuture
+            if lDate != rDate { return lDate > rDate }
+            if lhs.fileSize != rhs.fileSize { return lhs.fileSize < rhs.fileSize }
+            return lhs.id > rhs.id
         } ?? items[0]
     }
 

@@ -165,8 +165,8 @@ enum PDFPageNumberer {
             let attr = NSAttributedString(
                 string: text,
                 attributes: [
-                    .font: font,
-                    .foregroundColor: options.color.cgColor,
+                    NSAttributedString.Key(kCTFontAttributeName as String): font,
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): options.color.cgColor,
                 ])
             let line = CTLineCreateWithAttributedString(attr)
             let textBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
@@ -444,7 +444,7 @@ enum PDFSigner {
             let typed = options.typedSignature.trimmingCharacters(in: .whitespacesAndNewlines)
             if !typed.isEmpty {
                 let font = CTFontCreateWithName("SnellRoundhand-Bold" as CFString, 26 * CGFloat(options.scale), nil)
-                let attr = NSAttributedString(string: typed, attributes: [.font: font, .foregroundColor: inkColor])
+                let attr = NSAttributedString(string: typed, attributes: coreTextAttributes(font: font, color: inkColor))
                 let line = CTLineCreateWithAttributedString(attr)
                 context.textMatrix = .identity
                 context.textPosition = CGPoint(x: inkRect.minX + 4, y: inkRect.minY + inkRect.height * 0.22)
@@ -466,9 +466,10 @@ enum PDFSigner {
         if options.includeDate, !options.dateText.isEmpty { metaParts.append(options.dateText) }
         if !metaParts.isEmpty {
             let metaFont = CTFontCreateWithName("Helvetica" as CFString, 9.5, nil)
+            let metaColor = CGColor(red: 0.25, green: 0.25, blue: 0.3, alpha: 0.9)
             let metaAttr = NSAttributedString(
                 string: metaParts.joined(separator: " · "),
-                attributes: [.font: metaFont, .foregroundColor: CGColor(red: 0.25, green: 0.25, blue: 0.3, alpha: 0.9)]
+                attributes: coreTextAttributes(font: metaFont, color: metaColor)
             )
             let metaLine = CTLineCreateWithAttributedString(metaAttr)
             context.textMatrix = .identity
@@ -576,10 +577,7 @@ public enum PDFDocumentConverter {
         switch kind {
         case .plainText:
             let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-            return NSAttributedString(
-                string: text,
-                attributes: [.font: bodyFont, .foregroundColor: textColor]
-            )
+            return NSAttributedString(string: text, attributes: coreTextAttributes(font: bodyFont, color: textColor))
 
         case .rtf:
             #if canImport(AppKit)
@@ -596,16 +594,15 @@ public enum PDFDocumentConverter {
                 return attr
             #else
                 let text = String(decoding: data, as: UTF8.self)
-                return NSAttributedString(string: text, attributes: [.font: bodyFont, .foregroundColor: textColor])
+                return NSAttributedString(
+                    string: text, attributes: coreTextAttributes(font: bodyFont, color: textColor))
             #endif
 
         case .html:
             let raw = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
             let stripped = stripHTMLToPlainParagraphs(raw)
             return NSAttributedString(
-                string: stripped,
-                attributes: [.font: bodyFont, .foregroundColor: textColor]
-            )
+                string: stripped, attributes: coreTextAttributes(font: bodyFont, color: textColor))
 
         case .markdown:
             let raw = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
@@ -623,27 +620,27 @@ public enum PDFDocumentConverter {
                     result.append(
                         NSAttributedString(
                             string: line + suffix,
-                            attributes: [.font: monoFont, .foregroundColor: textColor]))
+                            attributes: coreTextAttributes(font: monoFont, color: textColor)))
                 } else if trimmed.hasPrefix("### ") {
                     result.append(
                         NSAttributedString(
                             string: String(trimmed.dropFirst(4)) + suffix,
-                            attributes: [.font: heading3Font, .foregroundColor: textColor]))
+                            attributes: coreTextAttributes(font: heading3Font, color: textColor)))
                 } else if trimmed.hasPrefix("## ") {
                     result.append(
                         NSAttributedString(
                             string: String(trimmed.dropFirst(3)) + suffix,
-                            attributes: [.font: heading2Font, .foregroundColor: textColor]))
+                            attributes: coreTextAttributes(font: heading2Font, color: textColor)))
                 } else if trimmed.hasPrefix("# ") {
                     result.append(
                         NSAttributedString(
                             string: String(trimmed.dropFirst(2)) + suffix,
-                            attributes: [.font: heading1Font, .foregroundColor: textColor]))
+                            attributes: coreTextAttributes(font: heading1Font, color: textColor)))
                 } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
                     result.append(
                         NSAttributedString(
                             string: "• " + String(trimmed.dropFirst(2)) + suffix,
-                            attributes: [.font: bodyFont, .foregroundColor: textColor]))
+                            attributes: coreTextAttributes(font: bodyFont, color: textColor)))
                 } else if let attributed = try? AttributedString(
                     markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
                 {
@@ -654,16 +651,18 @@ public enum PDFDocumentConverter {
                         let isCode = run.inlinePresentationIntent?.contains(.code) == true
                         let font = isCode ? monoFont : (isBold ? boldFont : bodyFont)
                         lineResult.append(
-                            NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: textColor]))
+                            NSAttributedString(
+                                string: text, attributes: coreTextAttributes(font: font, color: textColor)))
                     }
                     lineResult.append(
-                        NSAttributedString(string: suffix, attributes: [.font: bodyFont, .foregroundColor: textColor]))
+                        NSAttributedString(
+                            string: suffix, attributes: coreTextAttributes(font: bodyFont, color: textColor)))
                     result.append(lineResult)
                 } else {
                     result.append(
                         NSAttributedString(
                             string: line + suffix,
-                            attributes: [.font: bodyFont, .foregroundColor: textColor]))
+                            attributes: coreTextAttributes(font: bodyFont, color: textColor)))
                 }
             }
             return result
@@ -691,11 +690,25 @@ public enum PDFDocumentConverter {
 
 // MARK: - Shared Finalizer
 
+private func coreTextAttributes(font: CTFont, color: CGColor) -> [NSAttributedString.Key: Any] {
+    [
+        NSAttributedString.Key(kCTFontAttributeName as String): font,
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+    ]
+}
+
 private func finalizeRenderedPDF(partial: URL, expected: PDFDocument, output: URL) throws {
     guard let rendered = PDFDocument(url: partial) else {
         throw PDFError.verification("unreadable rendered output")
     }
     rendered.documentAttributes = expected.documentAttributes
+    for index in 0..<min(expected.pageCount, rendered.pageCount) {
+        guard let src = expected.page(at: index), let dst = rendered.page(at: index) else { continue }
+        dst.rotation = src.rotation
+        for displayBox: PDFDisplayBox in [.cropBox, .bleedBox, .trimBox, .artBox] {
+            dst.setBounds(src.bounds(for: displayBox), for: displayBox)
+        }
+    }
     let stampedPartial = output.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).final.partial.pdf")
     defer { try? FileManager.default.removeItem(at: stampedPartial) }
     guard rendered.write(to: stampedPartial) else { throw PDFError.write }

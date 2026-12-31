@@ -236,13 +236,17 @@ public enum MetadataScrubber {
         if options.stripCameraAndDevice {
             delta[kCGImagePropertyMakerAppleDictionary] = kCFNull
             delta[kCGImagePropertyIPTCDictionary] = kCFNull
+        }
+        if options.stripCameraAndDevice || options.stripDates {
             if var exif = rawProps[kCGImagePropertyExifDictionary] as? [CFString: Any] {
-                for key in [
-                    kCGImagePropertyExifUserComment, kCGImagePropertyExifBodySerialNumber,
-                    kCGImagePropertyExifLensSerialNumber, kCGImagePropertyExifCameraOwnerName,
-                    kCGImagePropertyExifLensMake, kCGImagePropertyExifLensModel,
-                ] {
-                    exif.removeValue(forKey: key)
+                if options.stripCameraAndDevice {
+                    for key in [
+                        kCGImagePropertyExifUserComment, kCGImagePropertyExifBodySerialNumber,
+                        kCGImagePropertyExifLensSerialNumber, kCGImagePropertyExifCameraOwnerName,
+                        kCGImagePropertyExifLensMake, kCGImagePropertyExifLensModel,
+                    ] {
+                        exif.removeValue(forKey: key)
+                    }
                 }
                 if options.stripDates {
                     exif.removeValue(forKey: kCGImagePropertyExifDateTimeOriginal)
@@ -250,22 +254,23 @@ public enum MetadataScrubber {
                 }
                 delta[kCGImagePropertyExifDictionary] = exif.isEmpty ? kCFNull : exif
             }
+        }
+        if options.stripCameraAndDevice || options.stripAuthorAndDocument || options.stripDates {
             if var tiff = rawProps[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
-                for key in [
-                    kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFSoftware,
-                    kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFCopyright,
-                ] {
-                    tiff.removeValue(forKey: key)
+                if options.stripCameraAndDevice {
+                    for key in [
+                        kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFSoftware,
+                        kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFCopyright,
+                    ] {
+                        tiff.removeValue(forKey: key)
+                    }
+                } else if options.stripAuthorAndDocument {
+                    tiff.removeValue(forKey: kCGImagePropertyTIFFArtist)
+                    tiff.removeValue(forKey: kCGImagePropertyTIFFCopyright)
                 }
                 if options.stripDates {
                     tiff.removeValue(forKey: kCGImagePropertyTIFFDateTime)
                 }
-                delta[kCGImagePropertyTIFFDictionary] = tiff.isEmpty ? kCFNull : tiff
-            }
-        } else if options.stripAuthorAndDocument {
-            if var tiff = rawProps[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
-                tiff.removeValue(forKey: kCGImagePropertyTIFFArtist)
-                tiff.removeValue(forKey: kCGImagePropertyTIFFCopyright)
                 delta[kCGImagePropertyTIFFDictionary] = tiff.isEmpty ? kCFNull : tiff
             }
         }
@@ -286,7 +291,7 @@ public enum MetadataScrubber {
             case "mov": .mov
             case "m4v": .m4v
             case "m4a": .m4a
-            case "mp3": .mp3
+            case "mp3": .m4a
             default: kind == .audio ? .m4a : .mp4
             }
 
@@ -352,18 +357,39 @@ public enum MetadataScrubber {
         }
         writer.startSession(atSourceTime: .zero)
 
-        let capturedPairs = pairs
-        for (output, input) in capturedPairs {
-            while let sample = output.copyNextSampleBuffer() {
-                while !input.isReadyForMoreMediaData {
-                    try Task.checkCancellation()
-                    try await Task.sleep(for: .milliseconds(5))
-                }
-                if !input.append(sample) {
-                    throw writer.error ?? MetadataScrubError.exportFailed("Failed appending sample buffer.")
+        // Feed every track interleaved so AVAssetWriter never stalls waiting on another track's timestamps.
+        var active = pairs
+        while !active.isEmpty {
+            try Task.checkCancellation()
+            if reader.status == .failed {
+                throw reader.error ?? MetadataScrubError.exportFailed("Track reader failed.")
+            }
+            if writer.status == .failed {
+                throw writer.error ?? MetadataScrubError.exportFailed("Track writer failed.")
+            }
+            var didProgress = false
+            var index = 0
+            while index < active.count {
+                let (output, input) = active[index]
+                if input.isReadyForMoreMediaData {
+                    if let sample = output.copyNextSampleBuffer() {
+                        if !input.append(sample) {
+                            throw writer.error ?? MetadataScrubError.exportFailed("Failed appending sample buffer.")
+                        }
+                        didProgress = true
+                        index += 1
+                    } else {
+                        input.markAsFinished()
+                        active.remove(at: index)
+                        didProgress = true
+                    }
+                } else {
+                    index += 1
                 }
             }
-            input.markAsFinished()
+            if !didProgress {
+                try await Task.sleep(for: .milliseconds(5))
+            }
         }
 
         if reader.status == .failed {

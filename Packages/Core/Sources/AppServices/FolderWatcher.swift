@@ -83,6 +83,15 @@ public enum WatchedFolderScanner {
         " (Audio)",
         " (Animation)",
         " (1080p)",
+        " (720p)",
+        " (High)",
+        " (Balanced)",
+        " (Smaller)",
+        " (HEIC)",
+        " (JPEG)",
+        " (PNG)",
+        " (WebP)",
+        "_clean",
     ]
 
     public static func scan(
@@ -109,7 +118,9 @@ public enum WatchedFolderScanner {
             let name = url.lastPathComponent
             if name.hasPrefix(".") || name.contains(".partial") { continue }
             let stem = url.deletingPathExtension().lastPathComponent
-            if ignoredOutputSuffixes.contains(where: { stem.hasSuffix($0) }) { continue }
+            if ignoredOutputSuffixes.contains(where: { stem.hasSuffix($0) || stem.contains("\($0) ") }) {
+                continue
+            }
 
             let canonical = url.standardizedFileURL.resolvingSymlinksInPath().path
             if processedPaths.contains(canonical) { continue }
@@ -154,6 +165,7 @@ public final class FolderWatcher {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var processedPaths: Set<String> = []
+    @ObservationIgnored private var processedOrder: [String] = []
     @ObservationIgnored private var onDiscover: (@MainActor ([URL], WatchedFolderRule) -> Void)?
 
     #if os(macOS)
@@ -161,6 +173,7 @@ public final class FolderWatcher {
         @ObservationIgnored private var descriptors: [UUID: Int32] = [:]
         @ObservationIgnored private var activeScopedFolders: [UUID: URL] = [:]
         @ObservationIgnored private var pollTask: Task<Void, Never>?
+        @ObservationIgnored private var isScanning = false
     #endif
 
     public init(defaults: UserDefaults = .standard) {
@@ -184,6 +197,13 @@ public final class FolderWatcher {
     }
 
     public func addFolder(url: URL, action: WatchedFolderAction = .shrinkMedia) throws {
+        let canonical = url.standardizedFileURL.resolvingSymlinksInPath().path
+        if rules.contains(where: {
+            guard let path = $0.fallbackPath else { return false }
+            return URL(filePath: path).standardizedFileURL.resolvingSymlinksInPath().path == canonical
+        }) {
+            return
+        }
         #if os(macOS)
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -219,6 +239,15 @@ public final class FolderWatcher {
     public func updateAction(id: UUID, action: WatchedFolderAction) {
         guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
         rules[index].action = action
+        let updated = rules[index]
+        #if os(macOS)
+            let dir = activeScopedFolders[updated.id] ?? updated.fallbackPath.map { URL(filePath: $0) }
+        #else
+            let dir = updated.fallbackPath.map { URL(filePath: $0) }
+        #endif
+        if let dir {
+            seedExistingFilesAsSeen(for: updated, directory: dir)
+        }
         saveRules()
     }
 
@@ -230,14 +259,26 @@ public final class FolderWatcher {
         #endif
     }
 
-    private func seedExistingFilesAsSeen(for rule: WatchedFolderRule, directory: URL) {
-        // Seed pre-existing files so turning on Autopilot only acts on newly added files.
-        let existing = WatchedFolderScanner.scan(
-            directory: directory, rule: rule, processedPaths: [], now: .distantFuture)
-        for file in existing {
-            processedPaths.insert(file.standardizedFileURL.resolvingSymlinksInPath().path)
+    private func recordProcessed(_ canonicalPath: String) {
+        if processedPaths.insert(canonicalPath).inserted {
+            processedOrder.append(canonicalPath)
         }
-        saveProcessed()
+    }
+
+    private func seedExistingFilesAsSeen(for rule: WatchedFolderRule, directory: URL) {
+        // Seed pre-existing files so turning on Autopilot or switching action only acts on new arrivals.
+        Task.detached(priority: .utility) { [weak self] in
+            let existing = WatchedFolderScanner.scan(
+                directory: directory, rule: rule, processedPaths: [], now: .distantFuture)
+            let canonical = existing.map { $0.standardizedFileURL.resolvingSymlinksInPath().path }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                for path in canonical {
+                    self.recordProcessed(path)
+                }
+                self.saveProcessed()
+            }
+        }
     }
 
     private func loadState() {
@@ -247,6 +288,7 @@ public final class FolderWatcher {
             rules = decoded
         }
         if let saved = defaults.stringArray(forKey: Keys.processed) {
+            processedOrder = saved
             processedPaths = Set(saved)
         }
     }
@@ -258,9 +300,16 @@ public final class FolderWatcher {
     }
 
     private func saveProcessed() {
-        // Keep bounded history to prevent unbounded UserDefaults growth.
-        let capped = Array(processedPaths.suffix(2000))
-        defaults.set(capped, forKey: Keys.processed)
+        // Keep bounded FIFO history so recently processed files are never randomly evicted.
+        if processedOrder.count > 2000 {
+            let overflow = processedOrder.count - 2000
+            let evicted = processedOrder.prefix(overflow)
+            processedOrder.removeFirst(overflow)
+            for path in evicted {
+                processedPaths.remove(path)
+            }
+        }
+        defaults.set(processedOrder, forKey: Keys.processed)
     }
 
     #if os(macOS)
@@ -273,6 +322,14 @@ public final class FolderWatcher {
                 {
                     if resolved.startAccessingSecurityScopedResource() {
                         activeScopedFolders[rule.id] = resolved
+                    }
+                    if stale,
+                        let refreshed = try? resolved.bookmarkData(
+                            options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil),
+                        let idx = rules.firstIndex(where: { $0.id == rule.id })
+                    {
+                        rules[idx].folderBookmark = refreshed
+                        saveRules()
                     }
                     return resolved
                 }
@@ -306,7 +363,12 @@ public final class FolderWatcher {
             for rule in enabledRules {
                 guard let dir = resolveDirectory(for: rule) else { continue }
                 let fd = open(dir.path, O_EVTONLY)
-                guard fd >= 0 else { continue }
+                guard fd >= 0 else {
+                    if let scoped = activeScopedFolders.removeValue(forKey: rule.id) {
+                        scoped.stopAccessingSecurityScopedResource()
+                    }
+                    continue
+                }
                 descriptors[rule.id] = fd
                 let source = DispatchSource.makeFileSystemObjectSource(
                     fileDescriptor: fd, eventMask: [.write, .extend, .rename], queue: .main)
@@ -332,19 +394,47 @@ public final class FolderWatcher {
         }
 
         public func scanAllEnabled() {
-            for rule in rules where rule.isEnabled {
-                let dir = activeScopedFolders[rule.id] ?? rule.fallbackPath.map { URL(filePath: $0) }
-                guard let dir else { continue }
-                let found = WatchedFolderScanner.scan(
-                    directory: dir, rule: rule, processedPaths: processedPaths)
-                guard !found.isEmpty else { continue }
-                for url in found {
-                    processedPaths.insert(url.standardizedFileURL.resolvingSymlinksInPath().path)
+            guard !isScanning else { return }
+            let targets: [(WatchedFolderRule, URL)] = rules.compactMap { rule in
+                guard rule.isEnabled else { return nil }
+                guard let dir = activeScopedFolders[rule.id] ?? rule.fallbackPath.map({ URL(filePath: $0) }) else {
+                    return nil
                 }
-                processedCount += found.count
-                lastTriggeredSummary = "\(found.count) \(found.count == 1 ? "file" : "files") in \(rule.displayName)"
-                saveProcessed()
-                onDiscover?(found, rule)
+                return (rule, dir)
+            }
+            guard !targets.isEmpty else { return }
+            isScanning = true
+            let knownPaths = processedPaths
+
+            Task.detached(priority: .utility) { [weak self] in
+                var discovered: [(WatchedFolderRule, [URL])] = []
+                for (rule, dir) in targets {
+                    let found = WatchedFolderScanner.scan(
+                        directory: dir, rule: rule, processedPaths: knownPaths)
+                    if !found.isEmpty {
+                        discovered.append((rule, found))
+                    }
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isScanning = false
+                    for (rule, found) in discovered {
+                        var fresh: [URL] = []
+                        for url in found {
+                            let canonical = url.standardizedFileURL.resolvingSymlinksInPath().path
+                            if !self.processedPaths.contains(canonical) {
+                                self.recordProcessed(canonical)
+                                fresh.append(url)
+                            }
+                        }
+                        guard !fresh.isEmpty else { continue }
+                        self.processedCount += fresh.count
+                        let fileWord = fresh.count == 1 ? "file" : "files"
+                        self.lastTriggeredSummary = "\(fresh.count) \(fileWord) in \(rule.displayName)"
+                        self.saveProcessed()
+                        self.onDiscover?(fresh, rule)
+                    }
+                }
             }
         }
     #endif
