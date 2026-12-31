@@ -27,6 +27,8 @@ public struct FileLabActionView: View {
             BatchImageResizerActionView(model: workspace.batchResize)
         case .videoStoryboard:
             VideoStoryboardView(model: workspace.videoStoryboard)
+        case .videoCrop:
+            VideoCropWatermarkView(model: workspace.videoCrop)
         case .colorPalette:
             ColorPaletteAndSlicerView(model: workspace.colorPalette)
         case .photoCollage:
@@ -57,7 +59,7 @@ private struct FileLabActionContent: View {
                 qrSection
             case .checksum:
                 checksumSection
-            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .colorPalette, .photoCollage:
+            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .colorPalette, .photoCollage:
                 EmptyView()
             }
             if let error = model.error {

@@ -12,10 +12,10 @@ private func makeLabTempDir() throws -> URL {
 }
 
 @Suite struct FileLabToolTests {
-    @Test func catalogIncludesAllNineActions() {
+    @Test func catalogIncludesAllTenActions() {
         let tool = FileLabTool()
         #expect(tool.id == "filelab")
-        #expect(FileLabAction.allCases.count == 9)
+        #expect(FileLabAction.allCases.count == 10)
         #expect(FileLabAction.devUtils.id == "dev-utils")
         #expect(FileLabAction(rawValue: "dev-utils") == .devUtils)
         #expect(FileLabAction.devUtils.title == "Text & Dev Utils")
@@ -32,6 +32,10 @@ private func makeLabTempDir() throws -> URL {
         #expect(FileLabAction(rawValue: "video-storyboard") == .videoStoryboard)
         #expect(FileLabAction.videoStoryboard.title == "Video Storyboard")
         #expect(FileLabAction.videoStoryboard.systemImage == "film.stack")
+        #expect(FileLabAction.videoCrop.id == "video-crop")
+        #expect(FileLabAction(rawValue: "video-crop") == .videoCrop)
+        #expect(FileLabAction.videoCrop.title == "Video Crop & Watermark")
+        #expect(FileLabAction.videoCrop.systemImage == "crop")
         #expect(FileLabAction.colorPalette.id == "color-palette")
         #expect(FileLabAction(rawValue: "color-palette") == .colorPalette)
         #expect(FileLabAction.colorPalette.title == "Palette & Asset Slicer")

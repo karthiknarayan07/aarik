@@ -48,12 +48,13 @@ public struct FileLabOverviewView: View {
                 row(.colorPalette)
                 row(.photoCollage)
                 row(.videoStoryboard)
+                row(.videoCrop)
             } header: {
                 Text("Image & Media Studio")
             } footer: {
                 Text(
-                    "Remove backgrounds, batch resize, extract palettes & icons, compose photo collages, "
-                        + "or build timestamped video storyboards offline."
+                    "Remove backgrounds, batch resize, extract palettes & icons, compose collages, "
+                        + "build video storyboards, or crop & watermark videos offline."
                 )
             }
             Section {

@@ -24,6 +24,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case imageStudio = "image-studio"
     case batchResize = "batch-resize"
     case videoStoryboard = "video-storyboard"
+    case videoCrop = "video-crop"
     case colorPalette = "color-palette"
     case photoCollage = "photo-collage"
 
@@ -38,6 +39,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .imageStudio: "Screenshot & Image Studio"
         case .batchResize: "Batch Resize & Crop"
         case .videoStoryboard: "Video Storyboard"
+        case .videoCrop: "Video Crop & Watermark"
         case .colorPalette: "Palette & Asset Slicer"
         case .photoCollage: "Photo Collage Studio"
         }
@@ -52,6 +54,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .imageStudio: "wand.and.stars.inverse"
         case .batchResize: "aspectratio"
         case .videoStoryboard: "film.stack"
+        case .videoCrop: "crop"
         case .colorPalette: "paintpalette.fill"
         case .photoCollage: "rectangle.grid.2x2.fill"
         }
@@ -66,6 +69,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .imageStudio: .purple
         case .batchResize: .blue
         case .videoStoryboard: .indigo
+        case .videoCrop: .teal
         case .colorPalette: .pink
         case .photoCollage: .orange
         }
@@ -96,6 +100,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .imageStudio: "Remove background, frame screenshots & blur redaction"
         case .batchResize: "Resize & crop images for web, social & thumbnails"
         case .videoStoryboard: "Generate timestamped contact sheets & frame grids from videos"
+        case .videoCrop: "Reframe videos to 9:16, 1:1, or custom crops with optional watermark"
         case .colorPalette: "Extract color palettes, audit WCAG contrast & slice app icons"
         case .photoCollage: "Arrange photos into clean grids, bento layouts & polaroid sheets"
         }

@@ -14,6 +14,7 @@ public final class FileLabWorkspace {
     public let imageStudio: ImageStudioModel
     public let batchResize: BatchImageResizerModel
     public let videoStoryboard: VideoStoryboardModel
+    public let videoCrop: VideoCropWatermarkModel
     public let colorPalette: ColorPaletteAndSlicerModel
     public let photoCollage: PhotoCollageModel
 
@@ -23,6 +24,7 @@ public final class FileLabWorkspace {
         self.imageStudio = ImageStudioModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.batchResize = BatchImageResizerModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.videoStoryboard = VideoStoryboardModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
+        self.videoCrop = VideoCropWatermarkModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.colorPalette = ColorPaletteAndSlicerModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.photoCollage = PhotoCollageModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         Self.sweepStaleWorkDirs()
@@ -44,6 +46,7 @@ public final class FileLabWorkspace {
             || imageStudio.isWorking
             || batchResize.isWorking
             || videoStoryboard.isWorking
+            || videoCrop.isWorking
             || colorPalette.isWorking
             || photoCollage.isWorking
             || models.values.contains(where: \.isWorking)
@@ -63,6 +66,12 @@ public final class FileLabWorkspace {
         if action == .videoStoryboard {
             if let first = urls.first {
                 videoStoryboard.loadVideo(from: first)
+            }
+            return
+        }
+        if action == .videoCrop {
+            if let first = urls.first {
+                videoCrop.loadVideo(from: first)
             }
             return
         }
@@ -89,6 +98,7 @@ public final class FileLabWorkspace {
         await imageStudio.cancelAndWait()
         await batchResize.cancelAndWait()
         await videoStoryboard.cancelAndWait()
+        await videoCrop.cancelAndWait()
         await colorPalette.cancelAndWait()
         await photoCollage.cancelAndWait()
         for model in models.values {
@@ -154,7 +164,7 @@ final class FileLabToolModel {
         guard
             !isWorking,
             action != .devUtils, action != .imageStudio, action != .batchResize,
-            action != .videoStoryboard, action != .colorPalette, action != .photoCollage
+            action != .videoStoryboard, action != .videoCrop, action != .colorPalette, action != .photoCollage
         else { return }
         error = nil
         if action == .checksum || action == .qrStudio {

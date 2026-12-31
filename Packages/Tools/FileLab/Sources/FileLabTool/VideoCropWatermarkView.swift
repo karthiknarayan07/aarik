@@ -1,0 +1,1159 @@
+#if os(macOS)
+    import AppKit
+#elseif canImport(UIKit)
+    import UIKit
+#endif
+import AppCore
+import CoreGraphics
+import Foundation
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+@Observable
+public final class VideoCropWatermarkModel {
+    private static let actionTitle = "Video Reframe"
+
+    @ObservationIgnored private let relaunchGate: RelaunchGate?
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var scrubTask: Task<Void, Never>?
+    @ObservationIgnored private var exportTask: Task<Void, Never>?
+    @ObservationIgnored private var temporaryExportDir: URL?
+
+    public private(set) var sourceURL: URL?
+    public private(set) var sourceInfo: VideoCropSourceInfo?
+    public private(set) var previewFrame: CGImage?
+    public var previewSeconds: Double = 0
+    public private(set) var lastResult: VideoCropResult?
+    public private(set) var isWorking = false
+    public private(set) var isLoadingPreview = false
+    public private(set) var progress: Double = 0
+    public private(set) var statusText: String?
+    public var error: String?
+
+    public var options = VideoCropWatermarkOptions() {
+        didSet {
+            guard options != oldValue else { return }
+            lastResult = nil
+        }
+    }
+
+    public init(relaunchGate: RelaunchGate? = nil, recentOutputs: RecentOutputsStore? = nil) {
+        self.relaunchGate = relaunchGate
+        self.recentOutputs = recentOutputs
+    }
+
+    public var canExport: Bool {
+        !isWorking && sourceURL != nil && sourceInfo != nil
+    }
+
+    public var outputPixelSize: (width: Int, height: Int)? {
+        guard let info = sourceInfo else { return nil }
+        let rect = options.cropRect.pixelRect(
+            sourceWidth: info.naturalWidth,
+            sourceHeight: info.naturalHeight
+        )
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        return (Int(rect.width), Int(rect.height))
+    }
+
+    public func loadVideo(from url: URL) {
+        guard !isWorking else { return }
+        loadTask?.cancel()
+        scrubTask?.cancel()
+        cleanupTemporaryExportDir()
+
+        sourceURL = url
+        sourceInfo = nil
+        previewFrame = nil
+        previewSeconds = 0
+        lastResult = nil
+        error = nil
+        isLoadingPreview = true
+        options.aspectPreset = .free
+        options.cropRect = .full
+
+        loadTask = Task { [weak self] in
+            do {
+                let (info, frame) = try await VideoCropWatermarkEngine.loadSourceInfoAndPreview(
+                    from: url,
+                    atSeconds: nil
+                )
+                guard !Task.isCancelled else { return }
+                let initialSeconds = min(1.0, min(info.durationSeconds * 0.25, max(0, info.durationSeconds - 0.02)))
+                self?.sourceInfo = info
+                self?.previewFrame = frame
+                self?.previewSeconds = initialSeconds
+                self?.isLoadingPreview = false
+            } catch is CancellationError {
+                self?.isLoadingPreview = false
+            } catch {
+                self?.error = error.localizedDescription
+                self?.isLoadingPreview = false
+            }
+        }
+    }
+
+    public func scrubPreview(to seconds: Double) {
+        guard !isWorking, let url = sourceURL, let info = sourceInfo else { return }
+        let maxSeek = max(0, info.durationSeconds)
+        let clamped = min(max(seconds.isFinite ? seconds : 0, 0), maxSeek)
+        previewSeconds = clamped
+
+        scrubTask?.cancel()
+        isLoadingPreview = true
+        error = nil
+
+        scrubTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(60))
+                try Task.checkCancellation()
+                let (_, frame) = try await VideoCropWatermarkEngine.loadSourceInfoAndPreview(
+                    from: url,
+                    atSeconds: clamped
+                )
+                guard !Task.isCancelled else { return }
+                self?.previewFrame = frame
+                self?.isLoadingPreview = false
+            } catch is CancellationError {
+                self?.isLoadingPreview = false
+            } catch {
+                self?.error = error.localizedDescription
+                self?.isLoadingPreview = false
+            }
+        }
+    }
+
+    public func selectAspectPreset(_ preset: VideoAspectPreset) {
+        guard !isWorking else { return }
+        var updated = options
+        updated.aspectPreset = preset
+        if let targetRatio = preset.aspectRatio, let info = sourceInfo {
+            updated.cropRect = updated.cropRect.fitted(
+                toAspectRatio: targetRatio,
+                sourceWidth: info.naturalWidth,
+                sourceHeight: info.naturalHeight
+            )
+        }
+        options = updated
+    }
+
+    public func resetCrop() {
+        guard !isWorking else { return }
+        var updated = options
+        updated.aspectPreset = .free
+        updated.cropRect = .full
+        options = updated
+    }
+
+    public func exportVideo(to directory: URL) {
+        startExport(to: directory, isTemporary: false)
+    }
+
+    public func exportVideoToTemporaryDirectory() {
+        guard canExport else { return }
+        let tempDir = URL.temporaryDirectory.appending(
+            path: "filelab-reframe-\(UUID().uuidString)",
+            directoryHint: .isDirectory
+        )
+        startExport(to: tempDir, isTemporary: true)
+    }
+
+    public func clear() {
+        guard !isWorking else { return }
+        loadTask?.cancel()
+        scrubTask?.cancel()
+        loadTask = nil
+        scrubTask = nil
+        cleanupTemporaryExportDir()
+        sourceURL = nil
+        sourceInfo = nil
+        previewFrame = nil
+        previewSeconds = 0
+        lastResult = nil
+        isLoadingPreview = false
+        progress = 0
+        statusText = nil
+        error = nil
+        options.aspectPreset = .free
+        options.cropRect = .full
+    }
+
+    public func cancelWork() {
+        loadTask?.cancel()
+        scrubTask?.cancel()
+        exportTask?.cancel()
+        loadTask = nil
+        scrubTask = nil
+        exportTask = nil
+        isWorking = false
+        isLoadingPreview = false
+        progress = 0
+        statusText = nil
+    }
+
+    public func cancelAndWait() async {
+        loadTask?.cancel()
+        scrubTask?.cancel()
+        exportTask?.cancel()
+        await loadTask?.value
+        await scrubTask?.value
+        await exportTask?.value
+        loadTask = nil
+        scrubTask = nil
+        exportTask = nil
+        isWorking = false
+        isLoadingPreview = false
+        progress = 0
+        statusText = nil
+        cleanupTemporaryExportDir()
+    }
+
+    func waitForPendingTasks() async {
+        await loadTask?.value
+        await scrubTask?.value
+        await exportTask?.value
+    }
+
+    private func startExport(to destinationDirectory: URL, isTemporary: Bool) {
+        guard canExport, let videoURL = sourceURL else { return }
+
+        exportTask?.cancel()
+        error = nil
+        lastResult = nil
+        cleanupTemporaryExportDir()
+        if isTemporary {
+            temporaryExportDir = destinationDirectory
+        }
+
+        let currentOptions = options
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
+
+        isWorking = true
+        progress = 0
+        statusText = "Preparing export…"
+
+        let progressHandler: @Sendable (Double) -> Void = { [weak self] fraction in
+            guard let model = self else { return }
+            Task { @MainActor in
+                model.updateExportProgress(fraction)
+            }
+        }
+
+        exportTask = Task { [weak self] in
+            defer {
+                if let token {
+                    Task { @MainActor in gate?.endIndependentWork(token) }
+                }
+            }
+            do {
+                let result = try await Self.runNonOverwritingExport(
+                    videoURL: videoURL,
+                    directory: destinationDirectory,
+                    options: currentOptions,
+                    onProgress: progressHandler
+                )
+                guard !Task.isCancelled else {
+                    if isTemporary {
+                        try? FileManager.default.removeItem(at: destinationDirectory)
+                    }
+                    self?.finishExportCancelled(isTemporary: isTemporary)
+                    return
+                }
+                self?.finishExportSuccess(result)
+            } catch is CancellationError {
+                if isTemporary {
+                    try? FileManager.default.removeItem(at: destinationDirectory)
+                }
+                self?.finishExportCancelled(isTemporary: isTemporary)
+            } catch {
+                if isTemporary {
+                    try? FileManager.default.removeItem(at: destinationDirectory)
+                }
+                self?.finishExportFailure(error.localizedDescription, isTemporary: isTemporary)
+            }
+        }
+    }
+
+    @concurrent
+    private static func runNonOverwritingExport(
+        videoURL: URL,
+        directory: URL,
+        options: VideoCropWatermarkOptions,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> VideoCropResult {
+        let accessedDir = directory.startAccessingSecurityScopedResource()
+        defer { if accessedDir { directory.stopAccessingSecurityScopedResource() } }
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        for _ in 0..<32 {
+            try Task.checkCancellation()
+            let outputURL = VideoCropWatermarkEngine.suggestedOutputURL(
+                for: videoURL,
+                in: directory,
+                codec: options.codec
+            )
+            do {
+                return try await VideoCropWatermarkEngine.export(
+                    from: videoURL,
+                    outputURL: outputURL,
+                    options: options,
+                    onProgress: onProgress
+                )
+            } catch VideoCropWatermarkError.outputExists {
+                continue
+            }
+        }
+        throw VideoCropWatermarkError.exportFailed("Could not find an available output filename.")
+    }
+
+    private func updateExportProgress(_ fraction: Double) {
+        guard isWorking else { return }
+        let clamped = min(max(fraction, 0), 1)
+        progress = clamped
+        if clamped < 0.94 {
+            statusText = "Rendering reframed video…"
+        } else {
+            statusText = "Verifying output…"
+        }
+    }
+
+    private func finishExportSuccess(_ result: VideoCropResult) {
+        lastResult = result
+        progress = 1
+        isWorking = false
+        statusText = nil
+        recentOutputs?.record(
+            toolID: FileLabTool().id,
+            actionTitle: Self.actionTitle,
+            outputs: [result.outputURL],
+            inputCount: 1
+        )
+    }
+
+    private func finishExportCancelled(isTemporary: Bool) {
+        if isTemporary {
+            temporaryExportDir = nil
+        }
+        isWorking = false
+        progress = 0
+        statusText = nil
+    }
+
+    private func finishExportFailure(_ message: String, isTemporary: Bool) {
+        if isTemporary {
+            temporaryExportDir = nil
+        }
+        error = message
+        isWorking = false
+        progress = 0
+        statusText = nil
+    }
+
+    private func cleanupTemporaryExportDir() {
+        if let dir = temporaryExportDir {
+            try? FileManager.default.removeItem(at: dir)
+            temporaryExportDir = nil
+        }
+    }
+}
+
+public struct VideoCropWatermarkView: View {
+    private static let accentColor: Color = .indigo
+
+    @Bindable private var model: VideoCropWatermarkModel
+    @State private var isPickingVideo = false
+    @State private var isDropTargeted = false
+    @State private var dragStartCropRect: NormalizedCropRect?
+    #if os(macOS)
+        @State private var isPickingOutputFolder = false
+    #endif
+
+    public init(model: VideoCropWatermarkModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        Form {
+            previewSection
+            if let error = model.error {
+                Section {
+                    Label(error, systemImage: "xmark.octagon.fill")
+                        .foregroundStyle(.red)
+                }
+            }
+            cropAndAspectSection
+            watermarkSection
+            exportSettingsSection
+            if let result = model.lastResult, !model.isWorking {
+                completionSection(result)
+            }
+        }
+        .formStyle(.grouped)
+        .tint(Self.accentColor)
+        .safeAreaBar(edge: .bottom) {
+            if model.isWorking {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) {
+                        Text(model.statusText ?? "Exporting reframed video…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int((model.progress * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Button("Cancel", role: .cancel) { model.cancelWork() }
+                            .keyboardShortcut(.cancelAction)
+                    }
+                    ProgressView(value: model.progress)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 12)
+            }
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(
+                        Self.accentColor,
+                        style: StrokeStyle(lineWidth: 3, dash: [10, 6])
+                    )
+                    .background(Self.accentColor.opacity(0.08), in: .rect(cornerRadius: 14))
+                    .padding(8)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        #if os(iOS)
+            .navigationTitle("Video Reframe")
+        #endif
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let first = urls.first(where: Self.isMovieURL) else {
+                return false
+            }
+            model.loadVideo(from: first)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
+        .studioFileImporter(
+            isPresented: $isPickingVideo,
+            allowedContentTypes: [.movie]
+        ) { result in
+            if case .success(let url) = result {
+                model.loadVideo(from: url)
+            }
+        }
+        #if os(macOS)
+            .studioFileImporter(
+                isPresented: $isPickingOutputFolder,
+                allowedContentTypes: [.folder]
+            ) { result in
+                if case .success(let folder) = result {
+                    model.exportVideo(to: folder)
+                }
+            }
+        #endif
+    }
+
+    private var previewSection: some View {
+        Section {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color(red: 0.07, green: 0.08, blue: 0.11))
+
+                if let frame = model.previewFrame {
+                    interactiveCanvas(frame: frame)
+                        .padding(10)
+                } else {
+                    emptyCanvasPlaceholder
+                }
+
+                if let size = model.outputPixelSize, model.previewFrame != nil {
+                    VStack {
+                        HStack {
+                            Text("\(size.width) × \(size.height)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(.ultraThinMaterial, in: .capsule)
+                                .foregroundStyle(.white)
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .allowsHitTesting(false)
+                }
+
+                if model.isLoadingPreview {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(6)
+                                .background(.regularMaterial, in: .circle)
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(minHeight: 260, maxHeight: 400)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.secondary.opacity(0.2))
+            )
+
+            if let info = model.sourceInfo {
+                previewScrubber(info: info)
+                sourceInfoStrip(info)
+            }
+
+            actionStrip
+        } header: {
+            HStack {
+                Text("Preview & Crop")
+                Spacer()
+                if let size = model.outputPixelSize {
+                    Text("\(size.width) × \(size.height) px")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func interactiveCanvas(frame: CGImage) -> some View {
+        GeometryReader { geometry in
+            let containerSize = geometry.size
+            let imageSize = CGSize(width: CGFloat(max(1, frame.width)), height: CGFloat(max(1, frame.height)))
+            let fitRect = Self.fittedRect(imageSize: imageSize, in: containerSize)
+            let crop = model.options.cropRect
+            let cropRect = CGRect(
+                x: fitRect.minX + CGFloat(crop.x) * fitRect.width,
+                y: fitRect.minY + CGFloat(crop.y) * fitRect.height,
+                width: CGFloat(crop.width) * fitRect.width,
+                height: CGFloat(crop.height) * fitRect.height
+            )
+
+            ZStack(alignment: .topLeading) {
+                Image(decorative: frame, scale: 1)
+                    .resizable()
+                    .frame(width: fitRect.width, height: fitRect.height)
+                    .position(x: fitRect.midX, y: fitRect.midY)
+
+                Path { path in
+                    path.addRect(fitRect)
+                    path.addRect(cropRect)
+                }
+                .fill(Color.black.opacity(0.58), style: FillStyle(eoFill: true))
+                .allowsHitTesting(false)
+
+                ruleOfThirdsOverlay(in: cropRect)
+                    .allowsHitTesting(false)
+
+                Rectangle()
+                    .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.5)
+                    .frame(width: cropRect.width, height: cropRect.height)
+                    .position(x: cropRect.midX, y: cropRect.midY)
+                    .allowsHitTesting(false)
+
+                cornerAccents(in: cropRect)
+                    .allowsHitTesting(false)
+
+                if model.options.watermark.isEnabled {
+                    watermarkLivePreview(in: cropRect)
+                        .allowsHitTesting(false)
+                }
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.001))
+                    .frame(width: cropRect.width, height: cropRect.height)
+                    .position(x: cropRect.midX, y: cropRect.midY)
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { value in
+                                guard !model.isWorking, fitRect.width > 1, fitRect.height > 1 else { return }
+                                let start = dragStartCropRect ?? model.options.cropRect
+                                if dragStartCropRect == nil {
+                                    dragStartCropRect = start
+                                }
+                                let dx = Double(value.translation.width / fitRect.width)
+                                let dy = Double(value.translation.height / fitRect.height)
+                                model.options.cropRect = NormalizedCropRect(
+                                    x: start.x + dx,
+                                    y: start.y + dy,
+                                    width: start.width,
+                                    height: start.height
+                                )
+                            }
+                            .onEnded { _ in
+                                dragStartCropRect = nil
+                            }
+                    )
+            }
+        }
+    }
+
+    private func ruleOfThirdsOverlay(in rect: CGRect) -> some View {
+        Path { path in
+            let thirdW = rect.width / 3
+            let thirdH = rect.height / 3
+            for step in 1...2 {
+                let x = rect.minX + thirdW * CGFloat(step)
+                path.move(to: CGPoint(x: x, y: rect.minY))
+                path.addLine(to: CGPoint(x: x, y: rect.maxY))
+
+                let y = rect.minY + thirdH * CGFloat(step)
+                path.move(to: CGPoint(x: rect.minX, y: y))
+                path.addLine(to: CGPoint(x: rect.maxX, y: y))
+            }
+        }
+        .stroke(Color.white.opacity(0.32), lineWidth: 0.75)
+    }
+
+    private func cornerAccents(in rect: CGRect) -> some View {
+        let len = min(18, rect.width * 0.22, rect.height * 0.22)
+        return Path { path in
+            // Top-left
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY + len))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX + len, y: rect.minY))
+
+            // Top-right
+            path.move(to: CGPoint(x: rect.maxX - len, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + len))
+
+            // Bottom-left
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY - len))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX + len, y: rect.maxY))
+
+            // Bottom-right
+            path.move(to: CGPoint(x: rect.maxX - len, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - len))
+        }
+        .stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+    }
+
+    @ViewBuilder
+    private func watermarkLivePreview(in cropRect: CGRect) -> some View {
+        let resolved = model.options.watermark.resolvedText(creationDate: model.sourceInfo?.creationDate)
+        if !resolved.isEmpty, cropRect.width >= 30, cropRect.height >= 24 {
+            let baseSide = min(cropRect.width, cropRect.height)
+            let fontSize = max(8, min(22, baseSide * CGFloat(model.options.watermark.fontScale) * 1.35))
+            let margin = max(4, min(14, baseSide * 0.04))
+            let alignment = Self.swiftUIAlignment(for: model.options.watermark.position)
+
+            ZStack(alignment: alignment) {
+                Color.clear
+                Text(resolved)
+                    .font(.system(size: fontSize, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(Color.white.opacity(model.options.watermark.opacity))
+                    .padding(.horizontal, max(6, fontSize * 0.55))
+                    .padding(.vertical, max(2, fontSize * 0.28))
+                    .background(
+                        Color(red: 0.05, green: 0.06, blue: 0.08)
+                            .opacity(model.options.watermark.opacity * 0.68),
+                        in: .capsule
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                Color.white.opacity(model.options.watermark.opacity * 0.28),
+                                lineWidth: 0.75
+                            )
+                    )
+                    .padding(margin)
+            }
+            .frame(width: cropRect.width, height: cropRect.height)
+            .clipped()
+            .position(x: cropRect.midX, y: cropRect.midY)
+        }
+    }
+
+    private var emptyCanvasPlaceholder: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "crop")
+                .font(.largeTitle)
+                .foregroundStyle(Self.accentColor)
+            Text("Drop a video here or choose a clip to crop, reframe, and burn in a watermark.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+        }
+        .padding(24)
+    }
+
+    private func previewScrubber(info: VideoCropSourceInfo) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Preview Frame")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(
+                    "\(Self.formatTimestamp(model.previewSeconds)) / \(Self.formatTimestamp(info.durationSeconds))"
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: scrubberBinding,
+                in: 0...max(0.01, info.durationSeconds)
+            )
+            .disabled(model.isWorking)
+        }
+    }
+
+    private func sourceInfoStrip(_ info: VideoCropSourceInfo) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "film")
+                .foregroundStyle(Self.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(info.fileName)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(sourceInfoCaption(info))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+    }
+
+    private var actionStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button("Choose Video…", systemImage: "film.stack") {
+                    isPickingVideo = true
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.isWorking)
+
+                Spacer()
+
+                if model.sourceURL != nil {
+                    Button("Clear", role: .destructive) {
+                        model.clear()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.isWorking)
+                }
+            }
+
+            if model.sourceURL != nil {
+                HStack(spacing: 8) {
+                    Button("Export Reframed Video…", systemImage: "square.and.arrow.down") {
+                        #if os(macOS)
+                            isPickingOutputFolder = true
+                        #else
+                            model.exportVideoToTemporaryDirectory()
+                        #endif
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.canExport)
+
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private var cropAndAspectSection: some View {
+        Section("Aspect Ratio & Crop") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Aspect Preset")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(VideoAspectPreset.allCases) { preset in
+                            aspectPresetPill(preset)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            sliderRow(
+                title: "Horizontal Position (X)",
+                valueText: "\(Int((model.options.cropRect.x * 100).rounded()))%",
+                value: cropXBinding,
+                range: 0...max(0.001, 1.0 - model.options.cropRect.width),
+                disabled: model.isWorking || model.options.cropRect.width >= 0.999
+            )
+
+            sliderRow(
+                title: "Vertical Position (Y)",
+                valueText: "\(Int((model.options.cropRect.y * 100).rounded()))%",
+                value: cropYBinding,
+                range: 0...max(0.001, 1.0 - model.options.cropRect.height),
+                disabled: model.isWorking || model.options.cropRect.height >= 0.999
+            )
+
+            sliderRow(
+                title: "Width",
+                valueText: "\(Int((model.options.cropRect.width * 100).rounded()))%",
+                value: cropWidthBinding,
+                range: NormalizedCropRect.minimumSide...1.0,
+                disabled: model.isWorking
+            )
+
+            sliderRow(
+                title: "Height",
+                valueText: "\(Int((model.options.cropRect.height * 100).rounded()))%",
+                value: cropHeightBinding,
+                range: NormalizedCropRect.minimumSide...1.0,
+                disabled: model.isWorking
+            )
+
+            HStack {
+                Spacer()
+                Button("Reset Crop", systemImage: "arrow.counterclockwise") {
+                    model.resetCrop()
+                }
+                .buttonStyle(.bordered)
+                .disabled(
+                    model.isWorking
+                        || (model.options.cropRect == .full && model.options.aspectPreset == .free)
+                )
+            }
+        }
+    }
+
+    private var watermarkSection: some View {
+        Section("Watermark Burn-In") {
+            Toggle(isOn: $model.options.watermark.isEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Enable Watermark")
+                    Text("Burn a crisp text or capture date pill directly into every exported frame.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(model.isWorking)
+
+            if model.options.watermark.isEnabled {
+                TextField(
+                    "Watermark Text",
+                    text: $model.options.watermark.text,
+                    prompt: Text("Studio Name or Draft Label")
+                )
+                .disabled(model.isWorking)
+
+                Toggle(isOn: $model.options.watermark.includeCreationDate) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Include Capture Date")
+                        if let date = model.sourceInfo?.creationDate {
+                            Text(date.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Appends the video's capture date when available.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(model.isWorking)
+
+                Picker("Corner Position", selection: $model.options.watermark.position) {
+                    ForEach(VideoWatermarkPosition.allCases) { position in
+                        Text(position.title).tag(position)
+                    }
+                }
+                .disabled(model.isWorking)
+
+                sliderRow(
+                    title: "Opacity",
+                    valueText: "\(Int((model.options.watermark.opacity * 100).rounded()))%",
+                    value: $model.options.watermark.opacity,
+                    range: VideoWatermarkOptions.opacityRange,
+                    disabled: model.isWorking
+                )
+
+                sliderRow(
+                    title: "Text Scale",
+                    valueText: String(format: "%.1f%%", model.options.watermark.fontScale * 100),
+                    value: $model.options.watermark.fontScale,
+                    range: VideoWatermarkOptions.fontScaleRange,
+                    disabled: model.isWorking
+                )
+            }
+        }
+    }
+
+    private var exportSettingsSection: some View {
+        Section("Export Settings") {
+            Picker("Codec", selection: $model.options.codec) {
+                ForEach(VideoExportCodec.allCases) { codec in
+                    Text(codec.title).tag(codec)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(model.isWorking)
+
+            Toggle(isOn: $model.options.preserveMetadata) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Preserve Metadata")
+                    Text("Keep capture date, location, and container tags from the source clip.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(model.isWorking)
+
+            Toggle(isOn: $model.options.muteAudio) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mute Audio")
+                    Text("Omit all audio tracks from the reframed export.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(model.isWorking)
+        }
+    }
+
+    private func completionSection(_ result: VideoCropResult) -> some View {
+        Section("Exported") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(result.outputURL.lastPathComponent)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        let sizeString = ByteCountFormatter.string(
+                            fromByteCount: result.outputBytes,
+                            countStyle: .file
+                        )
+                        Text("\(result.outputWidth) × \(result.outputHeight) px • \(sizeString)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 10) {
+                    #if os(macOS)
+                        Button("Reveal in Finder", systemImage: "folder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([result.outputURL])
+                        }
+                        .buttonStyle(.borderedProminent)
+                        ShareLink(item: result.outputURL) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.bordered)
+                    #else
+                        ShareLink(item: result.outputURL) {
+                            Label("Share Video", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    #endif
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func aspectPresetPill(_ preset: VideoAspectPreset) -> some View {
+        let isSelected = model.options.aspectPreset == preset
+        return Button {
+            model.selectAspectPreset(preset)
+        } label: {
+            Text(preset.title)
+                .font(.caption.weight(isSelected ? .semibold : .medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .background(
+                    isSelected ? Self.accentColor : Color.secondary.opacity(0.14),
+                    in: .capsule
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isWorking)
+    }
+
+    private func sliderRow(
+        title: String,
+        valueText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        disabled: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                Spacer()
+                Text(valueText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range)
+                .disabled(disabled)
+        }
+    }
+
+    private var scrubberBinding: Binding<Double> {
+        Binding(
+            get: { model.previewSeconds },
+            set: { model.scrubPreview(to: $0) }
+        )
+    }
+
+    private var cropXBinding: Binding<Double> {
+        Binding(
+            get: { model.options.cropRect.x },
+            set: { newX in
+                let current = model.options.cropRect
+                model.options.cropRect = NormalizedCropRect(
+                    x: newX,
+                    y: current.y,
+                    width: current.width,
+                    height: current.height
+                )
+            }
+        )
+    }
+
+    private var cropYBinding: Binding<Double> {
+        Binding(
+            get: { model.options.cropRect.y },
+            set: { newY in
+                let current = model.options.cropRect
+                model.options.cropRect = NormalizedCropRect(
+                    x: current.x,
+                    y: newY,
+                    width: current.width,
+                    height: current.height
+                )
+            }
+        )
+    }
+
+    private var cropWidthBinding: Binding<Double> {
+        Binding(
+            get: { model.options.cropRect.width },
+            set: { newWidth in
+                let current = model.options.cropRect
+                var updated = model.options
+                updated.aspectPreset = .free
+                updated.cropRect = NormalizedCropRect(
+                    x: current.x,
+                    y: current.y,
+                    width: newWidth,
+                    height: current.height
+                )
+                model.options = updated
+            }
+        )
+    }
+
+    private var cropHeightBinding: Binding<Double> {
+        Binding(
+            get: { model.options.cropRect.height },
+            set: { newHeight in
+                let current = model.options.cropRect
+                var updated = model.options
+                updated.aspectPreset = .free
+                updated.cropRect = NormalizedCropRect(
+                    x: current.x,
+                    y: current.y,
+                    width: current.width,
+                    height: newHeight
+                )
+                model.options = updated
+            }
+        )
+    }
+
+    private func sourceInfoCaption(_ info: VideoCropSourceInfo) -> String {
+        var parts = [
+            Self.formatTimestamp(info.durationSeconds),
+            "\(info.naturalWidth) × \(info.naturalHeight)",
+        ]
+        if info.frameRate.isFinite, info.frameRate > 0 {
+            let formattedFPS =
+                abs(info.frameRate - info.frameRate.rounded()) < 0.05
+                ? "\(Int(info.frameRate.rounded())) fps"
+                : String(format: "%.2f fps", info.frameRate)
+            parts.append(formattedFPS)
+        }
+        if info.byteSize > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: info.byteSize, countStyle: .file))
+        }
+        return parts.joined(separator: " • ")
+    }
+
+    private static func fittedRect(imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, containerSize.width > 0, containerSize.height > 0 else {
+            return .zero
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let width = imageSize.width * scale
+        let height = imageSize.height * scale
+        return CGRect(
+            x: (containerSize.width - width) / 2,
+            y: (containerSize.height - height) / 2,
+            width: width,
+            height: height
+        )
+    }
+
+    private static func swiftUIAlignment(for position: VideoWatermarkPosition) -> Alignment {
+        switch position {
+        case .topLeft: .topLeading
+        case .topRight: .topTrailing
+        case .bottomLeft: .bottomLeading
+        case .bottomRight: .bottomTrailing
+        case .center: .center
+        }
+    }
+
+    private static func formatTimestamp(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else {
+            return "00:00"
+        }
+        let totalSeconds = Int(seconds.rounded(.down))
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let remaining = totalSeconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, remaining)
+        }
+        return String(format: "%02d:%02d", minutes, remaining)
+    }
+
+    private static func isMovieURL(_ url: URL) -> Bool {
+        if let contentType = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType,
+            contentType.conforms(to: .movie) || contentType.conforms(to: .video)
+        {
+            return true
+        }
+        if let extType = UTType(filenameExtension: url.pathExtension),
+            extType.conforms(to: .movie) || extType.conforms(to: .video)
+        {
+            return true
+        }
+        return false
+    }
+}
