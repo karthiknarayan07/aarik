@@ -1,5 +1,33 @@
 import Foundation
 
+/// Filter category grouping multi-step workflow recipes in the Mac and iOS studios.
+public enum WorkflowRecipeCategory: String, CaseIterable, Codable, Equatable, Hashable, Identifiable, Sendable {
+    case all
+    case pdf
+    case photosMedia
+    case deliveryPrivacy
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: "All"
+        case .pdf: "PDF"
+        case .photosMedia: "Photos & Media"
+        case .deliveryPrivacy: "Delivery & Privacy"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .pdf: "doc.text"
+        case .photosMedia: "photo.on.rectangle.angled"
+        case .deliveryPrivacy: "shield.checkered"
+        }
+    }
+}
+
 /// A single composable operation in a multi-step workflow recipe.
 public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendable {
     case ocrPDF
@@ -12,6 +40,10 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
     case imagesToPDF
     case convertAudio(format: String)
     case normalizeAudio
+    case extractPDFTablesCSV
+    case splitPDFByChapters
+    case addEXIFFrame
+    case checksumManifest
 
     public var id: String {
         switch self {
@@ -25,6 +57,10 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
         case .imagesToPDF: "imagesToPDF"
         case .convertAudio(let format): "convertAudio-\(format.lowercased())"
         case .normalizeAudio: "normalizeAudio"
+        case .extractPDFTablesCSV: "extractPDFTablesCSV"
+        case .splitPDFByChapters: "splitPDFByChapters"
+        case .addEXIFFrame: "addEXIFFrame"
+        case .checksumManifest: "checksumManifest"
         }
     }
 
@@ -40,6 +76,10 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
         case .imagesToPDF: "Images to PDF"
         case .convertAudio(let format): "Convert Audio (\(format.uppercased()))"
         case .normalizeAudio: "Normalize Audio Loudness"
+        case .extractPDFTablesCSV: "Extract PDF Tables (CSV)"
+        case .splitPDFByChapters: "Split PDF by Chapters"
+        case .addEXIFFrame: "Add Camera EXIF Frame"
+        case .checksumManifest: "Write SHA-256 Checksum Manifest"
         }
     }
 
@@ -65,6 +105,14 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
             "Convert audio or extract soundtracks to \(format.uppercased())."
         case .normalizeAudio:
             "Level peak audio loudness offline without clipping."
+        case .extractPDFTablesCSV:
+            "Detect tables or invoices in PDFs and write RFC-4180 CSV copies."
+        case .splitPDFByChapters:
+            "Split PDFs along outline bookmarks or auto-detected headings."
+        case .addEXIFFrame:
+            "Render clean gallery EXIF borders across image batches."
+        case .checksumManifest:
+            "Compute SHA-256 checksums for outputs and write a verification manifest."
         }
     }
 
@@ -80,20 +128,42 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
         case .imagesToPDF: "photo.on.rectangle.angled"
         case .convertAudio: "waveform.circle"
         case .normalizeAudio: "speaker.wave.3"
+        case .extractPDFTablesCSV: "tablecells.fill"
+        case .splitPDFByChapters: "list.bullet.indent"
+        case .addEXIFFrame: "photo.artframe"
+        case .checksumManifest: "checkmark.seal.fill"
+        }
+    }
+
+    /// Studio filter categories associated with this pipeline step.
+    public var categories: Set<WorkflowRecipeCategory> {
+        switch self {
+        case .ocrPDF, .compressPDF, .mergePDFs, .extractPDFTablesCSV, .splitPDFByChapters:
+            [.pdf]
+        case .imagesToPDF:
+            [.pdf, .photosMedia]
+        case .shrinkVideo, .transcribeAudio, .convertAudio, .normalizeAudio, .addEXIFFrame:
+            [.photosMedia]
+        case .stripMetadata, .createCleanZip, .checksumManifest:
+            [.deliveryPrivacy]
         }
     }
 
     public static let allTemplates: [WorkflowStepKind] = [
         .ocrPDF,
         .compressPDF(preset: "balanced"),
+        .extractPDFTablesCSV,
+        .splitPDFByChapters,
         .mergePDFs,
         .imagesToPDF,
+        .addEXIFFrame,
         .stripMetadata,
         .shrinkVideo(shortSide: 1080, bitrateMbps: 8),
         .transcribeAudio,
         .convertAudio(format: "m4a"),
         .normalizeAudio,
         .createCleanZip,
+        .checksumManifest,
     ]
 }
 
@@ -121,6 +191,34 @@ public struct WorkflowRecipe: Codable, Equatable, Identifiable, Sendable {
 
     public var pipelineSummary: String {
         steps.map(\.title).joined(separator: " → ")
+    }
+
+    /// Deterministic `StudioSavedPreset` identifier used when pinning this recipe to Studio Home.
+    public var homePresetID: String {
+        "recipe.\(id.uuidString)"
+    }
+
+    /// Returns whether this recipe matches the requested filter category.
+    public func matches(category: WorkflowRecipeCategory) -> Bool {
+        if category == .all {
+            return true
+        }
+        return steps.contains { $0.categories.contains(category) }
+    }
+
+    /// Converts this recipe into a `StudioSavedPreset` for quick-pinning in `StudioPresetFavoritesStore`.
+    public func asSavedPreset(isPinned: Bool = true) -> StudioSavedPreset {
+        StudioSavedPreset(
+            id: homePresetID,
+            title: name,
+            subtitle: summary.isEmpty ? pipelineSummary : summary,
+            toolID: "recipes",
+            page: id.uuidString,
+            systemImage: steps.first?.systemImage ?? "flowchart.fill",
+            tint: .purple,
+            parameters: ["recipeID": id.uuidString],
+            isPinned: isPinned
+        )
     }
 
     public static let builtInRecipes: [WorkflowRecipe] = [
@@ -157,6 +255,34 @@ public struct WorkflowRecipe: Codable, Equatable, Identifiable, Sendable {
             name: "Podcast Ready Audio",
             summary: "Normalize recording loudness and export a clean audio copy ready to share.",
             steps: [.normalizeAudio, .convertAudio(format: "mp3")],
+            isBuiltIn: true
+        ),
+        WorkflowRecipe(
+            id: UUID(uuidString: "A1111111-1111-1111-1111-111111111106") ?? UUID(),
+            name: "Invoice PDF → Clean CSV",
+            summary: "Detect tables and invoices in PDFs offline and write RFC-4180 CSV copies.",
+            steps: [.extractPDFTablesCSV],
+            isBuiltIn: true
+        ),
+        WorkflowRecipe(
+            id: UUID(uuidString: "A1111111-1111-1111-1111-111111111107") ?? UUID(),
+            name: "Book PDF → Chapter Split",
+            summary: "Split long PDFs into numbered chapter files from outline bookmarks or headings.",
+            steps: [.splitPDFByChapters],
+            isBuiltIn: true
+        ),
+        WorkflowRecipe(
+            id: UUID(uuidString: "A1111111-1111-1111-1111-111111111108") ?? UUID(),
+            name: "Photo Shoot → EXIF Gallery + Strip GPS",
+            summary: "Render clean camera EXIF gallery borders across photos and scrub private GPS tags.",
+            steps: [.addEXIFFrame, .stripMetadata],
+            isBuiltIn: true
+        ),
+        WorkflowRecipe(
+            id: UUID(uuidString: "A1111111-1111-1111-1111-111111111109") ?? UUID(),
+            name: "Client Delivery → Clean Archive + Verify",
+            summary: "Scrub private metadata, pack a .DS_Store-free ZIP, and write a SHA-256 manifest.",
+            steps: [.stripMetadata, .createCleanZip, .checksumManifest],
             isBuiltIn: true
         ),
     ]

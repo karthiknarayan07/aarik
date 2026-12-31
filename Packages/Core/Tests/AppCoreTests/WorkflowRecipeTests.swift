@@ -146,4 +146,177 @@ import Testing
         #expect(store.loadCustom().isEmpty)
         #expect(store.allRecipes().count == builtInCount)
     }
+
+    @Test func wave16StepKindsExposeMetadataCategoriesAndRoundTripJSON() throws {
+        let extractCSV = WorkflowStepKind.extractPDFTablesCSV
+        #expect(extractCSV.title == "Extract PDF Tables (CSV)")
+        #expect(extractCSV.systemImage == "tablecells.fill")
+        #expect(extractCSV.id == "extractPDFTablesCSV")
+        #expect(extractCSV.categories == [.pdf])
+        #expect(!extractCSV.summary.isEmpty)
+
+        let splitChapters = WorkflowStepKind.splitPDFByChapters
+        #expect(splitChapters.title == "Split PDF by Chapters")
+        #expect(splitChapters.systemImage == "list.bullet.indent")
+        #expect(splitChapters.id == "splitPDFByChapters")
+        #expect(splitChapters.categories == [.pdf])
+        #expect(!splitChapters.summary.isEmpty)
+
+        let exifFrame = WorkflowStepKind.addEXIFFrame
+        #expect(exifFrame.title == "Add Camera EXIF Frame")
+        #expect(exifFrame.systemImage == "photo.artframe")
+        #expect(exifFrame.id == "addEXIFFrame")
+        #expect(exifFrame.categories == [.photosMedia])
+        #expect(!exifFrame.summary.isEmpty)
+
+        let checksum = WorkflowStepKind.checksumManifest
+        #expect(checksum.title == "Write SHA-256 Checksum Manifest")
+        #expect(checksum.systemImage == "checkmark.seal.fill")
+        #expect(checksum.id == "checksumManifest")
+        #expect(checksum.categories == [.deliveryPrivacy])
+        #expect(!checksum.summary.isEmpty)
+
+        #expect(WorkflowStepKind.allTemplates.count == 14)
+        #expect(Set(WorkflowStepKind.allTemplates.map(\.id)).count == WorkflowStepKind.allTemplates.count)
+        #expect(WorkflowStepKind.allTemplates.contains(.extractPDFTablesCSV))
+        #expect(WorkflowStepKind.allTemplates.contains(.splitPDFByChapters))
+        #expect(WorkflowStepKind.allTemplates.contains(.addEXIFFrame))
+        #expect(WorkflowStepKind.allTemplates.contains(.checksumManifest))
+
+        let allWave16Steps: [WorkflowStepKind] = [
+            .ocrPDF,
+            .compressPDF(preset: "balanced"),
+            .extractPDFTablesCSV,
+            .splitPDFByChapters,
+            .mergePDFs,
+            .imagesToPDF,
+            .addEXIFFrame,
+            .stripMetadata,
+            .shrinkVideo(shortSide: 1080, bitrateMbps: 8),
+            .transcribeAudio,
+            .convertAudio(format: "m4a"),
+            .normalizeAudio,
+            .createCleanZip,
+            .checksumManifest,
+        ]
+        let recipe = WorkflowRecipe(
+            name: "Wave 16 Complete Pipeline",
+            summary: "All step kinds",
+            steps: allWave16Steps,
+            isBuiltIn: true
+        )
+        let encoded = try recipe.encodeJSON()
+        let decoded = try WorkflowRecipe.decodeJSON(encoded)
+        #expect(decoded.id == recipe.id)
+        #expect(decoded.name == recipe.name)
+        #expect(decoded.steps == allWave16Steps)
+        #expect(!decoded.isBuiltIn)
+    }
+
+    @Test func legacySavedRecipeJSONRemainsCodableBackwardsCompatible() throws {
+        let legacyJSON = """
+            {
+              "id" : "B2222222-2222-2222-2222-222222222201",
+              "isBuiltIn" : false,
+              "name" : "Legacy Delivery",
+              "steps" : [
+                { "ocrPDF" : {} },
+                { "compressPDF" : { "preset" : "balanced" } },
+                { "stripMetadata" : {} },
+                { "createCleanZip" : {} }
+              ],
+              "summary" : "Saved before Wave 16"
+            }
+            """
+        let decoded = try WorkflowRecipe.decodeJSON(Data(legacyJSON.utf8))
+        #expect(decoded.id == UUID(uuidString: "B2222222-2222-2222-2222-222222222201"))
+        #expect(decoded.name == "Legacy Delivery")
+        #expect(decoded.steps == [.ocrPDF, .compressPDF(preset: "balanced"), .stripMetadata, .createCleanZip])
+        #expect(!decoded.isBuiltIn)
+    }
+
+    @Test func builtInRecipesIncludeFourCuratedWave16Pipelines() throws {
+        let builtIns = WorkflowRecipe.builtInRecipes
+        #expect(builtIns.count == 9)
+        #expect(Set(builtIns.map(\.id)).count == 9)
+        #expect(Set(builtIns.map(\.name)).count == 9)
+        #expect(builtIns.allSatisfy(\.isBuiltIn))
+
+        let invoice = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111106") }
+        )
+        #expect(invoice.name == "Invoice PDF → Clean CSV")
+        #expect(invoice.steps == [.extractPDFTablesCSV])
+
+        let book = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111107") }
+        )
+        #expect(book.name == "Book PDF → Chapter Split")
+        #expect(book.steps == [.splitPDFByChapters])
+
+        let photoShoot = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111108") }
+        )
+        #expect(photoShoot.name == "Photo Shoot → EXIF Gallery + Strip GPS")
+        #expect(photoShoot.steps == [.addEXIFFrame, .stripMetadata])
+
+        let delivery = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111109") }
+        )
+        #expect(delivery.name == "Client Delivery → Clean Archive + Verify")
+        #expect(delivery.steps == [.stripMetadata, .createCleanZip, .checksumManifest])
+    }
+
+    @Test func categoryFilteringGroupsRecipesAcrossAllStudioCategories() throws {
+        #expect(WorkflowRecipeCategory.allCases.map(\.title) == ["All", "PDF", "Photos & Media", "Delivery & Privacy"])
+        #expect(WorkflowRecipeCategory.allCases.allSatisfy { !$0.systemImage.isEmpty })
+
+        let builtIns = WorkflowRecipe.builtInRecipes
+        #expect(builtIns.filter { $0.matches(category: .all) }.count == builtIns.count)
+
+        let pdfNames = Set(builtIns.filter { $0.matches(category: .pdf) }.map(\.name))
+        #expect(pdfNames.contains("Invoice PDF → Clean CSV"))
+        #expect(pdfNames.contains("Book PDF → Chapter Split"))
+        #expect(pdfNames.contains("Client Delivery PDF"))
+        #expect(!pdfNames.contains("Podcast Ready Audio"))
+
+        let photoNames = Set(builtIns.filter { $0.matches(category: .photosMedia) }.map(\.name))
+        #expect(photoNames.contains("Photo Shoot → EXIF Gallery + Strip GPS"))
+        #expect(photoNames.contains("Share-Safe iPhone Clip"))
+        #expect(photoNames.contains("Podcast Ready Audio"))
+        #expect(!photoNames.contains("Invoice PDF → Clean CSV"))
+
+        let deliveryNames = Set(builtIns.filter { $0.matches(category: .deliveryPrivacy) }.map(\.name))
+        #expect(deliveryNames.contains("Client Delivery → Clean Archive + Verify"))
+        #expect(deliveryNames.contains("Photo Shoot → EXIF Gallery + Strip GPS"))
+        #expect(deliveryNames.contains("Clean Delivery Bundle"))
+        #expect(!deliveryNames.contains("Book PDF → Chapter Split"))
+    }
+
+    @MainActor
+    @Test func recipePinToHomeRoundTripsWithStudioPresetFavoritesStore() throws {
+        let suite = "RecipePinHomeTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let recipe = try #require(
+            WorkflowRecipe.builtInRecipes.first { $0.name == "Photo Shoot → EXIF Gallery + Strip GPS" }
+        )
+        let preset = recipe.asSavedPreset(isPinned: true)
+        #expect(preset.id == recipe.homePresetID)
+        #expect(preset.title == recipe.name)
+        #expect(preset.toolID == "recipes")
+        #expect(preset.page == recipe.id.uuidString)
+        #expect(preset.isPinned)
+
+        let store = StudioPresetFavoritesStore(defaults: defaults)
+        store.save(preset)
+
+        let reloaded = StudioPresetFavoritesStore(defaults: defaults)
+        #expect(reloaded.pinnedPresets.contains { $0.id == recipe.homePresetID })
+
+        reloaded.togglePin(id: recipe.homePresetID)
+        let afterUnpin = StudioPresetFavoritesStore(defaults: defaults)
+        #expect(!afterUnpin.pinnedPresets.contains { $0.id == recipe.homePresetID })
+    }
 }

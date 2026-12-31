@@ -292,6 +292,126 @@ enum IOSRecipeExecutor: Sendable {
                 currentFiles = [out]
                 didTransformAny = true
                 log.append("Packed clean ZIP")
+
+            case .extractPDFTablesCSV:
+                let pdfs = currentFiles.filter { $0.pathExtension.lowercased() == "pdf" }
+                var next: [URL] = []
+                for url in pdfs {
+                    try Task.checkCancellation()
+                    let csvURL = try await runOffMain {
+                        let report = try await PDFTableExtractor.extract(
+                            from: url,
+                            options: PDFTableExtractionOptions()
+                        )
+                        let csv = PDFTableExtractor.renderAll(report.tables, format: .csv)
+                        let stem = url.deletingPathExtension().lastPathComponent + " (Tables)"
+                        return try PDFTableExtractor.writeExport(
+                            csv,
+                            baseName: stem,
+                            format: .csv,
+                            into: stageDir
+                        )
+                    }
+                    next.append(csvURL)
+                }
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Extracted CSV tables from \(plural(next.count, "PDF"))")
+
+            case .splitPDFByChapters:
+                let pdfs = currentFiles.filter { $0.pathExtension.lowercased() == "pdf" }
+                var next: [URL] = []
+                for url in pdfs {
+                    try Task.checkCancellation()
+                    let chapterFiles = try await runOffMain {
+                        let inspection = try PDFOutlineEditor.inspect(url: url)
+                        let items =
+                            inspection.items.isEmpty
+                            ? try PDFOutlineEditor.autoDetectHeadings(in: url, maxLevel: 1)
+                            : inspection.items
+                        let result = try await PDFOutlineEditor.splitByChapters(
+                            from: url,
+                            items: items,
+                            includeFrontMatter: true,
+                            into: stageDir
+                        )
+                        return result.chapterFiles
+                    }
+                    next.append(contentsOf: chapterFiles)
+                }
+                if !next.isEmpty {
+                    currentFiles = next
+                    didTransformAny = true
+                }
+                log.append("Split \(plural(pdfs.count, "PDF")) into \(plural(next.count, "chapter"))")
+
+            case .addEXIFFrame:
+                let images = currentFiles.filter(isImageURL)
+                if !images.isEmpty {
+                    let options = BatchWatermarkFrameOptions(
+                        frameStyle: .galleryWhite,
+                        showCameraEXIF: true,
+                        watermarkPlacement: .none,
+                        outputFormat: .jpeg,
+                        quality: 0.92,
+                        stripGPSMetadata: true
+                    )
+                    let batchLimit = max(1, BatchImageWatermarkEngine.maxBatchCount)
+                    var next: [URL] = []
+                    var offset = 0
+                    while offset < images.count {
+                        try Task.checkCancellation()
+                        let end = min(offset + batchLimit, images.count)
+                        let chunk = Array(images[offset..<end])
+                        let batchResult = try await runOffMain {
+                            try await BatchImageWatermarkEngine.processBatch(
+                                urls: chunk,
+                                options: options,
+                                into: stageDir
+                            )
+                        }
+                        next.append(contentsOf: batchResult.outputURLs)
+                        offset = end
+                    }
+                    if !next.isEmpty {
+                        currentFiles = next
+                        didTransformAny = true
+                    }
+                    log.append("Framed \(plural(next.count, "image")) with EXIF border")
+                } else {
+                    log.append("Framed 0 images")
+                }
+
+            case .checksumManifest:
+                let targets = currentFiles
+                var lines: [String] = []
+                lines.reserveCapacity(targets.count)
+                for url in targets {
+                    try Task.checkCancellation()
+                    let report = try await runOffMain {
+                        try await FileChecksumService.compute(for: url)
+                    }
+                    lines.append("\(report.sha256)  \(report.fileName)")
+                }
+                if !lines.isEmpty {
+                    let stem =
+                        (targets.first?.deletingPathExtension().lastPathComponent ?? recipe.name)
+                        + " (SHA-256)"
+                    let out = uniqueURL(stem: stem, ext: "txt", in: stageDir)
+                    let payload = lines.joined(separator: "\n") + "\n"
+                    try await runOffMain {
+                        try Data(payload.utf8).write(to: out, options: .atomic)
+                    }
+                    if didTransformAny || stepIndex < recipe.steps.count - 1 {
+                        currentFiles.append(out)
+                    } else {
+                        currentFiles = [out]
+                    }
+                    didTransformAny = true
+                }
+                log.append("Wrote SHA-256 manifest for \(plural(lines.count, "file"))")
             }
         }
 

@@ -1,5 +1,6 @@
 import AppCore
 import AppKit
+import AppServices
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -17,6 +18,8 @@ struct RecipesStudioView: View {
     @State private var store = RecipeStore()
     @State private var recipes: [WorkflowRecipe] = []
     @State private var runner = RecipeRunController()
+    @State private var selectedCategory: WorkflowRecipeCategory = .all
+    @State private var favoritesStore: StudioPresetFavoritesStore?
 
     @State private var pickingFilesForRecipe: WorkflowRecipe?
     @State private var isPickingInputFiles = false
@@ -51,6 +54,14 @@ struct RecipesStudioView: View {
         recipes.filter { !$0.isBuiltIn }
     }
 
+    private var filteredBuiltInRecipes: [WorkflowRecipe] {
+        builtInRecipes.filter { $0.matches(category: selectedCategory) }
+    }
+
+    private var filteredCustomRecipes: [WorkflowRecipe] {
+        customRecipes.filter { $0.matches(category: selectedCategory) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -71,6 +82,9 @@ struct RecipesStudioView: View {
                         importErrorMessage = error.localizedDescription
                     }
                 }
+            categoryFilterBar
+                .padding(.horizontal, density.cardPadding)
+                .padding(.bottom, density.rowVerticalPadding)
             if runner.showsBanner || importErrorMessage != nil {
                 statusBanner
                     .padding(.horizontal, density.cardPadding)
@@ -108,6 +122,9 @@ struct RecipesStudioView: View {
                 .allowsHitTesting(activeToast.currentToast?.actionLabel != nil)
         }
         .onAppear {
+            if favoritesStore == nil {
+                favoritesStore = StudioPresetFavoritesStore(defaults: shell.services.defaults)
+            }
             reloadRecipes()
         }
         .onDisappear {
@@ -135,6 +152,7 @@ struct RecipesStudioView: View {
         .sheet(item: $editorDraft) { draft in
             RecipeEditorSheet(initialRecipe: draft.recipe) { saved in
                 reloadRecipes()
+                syncSavedPresetIfPresent(saved)
                 showToast(
                     "Saved “\(saved.name)”",
                     systemImage: "checkmark.circle.fill",
@@ -284,17 +302,69 @@ struct RecipesStudioView: View {
         .accessibilityLabel("Dismiss status")
     }
 
+    private var categoryFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(WorkflowRecipeCategory.allCases) { category in
+                    let isSelected = selectedCategory == category
+                    let count = recipes.count { $0.matches(category: category) }
+                    Button {
+                        StudioHaptics.selection()
+                        if reduceMotion {
+                            selectedCategory = category
+                        } else {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                selectedCategory = category
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: category.systemImage)
+                                .font(.caption.weight(.semibold))
+                            Text(category.title)
+                                .font(.caption.weight(.semibold))
+                            Text("\(count)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(
+                                    isSelected
+                                        ? Color.white.opacity(0.22)
+                                        : Color.primary.opacity(reduceTransparency ? 0.14 : 0.08),
+                                    in: .capsule
+                                )
+                        }
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            isSelected
+                                ? AnyShapeStyle(Color.purple.gradient)
+                                : AnyShapeStyle(Color.primary.opacity(reduceTransparency ? 0.12 : 0.06)),
+                            in: .capsule
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
     private var recipeGridContent: some View {
         let columns = [GridItem(.adaptive(minimum: 300, maximum: 440), spacing: density.gridSpacing)]
         return ScrollView {
             VStack(alignment: .leading, spacing: density.sectionSpacing) {
-                recipeSection(title: "Built-in Recipes", items: builtInRecipes, columns: columns)
+                if !filteredBuiltInRecipes.isEmpty || selectedCategory == .all {
+                    recipeSection(title: "Built-in Recipes", items: filteredBuiltInRecipes, columns: columns)
+                }
 
                 VStack(alignment: .leading, spacing: density.rowVerticalPadding + 2) {
                     HStack {
                         Text("Custom Recipes")
                             .font(.headline)
-                        Text("\(customRecipes.count)")
+                        Text("\(filteredCustomRecipes.count)")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 7)
@@ -307,9 +377,11 @@ struct RecipesStudioView: View {
                     }
                     if customRecipes.isEmpty {
                         emptyCustomRecipesCard
+                    } else if filteredCustomRecipes.isEmpty {
+                        filteredEmptyCustomCard
                     } else {
                         LazyVGrid(columns: columns, alignment: .leading, spacing: density.gridSpacing) {
-                            ForEach(customRecipes) { recipe in
+                            ForEach(filteredCustomRecipes) { recipe in
                                 recipeCard(for: recipe)
                             }
                         }
@@ -349,12 +421,16 @@ struct RecipesStudioView: View {
             recipe: recipe,
             isActive: runner.isRunning && runner.activeRecipeID == recipe.id,
             isAnyRunning: runner.isRunning,
+            isPinned: isPinnedToHome(recipe),
             onDropFiles: { urls in
                 startRecipe(recipe, inputs: urls)
             },
             onPickAndRun: {
                 pickingFilesForRecipe = recipe
                 isPickingInputFiles = true
+            },
+            onTogglePin: {
+                togglePinToHome(recipe)
             },
             onDuplicate: {
                 duplicateRecipe(recipe)
@@ -371,6 +447,7 @@ struct RecipesStudioView: View {
                 ? nil
                 : {
                     store.deleteCustom(id: recipe.id)
+                    favoritesStore?.remove(id: recipe.homePresetID)
                     reloadRecipes()
                 }
         )
@@ -399,8 +476,83 @@ struct RecipesStudioView: View {
         .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .purple)
     }
 
+    private var filteredEmptyCustomCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: selectedCategory.systemImage)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("No custom recipes match \(selectedCategory.title).")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Show All") {
+                StudioHaptics.selection()
+                selectedCategory = .all
+            }
+            .controlSize(.small)
+        }
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
     private func reloadRecipes() {
         recipes = store.allRecipes()
+    }
+
+    private func isPinnedToHome(_ recipe: WorkflowRecipe) -> Bool {
+        favoritesStore?.presets.contains(where: { $0.id == recipe.homePresetID && $0.isPinned }) ?? false
+    }
+
+    private func togglePinToHome(_ recipe: WorkflowRecipe) {
+        let favorites = favoritesStore ?? StudioPresetFavoritesStore(defaults: shell.services.defaults)
+        if favoritesStore == nil {
+            favoritesStore = favorites
+        }
+        StudioHaptics.selection()
+
+        let presetID = recipe.homePresetID
+        let wasPinned = favorites.presets.contains(where: { $0.id == presetID && $0.isPinned })
+        if wasPinned {
+            favorites.togglePin(id: presetID)
+            showToast(
+                "Unpinned “\(recipe.name)” from Home",
+                systemImage: "pin.slash",
+                tint: .secondary
+            )
+            return
+        }
+
+        if favorites.presets.contains(where: { $0.id == presetID }) {
+            favorites.togglePin(id: presetID)
+        } else {
+            favorites.save(recipe.asSavedPreset(isPinned: true))
+        }
+
+        let nowPinned = favorites.presets.contains(where: { $0.id == presetID && $0.isPinned })
+        if nowPinned {
+            showToast(
+                "Pinned “\(recipe.name)” to Home",
+                systemImage: "pin.fill",
+                tint: .purple
+            )
+        } else {
+            showToast(
+                "Pin limit reached (\(StudioPresetFavoritesStore.maxPinned) max)",
+                systemImage: "pin.slash",
+                tint: .orange
+            )
+        }
+    }
+
+    private func syncSavedPresetIfPresent(_ recipe: WorkflowRecipe) {
+        guard let favorites = favoritesStore,
+            let existing = favorites.presets.first(where: { $0.id == recipe.homePresetID })
+        else { return }
+        var updated = recipe.asSavedPreset(isPinned: existing.isPinned)
+        updated.lastUsedAt = existing.lastUsedAt
+        updated.useCount = existing.useCount
+        favorites.save(updated)
     }
 
     private func startRecipe(_ recipe: WorkflowRecipe, inputs: [URL]) {
@@ -647,8 +799,10 @@ private struct RecipeCardView: View {
     let recipe: WorkflowRecipe
     let isActive: Bool
     let isAnyRunning: Bool
+    let isPinned: Bool
     let onDropFiles: ([URL]) -> Void
     let onPickAndRun: () -> Void
+    let onTogglePin: () -> Void
     let onDuplicate: () -> Void
     let onExportJSON: () -> Void
     let onEdit: (() -> Void)?
@@ -697,9 +851,31 @@ private struct RecipeCardView: View {
 
                 Spacer(minLength: 4)
 
-                if isActive {
-                    ProgressView()
-                        .controlSize(.small)
+                HStack(spacing: 6) {
+                    Button(action: onTogglePin) {
+                        Label(
+                            isPinned ? "Pinned" : "Pin to Home",
+                            systemImage: isPinned ? "pin.fill" : "pin"
+                        )
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isPinned ? Color.purple : Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            isPinned
+                                ? Color.purple.opacity(reduceTransparency ? 0.22 : 0.14)
+                                : Color.primary.opacity(reduceTransparency ? 0.12 : 0.06),
+                            in: .capsule
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(isPinned ? "Unpin from Studio Home" : "Pin to Studio Home")
+                    .accessibilityLabel(isPinned ? "Unpin \(recipe.name) from Home" : "Pin \(recipe.name) to Home")
+
+                    if isActive {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                 }
             }
 
@@ -1211,11 +1387,12 @@ private struct RecipeStepFlowLayout: Layout {
 extension WorkflowStepKind {
     fileprivate var studioTint: Color {
         switch self {
-        case .ocrPDF, .compressPDF, .mergePDFs, .imagesToPDF: .orange
+        case .ocrPDF, .compressPDF, .mergePDFs, .imagesToPDF, .extractPDFTablesCSV, .splitPDFByChapters: .orange
         case .stripMetadata: .green
         case .shrinkVideo: .blue
+        case .addEXIFFrame: .pink
         case .transcribeAudio, .convertAudio, .normalizeAudio: .teal
-        case .createCleanZip: .indigo
+        case .createCleanZip, .checksumManifest: .indigo
         }
     }
 }

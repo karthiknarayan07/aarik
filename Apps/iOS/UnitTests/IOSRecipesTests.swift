@@ -212,4 +212,138 @@ import Testing
         let recordedProgress = progressMessages.withLock { $0 }
         #expect(recordedProgress == ["Step 1 of 1: Create Clean ZIP"])
     }
+
+    @Test func builtInRecipesExposeWave16CuratedPipelinesAndCategories() throws {
+        let builtIns = WorkflowRecipe.builtInRecipes
+        #expect(builtIns.count == 9)
+        #expect(Set(builtIns.map(\.id)).count == 9)
+
+        let invoice = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111106") }
+        )
+        #expect(invoice.name == "Invoice PDF → Clean CSV")
+        #expect(invoice.matches(category: .pdf))
+
+        let book = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111107") }
+        )
+        #expect(book.name == "Book PDF → Chapter Split")
+        #expect(book.matches(category: .pdf))
+
+        let photoShoot = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111108") }
+        )
+        #expect(photoShoot.name == "Photo Shoot → EXIF Gallery + Strip GPS")
+        #expect(photoShoot.matches(category: .photosMedia))
+        #expect(photoShoot.matches(category: .deliveryPrivacy))
+
+        let delivery = try #require(
+            builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111109") }
+        )
+        #expect(delivery.name == "Client Delivery → Clean Archive + Verify")
+        #expect(delivery.matches(category: .deliveryPrivacy))
+    }
+
+    @Test func runChecksumManifestStandaloneWritesDigestWithoutDuplicatingInput() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let input = root.appending(path: "report.txt")
+        try Data("verify-me".utf8).write(to: input)
+        let outDir = root.appending(path: "outputs", directoryHint: .isDirectory)
+
+        let recipe = WorkflowRecipe(
+            name: "Verify Only",
+            summary: "Write SHA-256 manifest",
+            steps: [.checksumManifest]
+        )
+
+        let result = try await IOSRecipeExecutor.run(
+            recipe: recipe,
+            inputs: [input],
+            outputDirectory: outDir
+        )
+
+        #expect(result.outputURLs.count == 1)
+        let manifestURL = try #require(result.outputURLs.first)
+        #expect(manifestURL.lastPathComponent == "report (SHA-256).txt")
+        let manifestText = try String(contentsOf: manifestURL, encoding: .utf8)
+        #expect(manifestText.contains("  report.txt"))
+        let firstToken = try #require(manifestText.split(separator: " ").first)
+        #expect(firstToken.count == 64)
+        #expect(result.log == ["Wrote SHA-256 manifest for 1 file"])
+    }
+
+    @Test func runCleanZipAndChecksumManifestPublishesArchiveAndVerificationManifest() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let input = root.appending(path: "deliverable.txt")
+        try Data("client-delivery-payload".utf8).write(to: input)
+        let outDir = root.appending(path: "outputs", directoryHint: .isDirectory)
+
+        let recipe = WorkflowRecipe(
+            name: "Clean Archive + Verify",
+            summary: "Pack clean ZIP and SHA-256 manifest",
+            steps: [.createCleanZip, .checksumManifest]
+        )
+
+        let result = try await IOSRecipeExecutor.run(
+            recipe: recipe,
+            inputs: [input],
+            outputDirectory: outDir
+        )
+
+        #expect(result.outputURLs.count == 2)
+        let fileNames = result.outputURLs.map(\.lastPathComponent)
+        #expect(fileNames.contains("deliverable.zip"))
+        #expect(fileNames.contains("deliverable (SHA-256).txt"))
+
+        let manifestURL = try #require(result.outputURLs.first { $0.pathExtension == "txt" })
+        let manifestText = try String(contentsOf: manifestURL, encoding: .utf8)
+        #expect(manifestText.contains("  deliverable.zip"))
+        #expect(result.log == ["Packed clean ZIP", "Wrote SHA-256 manifest for 1 file"])
+    }
+
+    @Test func nonMatchingInputsForWave16StepsThrowsNoMatchingOutputs() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let textFile = root.appending(path: "notes.txt")
+        try Data("plain text".utf8).write(to: textFile)
+        let outDir = root.appending(path: "outputs", directoryHint: .isDirectory)
+
+        let cases: [(String, WorkflowStepKind)] = [
+            ("CSV Only", .extractPDFTablesCSV),
+            ("Chapters Only", .splitPDFByChapters),
+            ("EXIF Frame Only", .addEXIFFrame),
+        ]
+
+        for (name, step) in cases {
+            let recipe = WorkflowRecipe(name: name, summary: name, steps: [step])
+            await #expect(throws: IOSRecipeExecutionError.noMatchingOutputs(name)) {
+                try await IOSRecipeExecutor.run(recipe: recipe, inputs: [textFile], outputDirectory: outDir)
+            }
+        }
+    }
+
+    @MainActor
+    @Test func pinRecipeToHomePersistsInPresetFavoritesStore() throws {
+        let suite = "IOSRecipesPinTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let recipe = try #require(
+            WorkflowRecipe.builtInRecipes.first { $0.name == "Invoice PDF → Clean CSV" }
+        )
+        let favorites = StudioPresetFavoritesStore(defaults: defaults)
+        favorites.save(recipe.asSavedPreset(isPinned: true))
+
+        let reloaded = StudioPresetFavoritesStore(defaults: defaults)
+        #expect(reloaded.pinnedPresets.contains { $0.id == recipe.homePresetID })
+
+        reloaded.togglePin(id: recipe.homePresetID)
+        let afterUnpin = StudioPresetFavoritesStore(defaults: defaults)
+        #expect(!afterUnpin.pinnedPresets.contains { $0.id == recipe.homePresetID })
+    }
 }
