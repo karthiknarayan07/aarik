@@ -71,6 +71,13 @@ final class MacShell {
             StudioDensity.save(density, in: services.defaults)
         }
     }
+    /// Selected workspace starter preset shown in the welcome setup flow.
+    var selectedWelcomePreset: ToolSetupPreset {
+        didSet {
+            guard !isSyncingWelcomePreset, selectedWelcomePreset != oldValue else { return }
+            toolAvailability.applyPreset(selectedWelcomePreset, allToolIDs: tools.map(\.id))
+        }
+    }
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
     /// Whether the ⌘K Command Palette sheet is presented in the main window.
@@ -79,6 +86,8 @@ final class MacShell {
     var isShowingRecipesStudio = false
     /// Whether the keyboard shortcuts cheat sheet (`⌘/`) is presented in the main window.
     var isShowingShortcutsSheet = false
+    /// Whether the 3-step studio welcome and setup sheet is presented in the main window.
+    var isShowingWelcomeSetup = false
     /// Whether the What’s New release highlights sheet is presented in the main window.
     var isShowingWhatsNew = false
     /// Whether the live Diagnostics Console sheet is presented in the main window.
@@ -121,6 +130,7 @@ final class MacShell {
     /// Tracks completion timestamps for queue jobs synced to `globalActivity` so restored history doesn't linger.
     @ObservationIgnored private var finishedJobTimestamps: [UUID: Date] = [:]
     @ObservationIgnored private var hasSeededGlobalActivity = false
+    @ObservationIgnored private var isSyncingWelcomePreset = false
 
     init(
         directory: URL = MacShell.supportDirectory(), defaults: UserDefaults = .standard,
@@ -148,9 +158,10 @@ final class MacShell {
         self.services = services
         self.convert = convert
         self.scene = ConvertMacScene(model: convert)
-        self.tools = ToolRegistry.tools(
+        let tools = ToolRegistry.tools(
             for: .macOS,
             from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool(), FileLabTool()])
+        self.tools = tools
         let recentOutputs = RecentOutputsStore(defaults: defaults)
         self.recentOutputs = recentOutputs
         self.pdf = PDFWorkspace(
@@ -164,8 +175,9 @@ final class MacShell {
         self.clipboardGuard = ClipboardGuard(pasteboard: SystemClipboardPasteboard(), defaults: defaults)
         self.folderWatcher = FolderWatcher(defaults: defaults)
         self.toolUsage = ToolUsageStore(defaults: defaults)
-        self.toolAvailability = ToolAvailabilityStore(
+        let toolAvailability = ToolAvailabilityStore(
             defaults: defaults, protectedToolIDs: [convert.tool.id])
+        self.toolAvailability = toolAvailability
         self.globalHotkey = GlobalHotkeyManager(defaults: defaults)
         self.launchAtLogin = LaunchAtLoginManager(defaults: defaults)
         self.permissions = PermissionsManager()
@@ -174,6 +186,8 @@ final class MacShell {
         self.globalActivity = StudioGlobalActivityModel(linkedActivityLog: services.activityLog)
         self.appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
         self.density = StudioDensity.current(in: defaults)
+        self.selectedWelcomePreset = Self.matchingWelcomePreset(
+            toolAvailability: toolAvailability, toolIDs: tools.map(\.id))
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
@@ -223,9 +237,14 @@ final class MacShell {
         permissions.refresh(watchedFolderCount: folderWatcher.rules.count)
         storageInspector.refresh()
         let isUITesting = ProcessInfo.processInfo.arguments.contains("-uiTesting")
-        if !isUITesting, highlightsTracker.shouldPresentOnLaunch(currentVersion: AppInfo.version) {
-            highlightsTracker.markSeen(version: AppInfo.version)
-            isShowingWhatsNew = true
+        if !isUITesting {
+            if StudioWelcomeState.shouldPresentOnMacLaunch(defaults: services.defaults) {
+                highlightsTracker.markSeen(version: AppInfo.version)
+                isShowingWelcomeSetup = true
+            } else if highlightsTracker.shouldPresentOnLaunch(currentVersion: AppInfo.version) {
+                highlightsTracker.markSeen(version: AppInfo.version)
+                isShowingWhatsNew = true
+            }
         }
     }
 
@@ -285,6 +304,17 @@ final class MacShell {
     func openKeyboardShortcuts() {
         showMainWindow()
         isShowingShortcutsSheet = true
+    }
+
+    func openWelcomeGuide() {
+        syncWelcomePresetFromAvailability()
+        showMainWindow()
+        isShowingWelcomeSetup = true
+    }
+
+    func finishWelcomeSetup() {
+        StudioWelcomeState.markCompleted(in: services.defaults)
+        isShowingWelcomeSetup = false
     }
 
     func openWhatsNew() {
@@ -352,10 +382,41 @@ final class MacShell {
         appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
         density = StudioDensity.current(in: defaults)
         toolAvailability.reloadFromDefaults()
+        syncWelcomePresetFromAvailability()
         globalHotkey.reloadFromDefaults()
         services.speed = services.settings.speed
         convert.applyDefaultAdvancedOptions()
         convert.applyDefaultSaveLocation()
+    }
+
+    private func syncWelcomePresetFromAvailability() {
+        let matched = Self.matchingWelcomePreset(
+            toolAvailability: toolAvailability, toolIDs: tools.map(\.id))
+        guard selectedWelcomePreset != matched else { return }
+        isSyncingWelcomePreset = true
+        selectedWelcomePreset = matched
+        isSyncingWelcomePreset = false
+    }
+
+    private static func matchingWelcomePreset(
+        toolAvailability: ToolAvailabilityStore,
+        toolIDs: [String]
+    ) -> ToolSetupPreset {
+        let allIDs = Set(toolIDs)
+        for preset in ToolSetupPreset.allCases {
+            let expectedDisabled: Set<String>
+            if let enabledIDs = preset.enabledIDs {
+                expectedDisabled = allIDs
+                    .subtracting(enabledIDs)
+                    .subtracting(toolAvailability.protectedToolIDs)
+            } else {
+                expectedDisabled = []
+            }
+            if toolAvailability.disabledToolIDs == expectedDisabled {
+                return preset
+            }
+        }
+        return .allTools
     }
 
     private func recordCompletedJobs(_ jobs: [Job]) {

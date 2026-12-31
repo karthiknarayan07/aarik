@@ -87,7 +87,7 @@ struct IOSRootView: View {
                 tabs.accessibilityIdentifier("root")
             } else {
                 // A container, so the identifier names the screen and doesn't replace its buttons' own.
-                IOSOnboardingView(requestPhotosAccess: { await shell.requestPhotosAccess() }) {
+                IOSOnboardingView(shell: shell) {
                     hasOnboarded = true
                 }
                 .accessibilityElement(children: .contain)
@@ -162,6 +162,9 @@ struct IOSRootView: View {
         .task {
             restore()
             routePending()
+        }
+        .onOpenURL { url in
+            shell.handleQuickLaunchURL(url)
         }
         .onChange(of: shell.handoff) { routePending() }
         .onChange(of: hasOnboarded) { routePending() }

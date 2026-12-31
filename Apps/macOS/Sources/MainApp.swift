@@ -105,7 +105,7 @@ private struct ToolsCommands: Commands {
     }
 }
 
-/// Help → What’s New plus links to the project's README, privacy notes, release notes and issues.
+/// Help → What’s New, Welcome Guide, plus links to the project's README, privacy notes, release notes and issues.
 private struct HelpCommands: Commands {
     let shell: MacShell
     private let links = HelpMenu.links(
@@ -116,6 +116,9 @@ private struct HelpCommands: Commands {
         CommandGroup(replacing: .help) {
             Button("What’s New…") {
                 shell.openWhatsNew()
+            }
+            Button("Welcome Guide…") {
+                shell.openWelcomeGuide()
             }
             Divider()
             if links.isEmpty {

@@ -49,6 +49,13 @@ final class IOSShell {
             StudioDensity.save(density, in: services.defaults)
         }
     }
+    /// Selected workspace starter preset shown in the welcome setup flow.
+    var selectedWelcomePreset: ToolSetupPreset {
+        didSet {
+            guard !isSyncingWelcomePreset, selectedWelcomePreset != oldValue else { return }
+            toolAvailability.applyPreset(selectedWelcomePreset, allToolIDs: scenes.map(\.id))
+        }
+    }
     /// Unified cross-tool activity model powering the floating studio pill and drawer.
     let globalActivity: StudioGlobalActivityModel
     /// Whether the iOS Settings sheet is presented.
@@ -83,6 +90,7 @@ final class IOSShell {
     @ObservationIgnored private var hasSeededRecordedJobs = false
     @ObservationIgnored private var jobFinishedDates: [UUID: Date] = [:]
     @ObservationIgnored private var hasSeededGlobalActivity = false
+    @ObservationIgnored private var isSyncingWelcomePreset = false
 
     /// Scenes currently enabled by `toolAvailability`, preserving registration order.
     var visibleScenes: [AnyIOSToolScene] {
@@ -113,8 +121,9 @@ final class IOSShell {
         self.convert = convert
         self.storageDirectory = directory
         self.toolUsage = ToolUsageStore(defaults: defaults)
-        self.toolAvailability = ToolAvailabilityStore(
+        let toolAvailability = ToolAvailabilityStore(
             defaults: defaults, protectedToolIDs: [convert.tool.id])
+        self.toolAvailability = toolAvailability
         self.highlightsTracker = ReleaseHighlightsTracker(defaults: defaults)
         self.appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
         self.density = StudioDensity.current(in: defaults)
@@ -126,6 +135,8 @@ final class IOSShell {
             from: [convert.tool, DocumentTool(), AudioTool(), MetadataTool(), CleanerTool(), FileLabTool()])
         let offered = Set(tools.map(\.id))
         self.tools = tools
+        self.selectedWelcomePreset = Self.matchingWelcomePreset(
+            toolAvailability: toolAvailability, toolIDs: tools.map(\.id))
         let pdfWorkspace = PDFWorkspace(defaults: defaults, recentOutputs: recentOutputs)
         let audioWorkspace = AudioWorkspace(assistantClient: services.assistantClient)
         let metadataWorkspace = MetadataWorkspace(
@@ -256,9 +267,40 @@ final class IOSShell {
         appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
         density = StudioDensity.current(in: defaults)
         toolAvailability.reloadFromDefaults()
+        syncWelcomePresetFromAvailability()
         services.speed = services.settings.speed
         convert.applyDefaultAdvancedOptions()
         convert.applyDefaultSaveLocation()
+    }
+
+    private func syncWelcomePresetFromAvailability() {
+        let matched = Self.matchingWelcomePreset(
+            toolAvailability: toolAvailability, toolIDs: scenes.map(\.id))
+        guard selectedWelcomePreset != matched else { return }
+        isSyncingWelcomePreset = true
+        selectedWelcomePreset = matched
+        isSyncingWelcomePreset = false
+    }
+
+    private static func matchingWelcomePreset(
+        toolAvailability: ToolAvailabilityStore,
+        toolIDs: [String]
+    ) -> ToolSetupPreset {
+        let allIDs = Set(toolIDs)
+        for preset in ToolSetupPreset.allCases {
+            let expectedDisabled: Set<String>
+            if let enabledIDs = preset.enabledIDs {
+                expectedDisabled = allIDs
+                    .subtracting(enabledIDs)
+                    .subtracting(toolAvailability.protectedToolIDs)
+            } else {
+                expectedDisabled = []
+            }
+            if toolAvailability.disabledToolIDs == expectedDisabled {
+                return preset
+            }
+        }
+        return .allTools
     }
 
     private func recordCompletedJobs(_ jobs: [Job]) {
@@ -481,6 +523,22 @@ final class IOSShell {
         handoff.stage(ToolRoute(toolID: route.toolID, page: route.page))
         toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
         return true
+    }
+
+    /// Handles a `studio-launch://` deep link from a Home Screen or Lock Screen widget.
+    func handleQuickLaunchURL(_ url: URL) {
+        guard let target = StudioQuickLaunchLink.target(from: url) else { return }
+        switch target {
+        case .continuityDrop:
+            openContinuityDrop()
+        case .recipes:
+            openRecipes()
+        case .scanDocument, .photosHygiene, .videoCrop, .pdfOCR:
+            guard scenes.contains(where: { $0.id == target.toolID }) else { return }
+            let route = ToolRoute(toolID: target.toolID, page: target.page)
+            handoff.stage(route)
+            toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
+        }
     }
 
     /// Stages security-scoped imported files off the main actor, partitions them by media kind, and routes them into

@@ -82,6 +82,15 @@ private struct MainWindowContent: View {
                 shell.isShowingShortcutsSheet = false
             }
         }
+        .sheet(isPresented: $shell.isShowingWelcomeSetup) {
+            StudioWelcomeSetupView(
+                selectedPreset: $shell.selectedWelcomePreset,
+                appearance: $shell.appearance,
+                density: $shell.density,
+                onFinish: { shell.finishWelcomeSetup() }
+            )
+            .frame(minWidth: 560, minHeight: 540)
+        }
         .sheet(isPresented: $shell.isShowingWhatsNew) {
             WhatsNewView {
                 shell.isShowingWhatsNew = false
