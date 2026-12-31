@@ -1,63 +1,170 @@
 #if os(macOS)
+    import AppCore
     import AppUI
     import Charts
     import Convert
     import SwiftUI
 
     /// The Overview's top half, drawn from cached numbers: a savings ring with one sentence about it, a row of summary
-    /// cards that each hold a small chart, and larger trend charts. System colours only (so they follow the appearance and
+    /// cards that each hold a small chart, and larger trend charts. System colours only (so they follow appearance and
     /// Increase Contrast); every chart has a spoken summary and per-mark values, and a chart without data says so.
     struct OverviewInsights: View {
         let charts: OverviewCharts
         let presetName: String
         let isRefreshing: Bool
 
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+        @State private var trendScope: TrendScope = .all
+
+        private enum TrendScope: String, CaseIterable, Identifiable {
+            case all
+            case potential
+            case history
+
+            var id: Self { self }
+
+            var title: String {
+                switch self {
+                case .all: "All"
+                case .potential: "Potential"
+                case .history: "History"
+                }
+            }
+
+            var helpText: String {
+                switch self {
+                case .all: "Show all potential and historical trend charts"
+                case .potential: "Show before-and-after and group savings charts"
+                case .history: "Show cumulative space saved and throughput charts"
+                }
+            }
+        }
+
         var body: some View {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 SavingsHero(charts: charts, presetName: presetName, isRefreshing: isRefreshing)
-                AdaptiveGrid(minimumWidth: 190, spacing: 12, isBalanced: true) {
+
+                AdaptiveGrid(minimumWidth: 190, spacing: density.gridSpacing, isBalanced: true) {
                     SummaryCard(
-                        title: "Could Free", systemImage: "arrow.down.right.circle.fill", tint: .blue,
+                        title: "Could Free",
+                        systemImage: "arrow.down.right.circle.fill",
+                        tint: .blue,
                         value: charts.couldFree > 0 ? ByteFormat.string(charts.couldFree) : "Nothing",
-                        detail: "at the \(presetName) preset"
+                        detail: "at the \(presetName) preset",
+                        helpText: "Estimated space converting your library could free at the \(presetName) preset"
                     ) {
                         MiniBars(
-                            values: charts.sizes.flatMap { [$0.now, $0.after] }.map(Double.init), tint: .blue,
+                            values: charts.sizes.flatMap { [$0.now, $0.after] }.map(Double.init),
+                            tint: .blue,
                             dimsFirst: true)
                     }
                     SummaryCard(
-                        title: "Saved So Far", systemImage: "checkmark.circle.fill", tint: .green,
+                        title: "Saved So Far",
+                        systemImage: "checkmark.circle.fill",
+                        tint: .green,
                         value: ByteFormat.string(charts.savedBytes),
-                        detail: charts.hasHistory ? "across all conversions" : "after the first conversion"
+                        detail: charts.hasHistory ? "across all conversions" : "after the first conversion",
+                        helpText: "Total disk space freed across completed conversions"
                     ) {
                         MiniArea(points: charts.savedOverTime, tint: .green)
                     }
                     SummaryCard(
-                        title: "Converted", systemImage: "film.stack.fill", tint: .orange,
+                        title: "Converted",
+                        systemImage: "film.stack.fill",
+                        tint: .orange,
                         value: charts.conversions.formatted(),
-                        detail: charts.conversions == 1 ? "video" : "videos"
+                        detail: charts.conversions == 1 ? "video" : "videos",
+                        helpText: "Total completed conversions tracked in your history"
                     ) {
                         MiniBars(
-                            values: charts.throughput.map { Double($0.videos) }, tint: .orange,
+                            values: charts.throughput.map { Double($0.videos) },
+                            tint: .orange,
                             singleCaption: "Not enough history yet")
                     }
                     SummaryCard(
-                        title: "Biggest Group", systemImage: "rectangle.stack.fill", tint: .purple,
+                        title: "Biggest Group",
+                        systemImage: "rectangle.stack.fill",
+                        tint: .purple,
                         value: charts.groups.first.map { ByteFormat.string($0.bytes) } ?? "None",
-                        detail: charts.groups.first?.title ?? "Nothing to free"
+                        detail: charts.groups.first?.title ?? "Nothing to free",
+                        helpText: "Largest single group of media by potential space savings"
                     ) {
                         MiniBars(values: charts.groups.map { Double($0.bytes) }, tint: .purple)
                     }
                 }
-                Text("Trends")
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                AdaptiveGrid(minimumWidth: 340, spacing: 16) {
-                    BeforeAfterChart(sizes: charts.sizes)
-                    GroupSavingsChart(groups: charts.groups)
-                    SavedOverTimeChart(points: charts.savedOverTime)
-                    ThroughputChart(days: charts.throughput)
+
+                trendsHeader
+
+                AdaptiveGrid(minimumWidth: 340, spacing: density.gridSpacing) {
+                    if trendScope == .all || trendScope == .potential {
+                        BeforeAfterChart(sizes: charts.sizes)
+                        GroupSavingsChart(groups: charts.groups)
+                    }
+                    if trendScope == .all || trendScope == .history {
+                        SavedOverTimeChart(points: charts.savedOverTime)
+                        ThroughputChart(days: charts.throughput)
+                    }
                 }
+                .animation(Motion.animation(.snappy(duration: 0.22), reduceMotion: reduceMotion), value: trendScope)
+            }
+        }
+
+        private var trendsHeader: some View {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "chart.xyaxis.line")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            Color.blue.opacity(reduceTransparency ? 0.22 : 0.14),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                        .accessibilityHidden(true)
+
+                    Text("Trends")
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    ForEach(TrendScope.allCases) { scope in
+                        let isSelected = trendScope == scope
+                        Button {
+                            StudioHaptics.selection()
+                            withAnimation(Motion.animation(.snappy(duration: 0.2), reduceMotion: reduceMotion)) {
+                                trendScope = scope
+                            }
+                        } label: {
+                            Text(scope.title)
+                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, density == .compact ? 4 : 5)
+                                .background {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(Color.accentColor.opacity(reduceTransparency ? 0.24 : 0.16))
+                                            .overlay {
+                                                Capsule()
+                                                    .strokeBorder(Color.accentColor.opacity(0.42), lineWidth: 1)
+                                            }
+                                    }
+                                }
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(scope.helpText)
+                        .accessibilityLabel("\(scope.title) trend charts")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(3)
+                .studioGlassSurface(cornerRadius: 999)
             }
         }
     }
@@ -69,6 +176,10 @@
         let charts: OverviewCharts
         let presetName: String
         let isRefreshing: Bool
+
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
         private struct Slice: Identifiable {
             let name: String
@@ -86,6 +197,10 @@
 
         private var percent: String { charts.freeFraction.formatted(.percent.precision(.fractionLength(0))) }
 
+        private var ringDiameter: CGFloat {
+            density == .compact ? 118 : 136
+        }
+
         /// The headline, in words, for what the ring shows.
         private var insight: String {
             guard charts.totalBytes > 0 else { return "Add videos to see what converting them could free." }
@@ -95,75 +210,139 @@
         }
 
         var body: some View {
-            GroupBox {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 24) {
-                        ring; words
-                    }
-                    VStack(alignment: .leading, spacing: 16) {
-                        ring; words
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: density == .compact ? 18 : 26) {
+                    ring
+                    words
                 }
-                .padding(8)
+                VStack(alignment: .leading, spacing: density.gridSpacing) {
+                    ring
+                    words
+                }
             }
+            .padding(density.cardPadding + 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: charts.couldFree > 0 ? .blue : nil
+            )
+            .shadow(color: .black.opacity(reduceTransparency ? 0.04 : 0.08), radius: 12, y: 4)
+            .animation(
+                Motion.animation(.smooth(duration: 0.28), reduceMotion: reduceMotion),
+                value: charts.couldFree)
         }
 
         private var words: some View {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
+                HStack(spacing: 8) {
+                    Label(presetName, systemImage: "dial.medium.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(
+                            Color.blue.opacity(reduceTransparency ? 0.22 : 0.14),
+                            in: Capsule()
+                        )
+                        .overlay {
+                            Capsule().strokeBorder(Color.blue.opacity(0.28), lineWidth: 1)
+                        }
+                        .help("Estimates are calculated using the \(presetName) preset")
+
+                    refreshBadge
+                }
+
                 Text(insight)
-                    .font(.title2.weight(.semibold))
+                    .font(density == .compact ? .title3.weight(.semibold) : .title2.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
+
                 if charts.couldFree > 0 {
                     Text(
                         "\(ByteFormat.string(charts.totalBytes)) now, about "
                             + "\(ByteFormat.string(max(0, charts.totalBytes - charts.couldFree))) after at the "
                             + "\(presetName) preset."
                     )
+                    .font(.callout)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
                 }
+
                 Text("Nothing changes until you add videos to the queue.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    if isRefreshing {
-                        ProgressView().controlSize(.small)
-                        Text("Updating…")
-                    } else {
-                        Text("Updated \(charts.updatedAt.formatted(.relative(presentation: .named)))")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
 
+        private var refreshBadge: some View {
+            HStack(spacing: 5) {
+                if isRefreshing {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Updating…")
+                } else {
+                    Image(systemName: "clock")
+                        .font(.caption2)
+                        .accessibilityHidden(true)
+                    Text("Updated \(charts.updatedAt.formatted(.relative(presentation: .named)))")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                Color.primary.opacity(reduceTransparency ? 0.10 : 0.06),
+                in: Capsule()
+            )
+            .help(
+                isRefreshing
+                    ? "Recalculating library savings estimates"
+                    : "Last refreshed \(charts.updatedAt.formatted(date: .abbreviated, time: .shortened))"
+            )
+            .accessibilityElement(children: .combine)
+        }
+
         private var ring: some View {
-            Chart {
+            let trackColor =
+                reduceTransparency
+                ? Color(nsColor: .tertiaryLabelColor).opacity(0.45)
+                : Color(nsColor: .quaternaryLabelColor)
+            return Chart {
                 if slices.isEmpty {
-                    SectorMark(angle: .value("Empty", 1), innerRadius: .ratio(0.72))
-                        .foregroundStyle(Color(nsColor: .quaternaryLabelColor))
+                    SectorMark(angle: .value("Empty", 1), innerRadius: .ratio(0.74))
+                        .foregroundStyle(trackColor)
                 } else {
                     ForEach(slices) { slice in
-                        SectorMark(angle: .value("Size", slice.bytes), innerRadius: .ratio(0.72), angularInset: 1.5)
-                            .cornerRadius(5)
-                            .foregroundStyle(by: .value("Part", slice.name))
+                        SectorMark(
+                            angle: .value("Size", slice.bytes),
+                            innerRadius: .ratio(0.74),
+                            angularInset: 1.5
+                        )
+                        .cornerRadius(5)
+                        .foregroundStyle(by: .value("Part", slice.name))
                     }
                 }
             }
-            .chartForegroundStyleScale(["Could free": Color.blue, "Stays": Color(nsColor: .quaternaryLabelColor)])
+            .chartForegroundStyleScale(["Could free": Color.blue, "Stays": trackColor])
             .chartLegend(.hidden)
             .chartBackground { _ in
-                VStack(spacing: 0) {
+                VStack(spacing: 1) {
                     Text(charts.couldFree > 0 ? percent : "—")
-                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .font(.system(density == .compact ? .title2 : .title, design: .rounded, weight: .semibold))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                     Text("smaller")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 132, height: 132)
+            .frame(width: ringDiameter, height: ringDiameter)
+            .help(
+                charts.couldFree > 0
+                    ? "Converting could free about \(ByteFormat.string(charts.couldFree)) (\(percent))"
+                    : "No convertible savings detected yet"
+            )
             .accessibilityLabel("Share of your videos that could be freed")
             .accessibilityValue(
                 charts.couldFree > 0 ? "\(percent), about \(ByteFormat.string(charts.couldFree))" : "None")
@@ -172,34 +351,69 @@
 
     // MARK: - Summary cards
 
-    /// One pinned figure with a small chart under it.
+    /// One pinned figure with a tonal icon badge and a small chart under it.
     private struct SummaryCard<Sparkline: View>: View {
         let title: String
         let systemImage: String
         let tint: Color
         let value: String
         let detail: String
+        var helpText: String? = nil
         @ViewBuilder let sparkline: Sparkline
 
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+        private var badgeSize: CGFloat {
+            density == .compact ? 22 : 26
+        }
+
         var body: some View {
-            GroupBox {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(title, systemImage: systemImage)
+            VStack(alignment: .leading, spacing: density == .compact ? 6 : 8) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: density == .compact ? 6 : 7, style: .continuous)
+                            .fill(tint.opacity(reduceTransparency ? 0.24 : 0.14))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: density == .compact ? 6 : 7, style: .continuous)
+                                    .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+                            }
+                        Image(systemName: systemImage)
+                            .font(.system(size: density == .compact ? 11 : 13, weight: .semibold))
+                            .foregroundStyle(tint)
+                    }
+                    .frame(width: badgeSize, height: badgeSize)
+                    .accessibilityHidden(true)
+
+                    Text(title)
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(tint)
-                    Text(value)
-                        .font(.title2.weight(.semibold))
-                        .monospacedDigit()
-                    Text(detail)
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    sparkline
-                        .frame(height: 36)
-                        .accessibilityHidden(true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(value)
+                    .font(.system(density == .compact ? .title3 : .title2, design: .rounded, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                sparkline
+                    .frame(height: density == .compact ? 30 : 36)
+                    .accessibilityHidden(true)
             }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
+            .animation(Motion.animation(.smooth(duration: 0.22), reduceMotion: reduceMotion), value: value)
+            .help(helpText ?? "\(title): \(value), \(detail)")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
             .accessibilityValue("\(value), \(detail)")

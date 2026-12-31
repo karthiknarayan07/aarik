@@ -8,11 +8,14 @@
     import PhotosLibrary
     import SwiftUI
 
-    /// Home on the Mac: the app-level savings summary. How much space the videos take and what converting them could free, where to start, and what has
-    /// been saved so far. A vertical stack of titled groups, so another group (suggestions, for instance) can be added
-    /// without changing the rest.
+    /// Home on the Mac: the app-level savings summary. How much space the videos take and what converting them could
+    /// free, where to start, and what has been saved so far. A vertical stack of titled groups, so another group
+    /// (suggestions, for instance) can be added without changing the rest.
     struct OverviewView: View {
         @Bindable var model: ConvertModel
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
         @State private var summary: OverviewSummary?
         /// The numbers of this session's own read, drawn even if the stored cache is slow or its refresh is cancelled.
         @State private var liveSnapshot: SavingsSnapshot?
@@ -58,11 +61,11 @@
                     {
                         OverviewEmptyState(model: model)
                     } else {
-                        ProgressView()
+                        loadingPill(title: "Checking your library…")
                     }
                 } else if summary != nil || cache.snapshot != nil || liveSnapshot != nil {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: density.sectionSpacing) {
                             // The cached numbers draw at once; the live groups below follow when they are read.
                             if let snapshot = cache.snapshot ?? liveSnapshot {
                                 OverviewInsights(
@@ -73,18 +76,23 @@
                                 SmartPicksGroup(model: model)
                                 SourcesGroup(model: model, summary: summary)
                             } else {
-                                ProgressView("Reading your videos…")
-                                    .frame(maxWidth: .infinity)
+                                readingVideosBanner
                             }
                         }
-                        .frame(maxWidth: 900, alignment: .leading)
-                        .scenePadding()
+                        .frame(maxWidth: 960, alignment: .leading)
+                        .padding(density.cardPadding + 4)
                         .frame(maxWidth: .infinity)
+                        .animation(
+                            Motion.animation(.smooth(duration: 0.25), reduceMotion: reduceMotion),
+                            value: summary != nil)
                     }
                 } else {
-                    ProgressView()
+                    loadingPill(title: "Loading overview…")
                 }
             }
+            .animation(
+                Motion.animation(.smooth(duration: 0.22), reduceMotion: reduceMotion),
+                value: liveSnapshot != nil || cache.snapshot != nil)
             // Reads the list of videos when access is already allowed; never shows the access prompt.
             .task { await model.photos.start() }
             .task { await cache.load() }
@@ -98,6 +106,39 @@
             }
             .task(id: RefreshKey(inputs: inputs, tick: refreshTick)) { await refresh() }
             .task(id: picksTrigger) { await model.assistant.smartPicks.generateIfNeeded() }
+        }
+
+        private func loadingPill(title: String) -> some View {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(title)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, density.cardPadding + 2)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            .shadow(color: .black.opacity(reduceTransparency ? 0.04 : 0.08), radius: 10, y: 3)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(title)
+        }
+
+        private var readingVideosBanner: some View {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Reading your videos…")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            .help("Scanning your library to prepare smart picks and source totals")
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Reading your videos")
         }
 
         private var cache: SavingsStatsCache { model.services.savingsStats }

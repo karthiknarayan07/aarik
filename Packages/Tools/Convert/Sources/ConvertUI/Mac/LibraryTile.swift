@@ -1,11 +1,17 @@
-import Convert
+import AppCore
 import AppServices
 import AppUI
+import Convert
 import CoreGraphics
 import LocalLibrary
+import MediaEngine
 import SwiftUI
 
-/// A grid tile for a library item: loads its thumbnail and speaks as one element.
+#if os(macOS)
+    import AppKit
+#endif
+
+/// A grid tile for a library item: loads its thumbnail, displays sharp studio badges, and speaks as one element.
 struct LibraryTile: View {
     let item: VideoItem
     let state: MediaTileState
@@ -14,7 +20,15 @@ struct LibraryTile: View {
     var presetOverride: String?
     /// "−58%": what converting would save, from `LibraryInsight.savingsBadge`.
     var savingsBadge: String?
+
+    @Environment(\.studioDensity) private var density
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ScaledMetric(relativeTo: .body) private var inset: CGFloat = 3.5
+    @ScaledMetric(relativeTo: .body) private var focusWidth: CGFloat = 2
     @State private var image: CGImage?
+    @State private var isHovered = false
 
     /// The poster to draw now: the one loaded for this tile, else one already in memory (a tile that scrolls back in
     /// has lost its state but not its poster, so it never flashes the placeholder).
@@ -25,6 +39,10 @@ struct LibraryTile: View {
     /// The longer side asked of a poster: about 3x a phone's tile, 2x a Mac's.
     static let posterPixels = ThumbnailSource.posterPixels
 
+    private var tileCornerRadius: CGFloat {
+        density == .compact ? 8 : AppDesignTokens.tileCornerRadius
+    }
+
     /// What loads a tile's poster again: the source and the edit state, not the size or name (those arrive later for
     /// Photos items and must not restart a poster that is half way in).
     private struct PosterKey: Hashable {
@@ -33,32 +51,218 @@ struct LibraryTile: View {
         let isAvailable: Bool
     }
 
-    var body: some View {
-        MediaTile(
-            image: shownImage, badges: MediaBadge.ordered(item.badges).map(\.tileLabel),
-            sizeLabel: item.isSizePending ? "–" : ByteFormat.string(item.byteSize), isAvailable: item.isAvailable,
-            state: state, note: presetOverride, savingsBadge: savingsBadge
-        )
-        // A re-read in place (same path, new file), a move or an edit loads the new poster. The blurry first image
-        // is shown at once and replaced by the sharp one.
-        .task(id: PosterKey(source: item.source, modified: item.modifiedDate, isAvailable: item.isAvailable)) {
-            guard item.isAvailable else { return }
-            if let cached = thumbnails.cachedImage(for: item, maxPixel: Self.posterPixels) {
-                image = cached
-                return
-            }
-            for await next in thumbnails.images(for: item, maxPixel: Self.posterPixels) { image = next }
+    private var topBadges: [String] {
+        var labels = MediaBadge.ordered(item.badges).map(\.tileLabel)
+        if labels.count < MediaTile.maxBadges,
+            let resolution = ItemDescription.shortResolution(item),
+            !labels.contains(resolution),
+            !(resolution.hasPrefix("4K") && labels.contains("4K"))
+        {
+            labels.append(resolution)
         }
-        .onAppear { if let id = item.photosIdentifier { thumbnails.prefetcher.tileAppeared(id: id) } }
-        .onDisappear { if let id = item.photosIdentifier { thumbnails.prefetcher.tileDisappeared(id: id) } }
-        .help(item.name)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            [
-                ItemDescription.accessibilityLabel(for: item), presetOverride.map { "\($0) preset" },
-                savingsBadge.map { "could save \($0.dropFirst())" },
-            ]
-            .compactMap { $0 }.joined(separator: ", "))
+        if labels.count < MediaTile.maxBadges,
+            let format = ItemDescription.formatLabel(item),
+            !labels.contains(format)
+        {
+            labels.append(format)
+        }
+        return Array(labels.prefix(MediaTile.maxBadges))
+    }
+
+    private var sizeLabel: String {
+        item.isSizePending ? "–" : ByteFormat.string(item.byteSize)
+    }
+
+    private var tileHelpText: String {
+        [
+            item.name,
+            ItemDescription.resolution(item),
+            ItemDescription.formatLabel(item),
+            item.isSizePending ? nil : ByteFormat.string(item.byteSize),
+        ]
+        .compactMap { $0 }
+        .joined(separator: " · ")
+    }
+
+    private var selectionColor: Color {
+        #if os(macOS)
+            Color(
+                nsColor: state.isEmphasized
+                    ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor)
+        #else
+            Color.accentColor.opacity(state.isEmphasized ? 1 : 0.5)
+        #endif
+    }
+
+    private static var focusRingColor: Color {
+        #if os(macOS)
+            Color(nsColor: .keyboardFocusIndicatorColor)
+        #else
+            Color.accentColor
+        #endif
+    }
+
+    private var plateOpacity: Double {
+        if contrast == .increased || reduceTransparency { return 0.84 }
+        return 0.60
+    }
+
+    var body: some View {
+        let tileShape = RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
+        let ringShape = RoundedRectangle(cornerRadius: tileCornerRadius + inset, style: .continuous)
+
+        Rectangle()
+            .fill(.quaternary)
+            // Opaque underneath, so the selection colour doesn't tint a poster that hasn't loaded.
+            .background(.background)
+            .aspectRatio(4 / 3, contentMode: .fit)
+            .overlay { poster }
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [.clear, .black.opacity(reduceTransparency ? 0.56 : 0.40)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .top) {
+                HStack(alignment: .top, spacing: 4) {
+                    badgeRow
+                    Spacer(minLength: 4)
+                    trailingTopBadge
+                }
+                .padding(6)
+            }
+            .overlay(alignment: .bottom) {
+                HStack(alignment: .bottom, spacing: 4) {
+                    if let presetOverride {
+                        capsuleTag(presetOverride, tint: .accentColor)
+                    } else if let duration = ItemDescription.duration(item) {
+                        capsuleTag(duration)
+                    }
+                    Spacer(minLength: 4)
+                    capsuleTag(sizeLabel, weight: .semibold)
+                }
+                .padding(6)
+            }
+            .clipShape(tileShape)
+            .overlay {
+                tileShape.strokeBorder(
+                    isHovered && !state.isSelected
+                        ? Color.primary.opacity(reduceTransparency ? 0.34 : 0.24)
+                        : Color.primary.opacity(AppDesignTokens.hairlineOpacity),
+                    lineWidth: isHovered && !state.isSelected ? 1.25 : 0.75
+                )
+            }
+            .opacity(item.isAvailable ? 1 : 0.42)
+            .background {
+                if state.isSelected {
+                    ringShape
+                        .fill(selectionColor.opacity(reduceTransparency ? 0.28 : 0.16))
+                        .padding(-inset)
+                }
+            }
+            .overlay {
+                if state.isSelected {
+                    ringShape
+                        .strokeBorder(selectionColor, lineWidth: 2.5)
+                        .padding(-inset)
+                } else if state.isFocused {
+                    ringShape
+                        .strokeBorder(Self.focusRingColor, lineWidth: focusWidth)
+                        .padding(-inset)
+                }
+            }
+            .scaleEffect(isHovered && !reduceMotion && item.isAvailable ? 1.015 : 1.0)
+            .animation(Motion.animation(.snappy(duration: 0.18), reduceMotion: reduceMotion), value: isHovered)
+            .animation(Motion.animation(.snappy(duration: 0.18), reduceMotion: reduceMotion), value: state.isSelected)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            // A re-read in place (same path, new file), a move or an edit loads the new poster. The blurry first image
+            // is shown at once and replaced by the sharp one.
+            .task(id: PosterKey(source: item.source, modified: item.modifiedDate, isAvailable: item.isAvailable)) {
+                guard item.isAvailable else { return }
+                if let cached = thumbnails.cachedImage(for: item, maxPixel: Self.posterPixels) {
+                    image = cached
+                    return
+                }
+                for await next in thumbnails.images(for: item, maxPixel: Self.posterPixels) { image = next }
+            }
+            .onAppear { if let id = item.photosIdentifier { thumbnails.prefetcher.tileAppeared(id: id) } }
+            .onDisappear { if let id = item.photosIdentifier { thumbnails.prefetcher.tileDisappeared(id: id) } }
+            .help(tileHelpText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                [
+                    ItemDescription.accessibilityLabel(for: item),
+                    presetOverride.map { "\($0) preset" },
+                    savingsBadge.map { "could save \($0.dropFirst())" },
+                ]
+                .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    @ViewBuilder private var poster: some View {
+        if let image {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .scaledToFill()
+        } else {
+            Image(systemName: item.isImage ? "photo" : "film")
+                .font(.title)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var badgeRow: some View {
+        HStack(spacing: 3) {
+            ForEach(topBadges, id: \.self) { badge in
+                capsuleTag(badge, weight: .semibold)
+            }
+        }
+    }
+
+    @ViewBuilder private var trailingTopBadge: some View {
+        if item.isAvailable, let savingsBadge {
+            Text(savingsBadge)
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.green.gradient, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+                }
+                .help("Converting could make this item \(savingsBadge.dropFirst()) smaller")
+                .accessibilityHidden(true)
+        } else if !item.isAvailable {
+            Image(systemName: "exclamationmark.circle.fill")
+                .symbolRenderingMode(.multicolor)
+                .font(.title3)
+                .help("The file is missing or its drive isn't connected")
+        }
+    }
+
+    private func capsuleTag(_ text: String, tint: Color? = nil, weight: Font.Weight = .medium) -> some View {
+        Text(text)
+            .font(.caption2.weight(weight))
+            .monospacedDigit()
+            .lineLimit(1)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background {
+                if let tint {
+                    Capsule().fill(tint.opacity(reduceTransparency ? 0.92 : 0.78))
+                } else {
+                    Capsule().fill(.black.opacity(plateOpacity))
+                }
+            }
+            .overlay {
+                Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
+            }
     }
 }
 
@@ -81,6 +285,30 @@ enum ItemDescription {
         let width = Int(item.pixelSize.width)
         let height = Int(item.pixelSize.height)
         return width > 0 && height > 0 ? "\(width)×\(height)" : nil
+    }
+
+    /// Compact resolution label for tiles and summary pills ("4K60", "1080p", "12 MP").
+    static func shortResolution(_ item: VideoItem) -> String? {
+        if item.isImage {
+            guard item.pixelSize.width > 0, item.pixelSize.height > 0 else { return nil }
+            let mp = item.megapixels
+            return mp >= 1
+                ? "\(mp.formatted(.number.precision(.fractionLength(0...1)))) MP"
+                : resolution(item)
+        }
+        let quality = QualityBucket(item: item)
+        guard quality != .unknown, quality != .other else { return nil }
+        return quality.title
+    }
+
+    /// Short codec or image format label ("HEVC", "H.264", "ProRes", "HEIC", "PNG") without touching disk.
+    static func formatLabel(_ item: VideoItem) -> String? {
+        if item.isImage {
+            let format = ImageOutputFormat.keepOriginal.resolvedFormat(sourceUTI: item.imageSourceUTI)
+            return format.title
+        }
+        guard let family = CodecFamily.known(for: item), family != .other else { return nil }
+        return family.title
     }
 
     static func frameRate(_ item: VideoItem) -> String? {
@@ -106,7 +334,10 @@ enum ItemDescription {
     }
 
     static func accessibilityLabel(for item: VideoItem) -> String {
-        var parts = [item.name, ByteFormat.string(item.byteSize)]
+        var parts = [item.name]
+        if let res = resolution(item) { parts.append(res) }
+        if let format = formatLabel(item) { parts.append(format) }
+        parts.append(item.isSizePending ? "size pending" : ByteFormat.string(item.byteSize))
         parts += MediaBadge.ordered(item.badges).map(\.displayName)
         parts += [date(item), duration(item)].compactMap { $0 }
         if !item.isAvailable { parts.append("missing") }

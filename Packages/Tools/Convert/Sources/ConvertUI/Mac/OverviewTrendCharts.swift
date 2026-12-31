@@ -1,33 +1,101 @@
 #if os(macOS)
+    import AppCore
     import AppUI
     import Charts
     import Convert
     import SwiftUI
 
-    /// A titled box for one chart, with a note in place of the chart when there is nothing to draw.
+    /// A titled Liquid Glass card for one chart, with a note in place of the chart when there is nothing to draw.
     struct ChartBox<Content: View>: View {
         let title: String
         let subtitle: String
+        let systemImage: String?
+        let tint: Color
         let isEmpty: Bool
         let emptyText: String
         /// With exactly one data point a trend can't be drawn; this says the value instead (value, then a caption).
-        var single: (value: String, caption: String)?
-        @ViewBuilder let content: Content
+        let single: (value: String, caption: String)?
+        private let content: Content
+
+        @Environment(\.studioDensity) private var density
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+        init(
+            title: String,
+            subtitle: String,
+            systemImage: String? = nil,
+            tint: Color = .blue,
+            isEmpty: Bool,
+            emptyText: String,
+            single: (value: String, caption: String)? = nil,
+            @ViewBuilder content: () -> Content
+        ) {
+            self.title = title
+            self.subtitle = subtitle
+            self.systemImage = systemImage
+            self.tint = tint
+            self.isEmpty = isEmpty
+            self.emptyText = emptyText
+            self.single = single
+            self.content = content()
+        }
+
+        private var chartHeight: CGFloat {
+            density == .compact ? 172 : 196
+        }
 
         var body: some View {
-            GroupBox {
+            VStack(alignment: .leading, spacing: density == .compact ? 10 : 12) {
+                HStack(spacing: 8) {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(tint)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                tint.opacity(reduceTransparency ? 0.24 : 0.14),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+                            }
+                            .accessibilityHidden(true)
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Group {
                     if isEmpty {
-                        Text(emptyText)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity, minHeight: Self.height)
+                        VStack(spacing: 6) {
+                            if let systemImage {
+                                Image(systemName: systemImage)
+                                    .font(.title3)
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(emptyText)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: chartHeight)
+                        .accessibilityElement(children: .combine)
                     } else if let single {
                         VStack(spacing: 4) {
                             Text(single.value)
                                 .font(.system(.title, design: .rounded, weight: .semibold))
                                 .monospacedDigit()
+                                .contentTransition(.numericText())
                             Text(single.caption)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -36,25 +104,19 @@
                                 .foregroundStyle(.tertiary)
                         }
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: Self.height)
+                        .frame(maxWidth: .infinity, minHeight: chartHeight)
                         .accessibilityElement(children: .combine)
                     } else {
-                        content.frame(height: Self.height)
+                        content.frame(height: chartHeight)
                     }
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            .animation(Motion.animation(.smooth(duration: 0.25), reduceMotion: reduceMotion), value: isEmpty)
+            .help("\(title): \(subtitle)")
         }
-
-        private static var height: CGFloat { 190 }
     }
 
     struct BeforeAfterChart: View {
@@ -78,7 +140,11 @@
 
         var body: some View {
             ChartBox(
-                title: "Before and After", subtitle: "Size now and after converting", isEmpty: sizes.isEmpty,
+                title: "Before and After",
+                subtitle: "Size now and after converting",
+                systemImage: "arrow.left.arrow.right.circle.fill",
+                tint: .indigo,
+                isEmpty: sizes.isEmpty,
                 emptyText: "Add videos or allow access to Photos to compare sizes."
             ) {
                 Chart(bars) { bar in
@@ -120,7 +186,11 @@
 
         var body: some View {
             ChartBox(
-                title: "Savings by Group", subtitle: "What each group could free", isEmpty: groups.isEmpty,
+                title: "Savings by Group",
+                subtitle: "What each group could free",
+                systemImage: "rectangle.stack.fill",
+                tint: .blue,
+                isEmpty: groups.isEmpty,
                 emptyText: "Nothing here would get meaningfully smaller at this preset."
             ) {
                 Chart(groups) { group in
@@ -154,8 +224,12 @@
 
         var body: some View {
             ChartBox(
-                title: "Space Saved Over Time", subtitle: "Total by the day videos were added",
-                isEmpty: points.isEmpty, emptyText: "Appears after the first conversion finishes.",
+                title: "Space Saved Over Time",
+                subtitle: "Total by the day videos were added",
+                systemImage: "chart.line.uptrend.xyaxis",
+                tint: .green,
+                isEmpty: points.isEmpty,
+                emptyText: "Appears after the first conversion finishes.",
                 single: points.count == 1
                     ? (
                         ByteFormat.string(points[0].cumulativeBytes),
@@ -188,7 +262,11 @@
 
         var body: some View {
             ChartBox(
-                title: "Queue Throughput", subtitle: "Videos converted by day", isEmpty: days.isEmpty,
+                title: "Queue Throughput",
+                subtitle: "Videos converted by day",
+                systemImage: "film.stack.fill",
+                tint: .orange,
+                isEmpty: days.isEmpty,
                 emptyText: "Appears after the first conversion finishes.",
                 single: days.count == 1
                     ? (
@@ -210,6 +288,7 @@
                             AxisGridLine()
                             AxisValueLabel(horizontalSpacing: 10) {
                                 Text(Int(count), format: .number)
+                                    .monospacedDigit()
                             }
                         }
                     }
@@ -231,6 +310,7 @@
                 if let raw = value.as(Double.self) {
                     let bytes = Int64(raw.rounded())
                     Text(bytes == 0 ? "0" : ByteFormat.string(bytes))
+                        .monospacedDigit()
                 }
             }
         }
