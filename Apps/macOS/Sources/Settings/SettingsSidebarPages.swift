@@ -696,6 +696,11 @@ struct BackupAndAdvancedPage: View {
                 }
 
                 HStack(spacing: 8) {
+                    Button("Open Console…") {
+                        shell.openDiagnostics()
+                    }
+                    .controlSize(.small)
+
                     Button("Copy Redacted Report") {
                         copyDiagnosticsReport()
                     }

@@ -67,6 +67,8 @@ final class MacShell {
     var isShowingShortcutsSheet = false
     /// Whether the What’s New release highlights sheet is presented in the main window.
     var isShowingWhatsNew = false
+    /// Whether the live Diagnostics Console sheet is presented in the main window.
+    var isShowingDiagnostics = false
     /// Whether the floating always-on-top drop shelf is currently visible.
     var isDropShelfVisible = false
     /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
@@ -266,6 +268,11 @@ final class MacShell {
         highlightsTracker.markSeen(version: AppInfo.version)
         showMainWindow()
         isShowingWhatsNew = true
+    }
+
+    func openDiagnostics() {
+        showMainWindow()
+        isShowingDiagnostics = true
     }
 
     /// Builds a privacy-redacted offline diagnostics report for copying or saving in Settings.

@@ -86,6 +86,24 @@ private struct MainWindowContent: View {
                 shell.isShowingWhatsNew = false
             }
         }
+        .sheet(isPresented: $shell.isShowingDiagnostics) {
+            DiagnosticsConsoleView(
+                errorLog: shell.services.errorLog,
+                activityLog: shell.services.activityLog,
+                buildReport: { redact in
+                    await shell.buildDiagnosticsReport(redactUserPaths: redact)
+                }
+            ) {
+                shell.isShowingDiagnostics = false
+            }
+            .frame(minWidth: 560, minHeight: 460)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            ActivityBannerPill(entry: shell.services.activityLog.activeBannerEntry) {
+                shell.openDiagnostics()
+            }
+            .padding(16)
+        }
     }
 }
 
