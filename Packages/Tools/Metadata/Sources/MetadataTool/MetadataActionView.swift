@@ -73,7 +73,7 @@ private struct MetadataActionContent: View {
         #if os(iOS)
             .navigationTitle(model.action.title)
         #endif
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isImporting,
             allowedContentTypes: MetadataAction.allowedContentTypes,
             allowsMultipleSelection: model.action != .inspect
@@ -82,21 +82,19 @@ private struct MetadataActionContent: View {
                 model.addFiles(urls)
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isImportingSecondCompare,
-            allowedContentTypes: MetadataAction.allowedContentTypes,
-            allowsMultipleSelection: false
+            allowedContentTypes: MetadataAction.allowedContentTypes
         ) { result in
-            if case .success(let urls) = result, let first = urls.first {
-                model.setSecondComparisonFile(first)
+            if case .success(let url) = result {
+                model.setSecondComparisonFile(url)
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isExportingFolder,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
+            allowedContentTypes: [.folder]
         ) { result in
-            if case .success(let folders) = result, let folder = folders.first {
+            if case .success(let folder) = result {
                 copyExportFiles(to: folder)
             }
         }

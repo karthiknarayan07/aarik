@@ -98,7 +98,7 @@ private struct FileLabActionContent: View {
         } isTargeted: { targeted in
             isTargeted = targeted
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isImporting,
             allowedContentTypes: model.action == .qrStudio ? [.image] : [.item, .folder],
             allowsMultipleSelection: model.action == .archive
@@ -107,21 +107,19 @@ private struct FileLabActionContent: View {
                 model.addFiles(urls)
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isPickingVault,
-            allowedContentTypes: [.data, .item],
-            allowsMultipleSelection: false
+            allowedContentTypes: [.data, .item]
         ) { result in
-            if case .success(let urls) = result, let first = urls.first {
-                model.decryptVaultURL = first
+            if case .success(let url) = result {
+                model.decryptVaultURL = url
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isPickingDecryptFolder,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
+            allowedContentTypes: [.folder]
         ) { result in
-            if case .success(let urls) = result, let folder = urls.first {
+            if case .success(let folder) = result {
                 model.decryptVault(to: folder)
             }
         }

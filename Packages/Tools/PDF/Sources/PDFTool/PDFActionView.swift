@@ -69,7 +69,7 @@ struct PDFActionContent: View {
             .navigationSubtitle(actionSubtitle)
         #endif
         .toolbar { toolbar }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isImporting,
             allowedContentTypes: allowedImportTypes,
             allowsMultipleSelection: model.action.takesSeveralFiles
@@ -79,14 +79,11 @@ struct PDFActionContent: View {
             case .failure(let failure): model.error = failure.localizedDescription
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isExportingFolder,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
+            allowedContentTypes: [.folder]
         ) { result in
-            if case .success(let folders) = result, let folder = folders.first,
-                let files = model.result?.allURLs
-            {
+            if case .success(let folder) = result, let files = model.result?.allURLs {
                 copyBatchFiles(files, to: folder)
             }
         }
@@ -375,7 +372,8 @@ struct PDFActionContent: View {
                 Text("Text Recognition")
             } footer: {
                 Text(
-                    "Recognizes text on your device with Apple Vision and adds a selectable, searchable text layer without altering page visuals."
+                    "Recognizes text on your device with Apple Vision and adds a selectable, searchable text layer "
+                        + "without altering page visuals."
                 )
             }
             Section { PDFAboutNote(model: model) }.listRowBackground(Color.clear)
@@ -693,7 +691,8 @@ struct PDFActionContent: View {
             }
             Section {
                 Text(
-                    "Pages with matches are rendered flat with opaque black boxes and verified to guarantee hidden text cannot be selected or copied."
+                    "Pages with matches are rendered flat with opaque black boxes and verified to guarantee hidden "
+                        + "text cannot be selected or copied."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -326,7 +326,7 @@ public struct BatchImageResizerActionView: View {
         } isTargeted: { targeted in
             isDropTargeted = targeted
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isPickingImages,
             allowedContentTypes: [.image],
             allowsMultipleSelection: true
@@ -336,12 +336,11 @@ public struct BatchImageResizerActionView: View {
             }
         }
         #if os(macOS)
-            .fileImporter(
+            .studioFileImporter(
                 isPresented: $isPickingOutputFolder,
-                allowedContentTypes: [.folder],
-                allowsMultipleSelection: false
+                allowedContentTypes: [.folder]
             ) { result in
-                if case .success(let urls) = result, let folder = urls.first {
+                if case .success(let folder) = result {
                     model.exportBatch(to: folder)
                 }
             }

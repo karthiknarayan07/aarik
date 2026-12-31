@@ -467,21 +467,19 @@ public struct ImageStudioActionView: View {
         } isTargeted: { targeted in
             isDropTargeted = targeted
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isPickingImage,
-            allowedContentTypes: [.image],
-            allowsMultipleSelection: false
+            allowedContentTypes: [.image]
         ) { result in
-            if case .success(let urls) = result, let first = urls.first {
-                model.loadImage(from: first)
+            if case .success(let url) = result {
+                model.loadImage(from: url)
             }
         }
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isPickingSaveFolder,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
+            allowedContentTypes: [.folder]
         ) { result in
-            if case .success(let urls) = result, let folder = urls.first {
+            if case .success(let folder) = result {
                 model.savePNG(to: folder)
             }
         }
