@@ -368,11 +368,15 @@ public final class ColorPaletteAndSlicerModel {
 
 public struct ColorPaletteAndSlicerView: View {
     @Bindable private var model: ColorPaletteAndSlicerModel
-    @State private var isPickingImage = false
-    @State private var isDropTargeted = false
+    @Environment(\.studioDensity) private var density
+    @State private var isImportingImage = false
+    @State private var isTargeted = false
     @State private var copiedKey: String?
     #if os(macOS)
         @State private var isPickingOutputFolder = false
+        @State private var isInspectorPresented = true
+    #else
+        @State private var isInspectorPresented = false
     #endif
 
     public init(model: ColorPaletteAndSlicerModel) {
@@ -380,62 +384,44 @@ public struct ColorPaletteAndSlicerView: View {
     }
 
     public var body: some View {
-        Form {
-            sourceImageSection
-            modePickerSection
-            switch model.selectedTab {
-            case .paletteContrast:
-                paletteSection
-                contrastSection
-            case .assetSlicer:
-                slicerPresetSection
-                slicerPreviewSection
-                slicerActionSection
-                if let result = model.sliceResult, !model.isWorking {
-                    slicerCompletionSection(result)
-                }
-            }
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "xmark.octagon.fill")
-                        .foregroundStyle(.red)
+        Group {
+            if model.sourceURL == nil {
+                emptyDropStage
+            } else {
+                StudioCanvasInspectorLayout(
+                    inspectorTitle: "Tokens & Slicer",
+                    isInspectorPresented: $isInspectorPresented
+                ) {
+                    canvasWorkspace
+                } inspector: {
+                    inspectorForm
                 }
             }
         }
-        .formStyle(.grouped)
         .tint(ColorPaletteAndSlicerModel.tintColor)
         .safeAreaBar(edge: .bottom) {
             if model.isWorking {
-                HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text(model.statusText ?? "Working…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel", role: .cancel) { model.cancelWork() }
-                        .keyboardShortcut(.cancelAction)
+                workingProgressBar
+            }
+        }
+        #if os(macOS)
+            .toolbar {
+                if model.sourceURL != nil {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label(
+                                isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing"
+                            )
+                        }
+                        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                        .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                    }
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
             }
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(
-                        ColorPaletteAndSlicerModel.tintColor,
-                        style: StrokeStyle(lineWidth: 3, dash: [10, 6])
-                    )
-                    .background(
-                        ColorPaletteAndSlicerModel.tintColor.opacity(0.08),
-                        in: .rect(cornerRadius: 14)
-                    )
-                    .padding(8)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        #if os(iOS)
+        #else
             .navigationTitle(ColorPaletteAndSlicerModel.actionTitle)
         #endif
         .dropDestination(for: URL.self) { urls, _ in
@@ -443,10 +429,10 @@ public struct ColorPaletteAndSlicerView: View {
             model.loadImage(from: first)
             return true
         } isTargeted: { targeted in
-            isDropTargeted = targeted
+            isTargeted = targeted
         }
         .studioFileImporter(
-            isPresented: $isPickingImage,
+            isPresented: $isImportingImage,
             allowedContentTypes: [.image]
         ) { result in
             if case .success(let url) = result {
@@ -465,142 +451,200 @@ public struct ColorPaletteAndSlicerView: View {
         #endif
     }
 
-    private var sourceImageSection: some View {
-        Section("Source Image") {
-            if let image = model.previewImage {
-                HStack(spacing: 12) {
+    private var emptyDropStage: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Drop an Image for Palette & Icons",
+                    subtitle: "Extract dominant colors, audit WCAG contrast, copy design tokens, "
+                        + "or slice multi-size app icons offline.",
+                    systemImage: "paintpalette.fill",
+                    tint: .pink,
+                    badges: ["HEX / HSL", "WCAG AA/AAA", "App Icon", "Favicon"],
+                    primaryButtonTitle: "Choose Image…",
+                    isTargeted: isTargeted,
+                    onPrimaryAction: { isImportingImage = true }
+                )
+                .frame(maxWidth: 620)
+
+                if let error = model.error {
+                    errorBanner(error)
+                        .frame(maxWidth: 620)
+                }
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var canvasWorkspace: some View {
+        VStack(spacing: density.sectionSpacing) {
+            sourceHeaderStrip
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                    switch model.selectedTab {
+                    case .paletteContrast:
+                        paletteSwatchesCard
+                        contrastPreviewCard
+                    case .assetSlicer:
+                        assetSlicePreviewCard
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if let error = model.error {
+                errorBanner(error)
+            }
+
+            if let result = model.sliceResult, !model.isWorking {
+                resultBar(result)
+            }
+        }
+        .padding(density.cardPadding)
+        #if os(iOS)
+            .padding(.bottom, 64)
+        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if isTargeted {
+                RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                    .strokeBorder(
+                        ColorPaletteAndSlicerModel.tintColor,
+                        style: StrokeStyle(lineWidth: 2.5, dash: [9, 5])
+                    )
+                    .background(
+                        ColorPaletteAndSlicerModel.tintColor.opacity(0.08),
+                        in: .rect(cornerRadius: density.cardCornerRadius)
+                    )
+                    .padding(density.cardPadding)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var sourceHeaderStrip: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if let image = model.previewImage {
                     Image(decorative: image, scale: 1)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 64, height: 64)
-                        .clipShape(.rect(cornerRadius: 10))
+                        .frame(width: 44, height: 44)
+                        .clipShape(.rect(cornerRadius: 8))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10)
+                            RoundedRectangle(cornerRadius: 8)
                                 .strokeBorder(Color.secondary.opacity(0.25))
                         )
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(model.sourceURL?.lastPathComponent ?? model.sourceName)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("\(image.width) × \(image.height) px")
+                } else {
+                    Image(systemName: "paintpalette.fill")
+                        .font(.title3)
+                        .foregroundStyle(ColorPaletteAndSlicerModel.tintColor)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            ColorPaletteAndSlicerModel.tintColor.opacity(0.14),
+                            in: .rect(cornerRadius: 8)
+                        )
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.sourceURL?.lastPathComponent ?? model.sourceName)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let image = model.previewImage {
+                        Text("\(image.width) × \(image.height) px · \(model.swatches.count) swatches")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
+                    } else {
+                        Text("Analyzing image…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    Spacer()
                 }
-                .padding(.vertical, 2)
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Drop an image here or choose a file", systemImage: "paintpalette")
-                        .font(.subheadline.weight(.medium))
-                    Text(
-                        "Extract deterministic color palettes, check WCAG 2.1 contrast, "
-                            + "and slice multi-size PNG asset packs offline."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
+                Spacer(minLength: 8)
             }
 
-            HStack {
-                Button("Choose Image…", systemImage: "photo.on.rectangle") {
-                    isPickingImage = true
+            HStack(spacing: 8) {
+                Button("Replace…", systemImage: "photo.on.rectangle") {
+                    isImportingImage = true
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(model.isWorking)
 
+                Button("Clear", role: .destructive) {
+                    model.clear()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private var paletteSwatchesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Extracted Swatches", systemImage: "paintpalette")
+                    .font(.headline)
                 Spacer()
-
-                if model.sourceURL != nil {
-                    Button("Clear", role: .destructive) {
-                        model.clear()
-                    }
-                    .disabled(model.isWorking)
-                }
-            }
-        }
-    }
-
-    private var modePickerSection: some View {
-        Section {
-            Picker("Mode", selection: $model.selectedTab) {
-                ForEach(ColorPaletteAndSlicerTab.allCases) { tab in
-                    Label(tab.title, systemImage: tab.systemImage).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-        }
-    }
-
-    private var paletteSection: some View {
-        Section {
-            Stepper(value: $model.swatchCount, in: 2...12) {
-                LabeledContent("Swatch Count") {
-                    Text("\(model.swatchCount)")
-                        .font(.subheadline.monospacedDigit())
+                if !model.swatches.isEmpty {
+                    Text("\(model.swatches.count) dominant colors")
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
-            .disabled(model.isWorking)
 
             if model.swatches.isEmpty {
-                Text("Load an image to extract its dominant color swatches and design tokens.")
-                    .font(.caption)
+                Text("Analyzing dominant colors from the loaded image…")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .padding(.vertical, 12)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 165), spacing: density.gridSpacing)],
+                    spacing: density.gridSpacing
+                ) {
                     ForEach(model.swatches) { swatch in
                         swatchCard(swatch)
                     }
                 }
-                .padding(.vertical, 4)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Design Tokens")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button(
-                            copiedKey == "tokens" ? "Copied" : "Copy Tokens",
-                            systemImage: copiedKey == "tokens" ? "checkmark" : "doc.on.clipboard"
-                        ) {
-                            copyText(model.exportedTokens)
-                            markCopied("tokens")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    Picker("Token Format", selection: $model.selectedTokenFormat) {
-                        ForEach(PaletteTokenFormat.allCases) { format in
-                            Text(format.title).tag(format)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(model.exportedTokens)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
-                }
-                .padding(.top, 4)
             }
-        } header: {
-            Text("Extracted Palette")
         }
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
-    private var contrastSection: some View {
-        Section("WCAG 2.1 Contrast Checker") {
+    private var contrastPreviewCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("WCAG 2.1 Contrast Preview", systemImage: "circle.lefthalf.filled")
+                    .font(.headline)
+                Spacer()
+                if !model.swatches.isEmpty {
+                    Button("Swap", systemImage: "arrow.left.arrow.right") {
+                        StudioHaptics.selection()
+                        model.swapContrastSwatches()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
             if model.swatches.isEmpty {
                 Text("Extract a palette to compare foreground and background swatches for WCAG AA and AAA compliance.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -608,6 +652,7 @@ public struct ColorPaletteAndSlicerView: View {
                         title: "Foreground",
                         selectedID: model.foregroundSwatch?.id
                     ) { swatch in
+                        StudioHaptics.selection()
                         model.foregroundSwatchID = swatch.id
                     }
 
@@ -615,25 +660,16 @@ public struct ColorPaletteAndSlicerView: View {
                         title: "Background",
                         selectedID: model.backgroundSwatch?.id
                     ) { swatch in
+                        StudioHaptics.selection()
                         model.backgroundSwatchID = swatch.id
                     }
-
-                    HStack {
-                        Button("Swap Colors", systemImage: "arrow.left.arrow.right") {
-                            model.swapContrastSwatches()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        Spacer()
-                    }
                 }
-                .padding(.vertical, 2)
 
                 if let fg = model.foregroundSwatch,
                     let bg = model.backgroundSwatch,
                     let report = model.contrastReport
                 {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Large Display Text 18pt+")
                                 .font(.title3.bold())
@@ -648,7 +684,7 @@ public struct ColorPaletteAndSlicerView: View {
                             .opacity(0.85)
                         }
                         .foregroundStyle(swatchColor(fg))
-                        .padding(14)
+                        .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(swatchColor(bg), in: .rect(cornerRadius: 12))
                         .overlay(
@@ -665,119 +701,296 @@ public struct ColorPaletteAndSlicerView: View {
                                 .font(.title2.bold().monospacedDigit())
                         }
 
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], spacing: 8) {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 140), spacing: 8)],
+                            spacing: 8
+                        ) {
                             complianceBadge(title: "AA Normal", threshold: "4.5:1", passes: report.passesAA)
                             complianceBadge(title: "AA Large", threshold: "3.0:1", passes: report.passesAALarge)
                             complianceBadge(title: "AAA Normal", threshold: "7.0:1", passes: report.passesAAA)
                             complianceBadge(title: "AAA Large", threshold: "4.5:1", passes: report.passesAAALarge)
                         }
                     }
-                    .padding(.vertical, 4)
                 }
             }
         }
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
-    private var slicerPresetSection: some View {
-        Section("Asset Pack Preset") {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(AssetSlicePreset.allCases) { preset in
-                        presetPill(preset)
+    private var assetSlicePreviewCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(model.selectedPreset.title, systemImage: "square.grid.2x2")
+                        .font(.headline)
+                    Text(model.selectedPreset.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text("\(model.previewSpecs.count) PNGs")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(ColorPaletteAndSlicerModel.tintColor)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(ColorPaletteAndSlicerModel.tintColor.opacity(0.14), in: Capsule())
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 155), spacing: density.gridSpacing)],
+                spacing: density.gridSpacing
+            ) {
+                ForEach(model.previewSpecs) { spec in
+                    assetSliceTile(spec)
+                }
+            }
+        }
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private func assetSliceTile(_ spec: AssetSliceSpec) -> some View {
+        let previewBox = fittedSlicePreviewSize(width: spec.width, height: spec.height, maxBox: 82)
+        let cornerRadius: CGFloat = model.selectedPreset == .appleAppIcon ? max(6, previewBox.width * 0.22) : 8
+
+        return VStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.secondary.opacity(0.08))
+
+                if let image = model.previewImage {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: previewBox.width, height: previewBox.height)
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                        )
+                        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                } else {
+                    Image(systemName: "photo")
+                        .font(.title3)
+                        .foregroundStyle(ColorPaletteAndSlicerModel.tintColor)
+                }
+            }
+            .frame(height: 98)
+            .frame(maxWidth: .infinity)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(spec.fileName)
+                    .font(.caption.monospaced().weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("\(spec.width) × \(spec.height) px")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.07), in: .rect(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.secondary.opacity(0.16), lineWidth: 1)
+        )
+    }
+
+    private func fittedSlicePreviewSize(width: Int, height: Int, maxBox: CGFloat) -> CGSize {
+        let w = CGFloat(max(width, 1))
+        let h = CGFloat(max(height, 1))
+        let maxDim = max(w, h)
+        let scaleFactor: CGFloat
+        if model.selectedPreset == .appleAppIcon || model.selectedPreset == .webFavicon {
+            let rootProgress = min(max((maxDim.squareRoot() - 4) / 28, 0), 1)
+            let normalized = 0.36 + 0.64 * rootProgress
+            scaleFactor = (maxBox * normalized) / maxDim
+        } else {
+            scaleFactor = maxBox / maxDim
+        }
+        return CGSize(width: max(22, w * scaleFactor), height: max(22, h * scaleFactor))
+    }
+
+    private var inspectorForm: some View {
+        Form {
+            Section("Mode") {
+                Picker("Mode", selection: $model.selectedTab) {
+                    ForEach(ColorPaletteAndSlicerTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
                     }
                 }
-                .padding(.vertical, 2)
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
+
+            switch model.selectedTab {
+            case .paletteContrast:
+                paletteInspectorSections
+            case .assetSlicer:
+                slicerInspectorSections
+            }
+        }
+        .formStyle(.grouped)
+        .tint(ColorPaletteAndSlicerModel.tintColor)
+    }
+
+    @ViewBuilder
+    private var paletteInspectorSections: some View {
+        Section("Palette") {
+            Stepper(value: $model.swatchCount, in: 2...12) {
+                LabeledContent("Swatch Count") {
+                    Text("\(model.swatchCount)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(model.isWorking)
+        }
+
+        Section("Design Tokens") {
+            Picker("Token Format", selection: $model.selectedTokenFormat) {
+                ForEach(PaletteTokenFormat.allCases) { format in
+                    Text(format.title).tag(format)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if !model.swatches.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(model.exportedTokens)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
+            }
+
+            Button {
+                StudioHaptics.lightImpact()
+                copyText(model.exportedTokens)
+                markCopied("tokens")
+            } label: {
+                Label(
+                    copiedKey == "tokens" ? "Copied Tokens" : "Copy Tokens",
+                    systemImage: copiedKey == "tokens" ? "checkmark" : "doc.on.clipboard"
+                )
+                .fontWeight(.semibold)
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(model.swatches.isEmpty || model.isWorking)
+        }
+    }
+
+    @ViewBuilder
+    private var slicerInspectorSections: some View {
+        Section("Asset Preset") {
+            Picker("Preset", selection: $model.selectedPreset) {
+                ForEach(AssetSlicePreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+            .disabled(model.isWorking)
 
             Text(model.selectedPreset.summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-    }
 
-    private var slicerPreviewSection: some View {
-        Section("Output Files (\(model.previewSpecs.count) PNGs)") {
-            ForEach(model.previewSpecs) { spec in
-                HStack {
-                    Image(systemName: "photo")
-                        .foregroundStyle(ColorPaletteAndSlicerModel.tintColor)
-                    Text(spec.fileName)
-                        .font(.caption.monospaced())
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Text("\(spec.width) × \(spec.height) px")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    private var slicerActionSection: some View {
-        Section {
-            HStack {
-                Button("Generate Asset Pack…", systemImage: "square.grid.2x2") {
-                    #if os(macOS)
-                        isPickingOutputFolder = true
-                    #else
-                        model.sliceAssetsToTemporaryDirectory()
-                    #endif
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!model.canSlice)
-
-                Spacer()
-
-                Text("\(model.previewSpecs.count) PNG files")
-                    .font(.caption)
+        Section("Export") {
+            LabeledContent("Output Files") {
+                Text("\(model.previewSpecs.count) PNGs")
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
+
+            Button {
+                StudioHaptics.lightImpact()
+                #if os(macOS)
+                    isPickingOutputFolder = true
+                #else
+                    isInspectorPresented = false
+                    model.sliceAssetsToTemporaryDirectory()
+                #endif
+            } label: {
+                Label("Slice Assets…", systemImage: "square.grid.2x2")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(!model.canSlice)
         }
     }
 
-    private func slicerCompletionSection(_ result: AssetSliceResult) -> some View {
-        Section("Generated (\(result.producedURLs.count))") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Created \(result.producedURLs.count) PNG assets")
-                            .font(.subheadline.weight(.medium))
-                        Text(result.outputDirectory.lastPathComponent)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
+    private var workingProgressBar: some View {
+        HStack(spacing: 12) {
+            ProgressView().controlSize(.small)
+            Text(model.statusText ?? "Working…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Cancel", role: .cancel) { model.cancelWork() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+    }
 
-                HStack(spacing: 10) {
-                    #if os(macOS)
-                        Button("Reveal in Finder", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([result.outputDirectory])
-                        }
-                        .buttonStyle(.borderedProminent)
-                        ShareLink(items: result.producedURLs) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.bordered)
-                    #else
-                        ShareLink(items: result.producedURLs) {
-                            Label("Share Asset Pack", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    #endif
-                }
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "xmark.octagon.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.error = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 2)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss error")
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+    }
 
-            ForEach(result.producedURLs, id: \.standardizedFileURL.path) { url in
-                Text(url.lastPathComponent)
-                    .font(.caption.monospaced())
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
+    private func resultBar(_ result: AssetSliceResult) -> some View {
+        StudioResultBar(
+            title: "Created \(result.producedURLs.count) PNG assets",
+            subtitle: result.outputDirectory.lastPathComponent,
+            tint: .green
+        ) {
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([result.outputDirectory])
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(items: result.producedURLs) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            #else
+                ShareLink(items: result.producedURLs) {
+                    Label("Share Asset Pack", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            #endif
         }
     }
 
@@ -787,14 +1000,27 @@ public struct ColorPaletteAndSlicerView: View {
             locale: Locale(identifier: "en_US_POSIX"),
             swatch.coveragePercent
         )
+        let isFG = model.foregroundSwatch?.id == swatch.id
+        let isBG = model.backgroundSwatch?.id == swatch.id
+
         return VStack(alignment: .leading, spacing: 8) {
             RoundedRectangle(cornerRadius: 8)
                 .fill(swatchColor(swatch))
-                .frame(height: 44)
+                .frame(height: 52)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(Color.secondary.opacity(0.25))
                 )
+                .overlay(alignment: .topTrailing) {
+                    if isFG || isBG {
+                        Text(isFG && isBG ? "FG / BG" : (isFG ? "FG" : "BG"))
+                            .font(.caption2.bold().monospaced())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(5)
+                    }
+                }
 
             HStack {
                 Text(swatch.hexString)
@@ -813,11 +1039,19 @@ public struct ColorPaletteAndSlicerView: View {
         }
         .padding(8)
         .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    (isFG || isBG) ? ColorPaletteAndSlicerModel.tintColor.opacity(0.45) : Color.secondary.opacity(0.14),
+                    lineWidth: (isFG || isBG) ? 1.5 : 1
+                )
+        )
     }
 
     private func copyChip(label: String, value: String, key: String) -> some View {
         let isCopied = copiedKey == key
         return Button {
+            StudioHaptics.selection()
             copyText(value)
             markCopied(key)
         } label: {
@@ -906,31 +1140,6 @@ public struct ColorPaletteAndSlicerView: View {
             (passes ? Color.green : Color.red).opacity(0.10),
             in: .rect(cornerRadius: 8)
         )
-    }
-
-    private func presetPill(_ preset: AssetSlicePreset) -> some View {
-        let isSelected = model.selectedPreset == preset
-        let count = AssetSlicerService.specs(for: preset, baseName: model.sourceName).count
-        return Button {
-            model.selectedPreset = preset
-        } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(preset.title)
-                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                Text("\(count) PNGs")
-                    .font(.caption2.monospacedDigit())
-                    .opacity(isSelected ? 0.9 : 0.7)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .background(
-                isSelected ? ColorPaletteAndSlicerModel.tintColor : Color.secondary.opacity(0.14),
-                in: .rect(cornerRadius: 10)
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(model.isWorking)
     }
 
     private func swatchColor(_ swatch: ExtractedColorSwatch) -> Color {

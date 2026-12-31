@@ -449,13 +449,17 @@ public final class VideoStoryboardModel {
 }
 
 public struct VideoStoryboardView: View {
-    private static let accentColor: Color = .pink
+    private static let accentColor: Color = .indigo
 
     @Bindable private var model: VideoStoryboardModel
+    @Environment(\.studioDensity) private var density
     @State private var isPickingVideo = false
     @State private var isDropTargeted = false
     #if os(macOS)
+        @State private var isInspectorPresented = true
         @State private var isPickingOutputFolder = false
+    #else
+        @State private var isInspectorPresented = false
     #endif
 
     public init(model: VideoStoryboardModel) {
@@ -463,57 +467,44 @@ public struct VideoStoryboardView: View {
     }
 
     public var body: some View {
-        Form {
-            previewSection
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "xmark.octagon.fill")
-                        .foregroundStyle(.red)
+        Group {
+            if model.sourceURL == nil {
+                emptyDropStage
+            } else {
+                StudioCanvasInspectorLayout(
+                    inspectorTitle: "Grid & Export",
+                    isInspectorPresented: $isInspectorPresented
+                ) {
+                    canvasWorkspace
+                } inspector: {
+                    inspectorForm
                 }
             }
-            gridLayoutSection
-            appearanceSection
-            exportSection
-            if let result = model.lastExportResult, !model.isWorking {
-                completionSection(result)
-            }
         }
-        .formStyle(.grouped)
         .tint(Self.accentColor)
         .safeAreaBar(edge: .bottom) {
             if model.isWorking {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        Text(model.statusText ?? "Generating contact sheet…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(Int((model.progress * 100).rounded()))%")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Button("Cancel", role: .cancel) { model.cancelWork() }
-                            .keyboardShortcut(.cancelAction)
+                workingProgressBar
+            }
+        }
+        #if os(macOS)
+            .toolbar {
+                if model.sourceURL != nil {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label(
+                                isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing"
+                            )
+                        }
+                        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                        .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
                     }
-                    ProgressView(value: model.progress)
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
             }
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(
-                        Self.accentColor,
-                        style: StrokeStyle(lineWidth: 3, dash: [10, 6])
-                    )
-                    .background(Self.accentColor.opacity(0.08), in: .rect(cornerRadius: 14))
-                    .padding(8)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        #if os(iOS)
+        #else
             .navigationTitle("Video Storyboard")
         #endif
         .dropDestination(for: URL.self) { urls, _ in
@@ -545,74 +536,273 @@ public struct VideoStoryboardView: View {
         #endif
     }
 
-    private var previewSection: some View {
-        Section {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(
-                        model.options.theme == .dark
-                            ? Color(red: 0.08, green: 0.09, blue: 0.11)
-                            : Color(red: 0.95, green: 0.95, blue: 0.97)
-                    )
-                if let preview = model.previewImage {
-                    Image(decorative: preview, scale: 1)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(10)
-                } else {
-                    emptyCanvasPlaceholder
-                }
-                if model.isRenderingPreview {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(6)
-                                .background(.regularMaterial, in: .circle)
-                        }
-                        Spacer()
-                    }
-                    .padding(10)
-                    .allowsHitTesting(false)
+    private var emptyDropStage: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Drop a Video to Build a Storyboard",
+                    subtitle:
+                        "Generate timestamped contact sheets and frame grids with metadata headers offline.",
+                    systemImage: "rectangle.grid.3x2.fill",
+                    tint: Self.accentColor,
+                    badges: ["3×3", "4×4", "5×4", "PNG", "PDF"],
+                    primaryButtonTitle: "Choose Video…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isPickingVideo = true }
+                )
+                .frame(maxWidth: 620)
+
+                if let error = model.error {
+                    errorBanner(error)
+                        .frame(maxWidth: 620)
                 }
             }
-            .frame(minHeight: 240, maxHeight: 360)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.secondary.opacity(0.2))
-            )
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 
+    private var canvasWorkspace: some View {
+        VStack(spacing: density.sectionSpacing) {
+            sourceToolbarStrip
+            visualStoryboardStage
+
+            if let error = model.error {
+                errorBanner(error)
+            }
+
+            if let result = model.lastExportResult, !model.isWorking {
+                resultBar(result)
+            }
+        }
+        .padding(density.cardPadding)
+        #if os(iOS)
+            .padding(.bottom, 64)
+        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var sourceToolbarStrip: some View {
+        HStack(spacing: 12) {
             if let info = model.videoInfo {
                 videoInfoStrip(info)
+            } else if let url = model.sourceURL {
+                HStack(spacing: 8) {
+                    Image(systemName: "film")
+                        .foregroundStyle(Self.accentColor)
+                    Text(url.lastPathComponent)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                }
             }
 
-            controlActionStrip
-        } header: {
-            HStack {
-                Text("Preview")
-                Spacer()
-                if let outputSize = model.estimatedOutputSize {
-                    Text("\(outputSize.width) × \(outputSize.height) px")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("Replace…", systemImage: "film.stack") {
+                    isPickingVideo = true
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+
+                Button("Clear", role: .destructive) {
+                    model.clear()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private var visualStoryboardStage: some View {
+        let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+        let isDarkTheme = model.options.theme == .dark
+        return ZStack {
+            shape
+                .fill(
+                    isDarkTheme
+                        ? Color(red: 0.08, green: 0.09, blue: 0.11)
+                        : Color(red: 0.95, green: 0.95, blue: 0.97)
+                )
+
+            if let preview = model.previewImage {
+                Image(decorative: preview, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(14)
+            } else {
+                loadingCanvasPlaceholder(isDarkTheme: isDarkTheme)
+            }
+
+            if let outputSize = model.estimatedOutputSize {
+                VStack {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "rectangle.grid.3x2.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Self.accentColor)
+                            Text("\(model.options.columns)×\(model.options.rows)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                            Text("• \(outputSize.width) × \(outputSize.height) px")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: .capsule)
+                        .overlay(
+                            Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                        )
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .allowsHitTesting(false)
+            }
+
+            if model.isRenderingPreview {
+                VStack {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(7)
+                            .background(.regularMaterial, in: .circle)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+        .clipShape(shape)
+        .overlay {
+            if isDropTargeted {
+                shape
+                    .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                    .background(Self.accentColor.opacity(0.10), in: shape)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                shape
+                    .strokeBorder(
+                        isDarkTheme ? Color.white.opacity(0.12) : Color.secondary.opacity(0.22),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
 
-    private var emptyCanvasPlaceholder: some View {
+    private func loadingCanvasPlaceholder(isDarkTheme: Bool) -> some View {
         VStack(spacing: 10) {
-            Image(systemName: "rectangle.grid.3x2.fill")
-                .font(.largeTitle)
-                .foregroundStyle(Self.accentColor)
-            Text("Drop a video here or choose a clip to generate a contact sheet.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
+            if model.isRenderingPreview {
+                ProgressView()
+                    .controlSize(.regular)
+                Text("Sampling video frames…")
+                    .font(.subheadline)
+                    .foregroundStyle(isDarkTheme ? Color.white.opacity(0.76) : Color.secondary)
+            } else {
+                Image(systemName: "film.slash")
+                    .font(.title)
+                    .foregroundStyle(isDarkTheme ? Color.white.opacity(0.6) : Color.secondary)
+                Text("Preview unavailable for this clip.")
+                    .font(.subheadline)
+                    .foregroundStyle(isDarkTheme ? Color.white.opacity(0.72) : Color.secondary)
+            }
         }
         .padding(24)
+    }
+
+    private var inspectorForm: some View {
+        Form {
+            gridLayoutSection
+            appearanceSection
+            exportSection
+        }
+        .formStyle(.grouped)
+        .tint(Self.accentColor)
+    }
+
+    private var workingProgressBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text(model.statusText ?? "Generating contact sheet…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int((model.progress * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button("Cancel", role: .cancel) { model.cancelWork() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            ProgressView(value: model.progress)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "xmark.octagon.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.error = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss error")
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+    }
+
+    private func resultBar(_ result: StoryboardRenderResult) -> some View {
+        StudioResultBar(
+            title: result.outputURL.lastPathComponent,
+            subtitle: "\(result.canvasWidth) × \(result.canvasHeight) px • \(result.frameCount) frames",
+            tint: .green
+        ) {
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([result.outputURL])
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(item: result.outputURL) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            #else
+                ShareLink(item: result.outputURL) {
+                    Label("Share Contact Sheet", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            #endif
+        }
     }
 
     private func videoInfoStrip(_ info: StoryboardVideoInfo) -> some View {
@@ -627,8 +817,9 @@ public struct VideoStoryboardView: View {
                 Text(videoInfoCaption(info))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if info.isHDR {
                 Text("HDR")
                     .font(.caption2.weight(.semibold))
@@ -636,55 +827,6 @@ public struct VideoStoryboardView: View {
                     .padding(.vertical, 2)
                     .foregroundStyle(.orange)
                     .background(Color.orange.opacity(0.16), in: .capsule)
-            }
-        }
-    }
-
-    private var controlActionStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button("Choose Video…", systemImage: "film.stack") {
-                    isPickingVideo = true
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.isWorking)
-
-                Spacer()
-
-                if model.sourceURL != nil {
-                    Button("Clear", role: .destructive) {
-                        model.clear()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isWorking)
-                }
-            }
-
-            if model.sourceURL != nil {
-                HStack(spacing: 8) {
-                    if model.options.format.supportsImageClipboard {
-                        Button(
-                            model.copiedRecently ? "Copied" : "Copy Image",
-                            systemImage: model.copiedRecently ? "checkmark" : "doc.on.clipboard"
-                        ) {
-                            model.copyPreviewImage()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!model.canCopyImage)
-                    }
-
-                    Button("Export Contact Sheet…", systemImage: "square.and.arrow.down") {
-                        #if os(macOS)
-                            isPickingOutputFolder = true
-                        #else
-                            model.exportContactSheetToTemporaryDirectory()
-                        #endif
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.canExport)
-
-                    Spacer()
-                }
             }
         }
     }
@@ -806,7 +948,7 @@ public struct VideoStoryboardView: View {
     }
 
     private var exportSection: some View {
-        Section("Export Format") {
+        Section("Export") {
             Picker("Format", selection: $model.options.format) {
                 ForEach(StoryboardOutputFormat.allCases) { format in
                     Text(format.title).tag(format)
@@ -814,52 +956,46 @@ public struct VideoStoryboardView: View {
             }
             .pickerStyle(.segmented)
             .disabled(model.isWorking)
-        }
-    }
 
-    private func completionSection(_ result: StoryboardRenderResult) -> some View {
-        Section("Exported") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(result.outputURL.lastPathComponent)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("\(result.canvasWidth) × \(result.canvasHeight) px • \(result.frameCount) frames")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
+            if model.options.format.supportsImageClipboard {
+                Button {
+                    StudioHaptics.lightImpact()
+                    model.copyPreviewImage()
+                } label: {
+                    Label(
+                        model.copiedRecently ? "Copied Image" : "Copy Image",
+                        systemImage: model.copiedRecently ? "checkmark" : "doc.on.clipboard"
+                    )
+                    .frame(maxWidth: .infinity)
                 }
-
-                HStack(spacing: 10) {
-                    #if os(macOS)
-                        Button("Reveal in Finder", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([result.outputURL])
-                        }
-                        .buttonStyle(.borderedProminent)
-                        ShareLink(item: result.outputURL) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.bordered)
-                    #else
-                        ShareLink(item: result.outputURL) {
-                            Label("Share Contact Sheet", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    #endif
-                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(!model.canCopyImage)
             }
-            .padding(.vertical, 2)
+
+            Button {
+                StudioHaptics.lightImpact()
+                #if os(macOS)
+                    isPickingOutputFolder = true
+                #else
+                    isInspectorPresented = false
+                    model.exportContactSheetToTemporaryDirectory()
+                #endif
+            } label: {
+                Label("Export Contact Sheet…", systemImage: "square.and.arrow.down")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(!model.canExport)
         }
     }
 
     private func presetPill(_ preset: StoryboardGridPreset) -> some View {
         let isSelected = model.preset == preset
         return Button {
+            StudioHaptics.selection()
             model.selectPreset(preset)
         } label: {
             Text(preset.title)

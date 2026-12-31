@@ -249,6 +249,11 @@ final class PDFPageOrganizerViewModel {
         selectedIDs = allIDs.subtracting(selectedIDs)
     }
 
+    func clearSelection() {
+        guard !isExporting else { return }
+        selectedIDs.removeAll()
+    }
+
     func rotateSelected() {
         guard !isExporting, !selectedIDs.isEmpty else { return }
         for index in pages.indices where selectedIDs.contains(pages[index].id) {
@@ -256,10 +261,22 @@ final class PDFPageOrganizerViewModel {
         }
     }
 
+    func rotateSelectedCounterclockwise() {
+        guard !isExporting, !selectedIDs.isEmpty else { return }
+        for index in pages.indices where selectedIDs.contains(pages[index].id) {
+            pages[index].rotationDegrees -= 90
+        }
+    }
+
     func deleteSelected() {
         guard !isExporting, !selectedIDs.isEmpty else { return }
         pages.removeAll { selectedIDs.contains($0.id) }
         selectedIDs.removeAll()
+    }
+
+    func reverseOrder() {
+        guard !isExporting, pages.count > 1 else { return }
+        pages.reverse()
     }
 
     func reset() {
@@ -419,14 +436,17 @@ final class PDFPageOrganizerViewModel {
 public struct PDFPageOrganizerView: View {
     private let workspace: PDFWorkspace
     private let model: PDFPageOrganizerViewModel
+    @Environment(\.studioDensity) private var density
     @State private var isImporting = false
     @State private var isExportingCopy = false
-    @State private var isDropTargeted = false
+    @State private var isTargeted = false
     @State private var previewURL: URL?
 
     #if os(macOS)
+        @State private var isInspectorPresented = true
         private let cardSide: CGFloat = 136
     #else
+        @State private var isInspectorPresented = false
         @ScaledMetric(relativeTo: .body) private var cardSide: CGFloat = 112
     #endif
 
@@ -438,42 +458,65 @@ public struct PDFPageOrganizerView: View {
     public var body: some View {
         Group {
             if model.sourceURL == nil {
-                emptyState
+                emptyDropStage
             } else {
-                organizerBody
+                StudioCanvasInspectorLayout(
+                    inspectorTitle: "Pages & Actions",
+                    isInspectorPresented: $isInspectorPresented
+                ) {
+                    canvasWorkspace
+                } inspector: {
+                    inspectorForm
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(PDFAction.organize.color)
         .safeAreaBar(edge: .bottom) {
-            if model.sourceURL != nil {
-                bottomBar
-                    .padding(.horizontal)
-                    .padding(.vertical, 12)
+            if model.isExporting {
+                workingProgressBar
             }
         }
-        .overlay { dropHighlight }
+        #if os(macOS)
+            .toolbar {
+                if model.sourceURL != nil {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label(
+                                isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing"
+                            )
+                        }
+                        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                        .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                    }
+                }
+            }
+        #endif
         .dropDestination(for: URL.self) { urls, _ in
             guard let pdf = urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) else { return false }
             model.loadPDF(pdf)
             return true
         } isTargeted: { targeted in
-            isDropTargeted = targeted
+            isTargeted = targeted
         }
         .navigationTitle(PDFAction.organize.title)
         #if os(macOS)
             .navigationSubtitle(model.sourceURL?.lastPathComponent ?? "")
         #endif
-        .fileImporter(
+        .studioFileImporter(
             isPresented: $isImporting,
-            allowedContentTypes: [.pdf],
-            allowsMultipleSelection: false
+            allowedContentTypes: [.pdf]
         ) { result in
             switch result {
-            case .success(let urls):
-                if let url = urls.first { model.loadPDF(url) }
+            case .success(let url):
+                model.loadPDF(url)
             case .failure(let error):
-                model.errorMessage = error.localizedDescription
+                if (error as? CocoaError)?.code != .userCancelled {
+                    model.errorMessage = error.localizedDescription
+                }
             }
         }
         .fileExporter(
@@ -501,126 +544,137 @@ public struct PDFPageOrganizerView: View {
 
     // MARK: Empty State
 
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("Choose a PDF")
-            } icon: {
-                Image(systemName: PDFAction.organize.systemImage)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(PDFAction.organize.color)
+    private var emptyDropStage: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Drop a PDF to Organize Pages",
+                    subtitle: "Drag thumbnails to reorder, rotate sideways pages, delete blanks, "
+                        + "or extract a subset offline.",
+                    systemImage: PDFAction.organize.systemImage,
+                    tint: PDFAction.organize.color,
+                    badges: ["Reorder", "Rotate", "Delete", "Extract"],
+                    primaryButtonTitle: "Choose PDF…",
+                    isTargeted: isTargeted,
+                    onPrimaryAction: { isImporting = true }
+                )
+                .frame(maxWidth: 620)
+
+                if let errorMessage = model.errorMessage {
+                    PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
+                        .frame(maxWidth: 620)
+                }
             }
-        } description: {
-            VStack(spacing: 8) {
-                Text("Pick a PDF to reorder, rotate, delete, or extract pages visually.")
-                #if os(macOS)
-                    Text("You can also drop a PDF here.").font(.footnote)
-                #endif
-            }
-        } actions: {
-            Button("Choose…") { isImporting = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut("o")
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: Canvas Workspace
+
+    private var canvasWorkspace: some View {
+        VStack(spacing: density.sectionSpacing) {
+            fileHeaderStrip
+
             if let errorMessage = model.errorMessage {
                 PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
             }
-        }
-    }
 
-    @ViewBuilder private var dropHighlight: some View {
-        if isDropTargeted {
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(PDFAction.organize.color, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
-                .background(PDFAction.organize.color.opacity(0.08), in: .rect(cornerRadius: 14))
-                .padding(8)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    // MARK: Main Workspace
-
-    private var organizerBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                fileHeader
-                if let errorMessage = model.errorMessage {
-                    PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
-                }
-                if model.isLoadingPages {
-                    ProgressView("Loading pages…")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 48)
-                } else {
-                    bulkToolbar
-                    if model.pages.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                    if model.isLoadingPages {
+                        ProgressView("Loading pages…")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 48)
+                    } else if model.pages.isEmpty {
                         emptyPagesNotice
                     } else if let url = model.sourceURL {
                         pageGrid(for: url)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .disabled(model.isExporting)
+
+            if let result = model.exportResult, !model.isExporting {
+                exportResultBar(result)
+            }
         }
-        .disabled(model.isExporting)
+        .padding(density.cardPadding)
+        #if os(iOS)
+            .padding(.bottom, 64)
+        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if isTargeted {
+                RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                    .strokeBorder(
+                        PDFAction.organize.color,
+                        style: StrokeStyle(lineWidth: 2.5, dash: [9, 5])
+                    )
+                    .background(
+                        PDFAction.organize.color.opacity(0.08),
+                        in: .rect(cornerRadius: density.cardCornerRadius)
+                    )
+                    .padding(density.cardPadding)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
-    private var fileHeader: some View {
+    private var fileHeaderStrip: some View {
         HStack(spacing: 12) {
-            Image(systemName: "doc.richtext.fill")
-                .font(.title2)
-                .foregroundStyle(PDFAction.organize.color)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.sourceURL?.lastPathComponent ?? "")
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if model.isLoadingPages {
-                    Text("Reading PDF…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    let countText = "\(model.pages.count) of \(model.originalPageCount) pages"
-                    let sizeText = model.sourceByteSize.formatted(.byteCount(style: .file))
-                    Text("\(countText) · \(sizeText)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-            Spacer(minLength: 8)
-            Button("Choose Another…") { isImporting = true }
-                .keyboardShortcut("o")
-                .disabled(model.isExporting)
-        }
-    }
+            HStack(spacing: 10) {
+                Image(systemName: "doc.richtext.fill")
+                    .font(.title3)
+                    .foregroundStyle(PDFAction.organize.color)
+                    .accessibilityHidden(true)
 
-    private var bulkToolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button("Select All") { model.selectAll() }
-                    .keyboardShortcut("a")
-                    .disabled(model.pages.isEmpty || model.isExporting)
-                Button("Odd") { model.selectOdd() }
-                    .disabled(model.pages.isEmpty || model.isExporting)
-                Button("Even") { model.selectEven() }
-                    .disabled(model.pages.count < 2 || model.isExporting)
-                Button("Invert") { model.invertSelection() }
-                    .disabled(model.pages.isEmpty || model.isExporting)
-                Divider().frame(height: 18)
-                Button("Rotate Selected", systemImage: "rotate.right") { model.rotateSelected() }
-                    .disabled(model.selectedIDs.isEmpty || model.isExporting)
-                Button("Delete Selected", systemImage: "trash", role: .destructive) { model.deleteSelected() }
-                    .disabled(model.selectedIDs.isEmpty || model.isExporting)
-                Button("Reset", systemImage: "arrow.uturn.backward") { model.reset() }
-                    .disabled((!model.hasChanges && model.selectedIDs.isEmpty) || model.isExporting)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.sourceURL?.lastPathComponent ?? "")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if model.isLoadingPages {
+                        Text("Reading PDF…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        let countText = "\(model.pages.count) of \(model.originalPageCount) pages"
+                        let sizeText = model.sourceByteSize.formatted(.byteCount(style: .file))
+                        Text("\(countText) · \(sizeText)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                Spacer(minLength: 8)
+            }
+
+            if !model.selectedIDs.isEmpty {
+                Text("\(model.selectedIDs.count) selected")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(PDFAction.organize.color)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(PDFAction.organize.color.opacity(0.14), in: Capsule())
+            }
+
+            Button("Replace…", systemImage: "doc.badge.plus") {
+                isImporting = true
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .keyboardShortcut("o")
+            .disabled(model.isExporting)
         }
-        .accessibilityIdentifier("pdf.organizer.toolbar")
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     private var emptyPagesNotice: some View {
@@ -628,8 +682,11 @@ public struct PDFPageOrganizerView: View {
             Text("All pages have been removed.")
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            Button("Reset Pages", systemImage: "arrow.uturn.backward") { model.reset() }
-                .buttonStyle(.borderedProminent)
+            Button("Restore Original Pages", systemImage: "arrow.uturn.backward") {
+                StudioHaptics.selection()
+                model.reset()
+            }
+            .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
@@ -652,146 +709,263 @@ public struct PDFPageOrganizerView: View {
         .accessibilityIdentifier("pdf.organizer.grid")
     }
 
-    // MARK: Bottom Bar
+    // MARK: Inspector
 
-    @ViewBuilder private var bottomBar: some View {
-        if model.isExporting {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.progressText).font(.subheadline)
-                    ProgressView(
-                        value: Double(model.exportProgress?.completed ?? 0),
-                        total: Double(max(model.exportProgress?.total ?? 1, 1)))
-                }
-                Button("Cancel") { model.cancelExport() }
-                    .keyboardShortcut(.cancelAction)
+    private var inspectorForm: some View {
+        Form {
+            quickSelectionSection
+            pageActionsSection
+            exportSection
+        }
+        .formStyle(.grouped)
+        .tint(PDFAction.organize.color)
+    }
+
+    private var quickSelectionSection: some View {
+        Section("Quick Selection") {
+            LabeledContent("Selected") {
+                Text("\(model.selectedIDs.count) of \(model.pages.count)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            .accessibilityIdentifier("pdf.organizer.progress")
-        } else if let result = model.exportResult {
-            exportResultBar(result)
-        } else {
-            primaryActionBar
+
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        StudioHaptics.selection()
+                        model.selectAll()
+                    } label: {
+                        Text("All").frame(maxWidth: .infinity)
+                    }
+                    .keyboardShortcut("a")
+                    .disabled(model.pages.isEmpty || model.isExporting)
+
+                    Button {
+                        StudioHaptics.selection()
+                        model.selectOdd()
+                    } label: {
+                        Text("Odd").frame(maxWidth: .infinity)
+                    }
+                    .disabled(model.pages.isEmpty || model.isExporting)
+
+                    Button {
+                        StudioHaptics.selection()
+                        model.selectEven()
+                    } label: {
+                        Text("Even").frame(maxWidth: .infinity)
+                    }
+                    .disabled(model.pages.count < 2 || model.isExporting)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        StudioHaptics.selection()
+                        model.invertSelection()
+                    } label: {
+                        Text("Invert").frame(maxWidth: .infinity)
+                    }
+                    .disabled(model.pages.isEmpty || model.isExporting)
+
+                    Button {
+                        StudioHaptics.selection()
+                        model.clearSelection()
+                    } label: {
+                        Text("Clear").frame(maxWidth: .infinity)
+                    }
+                    .disabled(model.selectedIDs.isEmpty || model.isExporting)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("pdf.organizer.toolbar")
         }
     }
 
-    private var primaryActionBar: some View {
+    private var pageActionsSection: some View {
+        Section("Page Actions") {
+            HStack(spacing: 8) {
+                Button {
+                    StudioHaptics.selection()
+                    model.rotateSelectedCounterclockwise()
+                } label: {
+                    Label("Rotate Left", systemImage: "rotate.left")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(model.selectedIDs.isEmpty || model.isExporting)
+
+                Button {
+                    StudioHaptics.selection()
+                    model.rotateSelected()
+                } label: {
+                    Label("Rotate Right", systemImage: "rotate.right")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(model.selectedIDs.isEmpty || model.isExporting)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            HStack(spacing: 8) {
+                Button(role: .destructive) {
+                    StudioHaptics.selection()
+                    model.deleteSelected()
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(model.selectedIDs.isEmpty || model.isExporting)
+
+                Button {
+                    StudioHaptics.selection()
+                    model.reset()
+                } label: {
+                    Label("Restore", systemImage: "arrow.uturn.backward")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled((!model.hasChanges && model.selectedIDs.isEmpty) || model.isExporting)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                StudioHaptics.selection()
+                model.reverseOrder()
+            } label: {
+                Label("Reverse Order", systemImage: "arrow.up.arrow.down")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(model.pages.count < 2 || model.isExporting)
+        }
+    }
+
+    private var exportSection: some View {
         let summaryText =
             model.selectedIDs.isEmpty
             ? "\(model.pages.count) \(model.pages.count == 1 ? "page" : "pages") ready"
             : "\(model.pages.count) pages · \(model.selectedIDs.count) selected"
 
-        return Group {
-            #if os(macOS)
-                HStack(spacing: 12) {
-                    Text(summaryText)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    Spacer()
-                    Button("Extract Selected") { model.extractSelected() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .disabled(!model.canExtractSelected)
-                        .accessibilityIdentifier("pdf.organizer.extract")
-                    Button("Save Organized PDF") { model.saveOrganizedPDF() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(!model.canSaveOrganized)
-                        .accessibilityIdentifier("pdf.organizer.save")
-                }
-            #else
-                VStack(spacing: 8) {
-                    Text(summaryText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    HStack(spacing: 10) {
-                        Button {
-                            model.extractSelected()
-                        } label: {
-                            Text("Extract Selected").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .disabled(!model.canExtractSelected)
-                        .accessibilityIdentifier("pdf.organizer.extract")
-                        Button {
-                            model.saveOrganizedPDF()
-                        } label: {
-                            Text("Save Organized PDF").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(!model.canSaveOrganized)
-                        .accessibilityIdentifier("pdf.organizer.save")
-                    }
-                }
-            #endif
+        return Section("Export") {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summaryText)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                Text("The original PDF is never modified.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                StudioHaptics.lightImpact()
+                #if os(iOS)
+                    isInspectorPresented = false
+                #endif
+                model.saveOrganizedPDF()
+            } label: {
+                Label("Save Organized Copy", systemImage: "square.and.arrow.down")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!model.canSaveOrganized)
+            .accessibilityIdentifier("pdf.organizer.save")
+
+            Button {
+                StudioHaptics.lightImpact()
+                #if os(iOS)
+                    isInspectorPresented = false
+                #endif
+                model.extractSelected()
+            } label: {
+                Label("Extract Selected Pages", systemImage: "doc.on.doc")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(!model.canExtractSelected)
+            .accessibilityIdentifier("pdf.organizer.extract")
         }
+    }
+
+    // MARK: Progress & Result Bars
+
+    private var workingProgressBar: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(model.progressText)
+                    .font(.subheadline)
+                ProgressView(
+                    value: Double(model.exportProgress?.completed ?? 0),
+                    total: Double(max(model.exportProgress?.total ?? 1, 1))
+                )
+            }
+            Button("Cancel", role: .cancel) { model.cancelExport() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+        .accessibilityIdentifier("pdf.organizer.progress")
     }
 
     private func exportResultBar(_ result: PDFOrganizerExportResult) -> some View {
         let infoText = pdfDetail(pageCount: result.pageCount, byteSize: result.byteSize)
-        return Group {
+        return StudioResultBar(
+            title: result.url.lastPathComponent,
+            subtitle: "\(result.kind.summarySentence) · \(infoText)",
+            tint: .green
+        ) {
             #if os(macOS)
-                HStack(spacing: 14) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .symbolRenderingMode(.multicolor)
-                        .font(.title2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(result.url.lastPathComponent)
-                            .font(.headline)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("\(result.kind.summarySentence) · \(infoText)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Reveal in Finder", systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([result.url])
-                    }
-                    .buttonStyle(.borderedProminent)
-                    ShareLink(item: result.url) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.bordered)
-                    Button("Quick Look", systemImage: "eye") { previewURL = result.url }
-                        .buttonStyle(.bordered)
-                    Button("Dismiss") { model.dismissResult() }
-                        .buttonStyle(.bordered)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([result.url])
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(item: result.url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Quick Look", systemImage: "eye") {
+                    previewURL = result.url
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Dismiss") {
+                    model.dismissResult()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             #else
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .symbolRenderingMode(.multicolor)
-                            .font(.title3)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(result.url.lastPathComponent)
-                                .font(.headline)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Text("\(result.kind.summarySentence) · \(infoText)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        ShareLink(item: result.url) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button("Save…", systemImage: "square.and.arrow.down") { isExportingCopy = true }
-                            .buttonStyle(.bordered)
-                        Button("Quick Look", systemImage: "eye") { previewURL = result.url }
-                            .buttonStyle(.bordered)
-                            .labelStyle(.iconOnly)
-                        Button("Done") { model.dismissResult() }
-                            .buttonStyle(.bordered)
-                    }
+                ShareLink(item: result.url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button("Save…", systemImage: "square.and.arrow.down") {
+                    isExportingCopy = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Quick Look", systemImage: "eye") {
+                    previewURL = result.url
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .labelStyle(.iconOnly)
+
+                Button("Done") {
+                    model.dismissResult()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             #endif
         }
         .accessibilityIdentifier("pdf.organizer.result")

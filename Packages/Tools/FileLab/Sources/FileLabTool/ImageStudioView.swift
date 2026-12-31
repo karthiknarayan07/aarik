@@ -402,62 +402,64 @@ public final class ImageStudioModel {
 }
 
 public struct ImageStudioActionView: View {
+    private static let accentColor: Color = FileLabAction.imageStudio.color
+
     @Bindable private var model: ImageStudioModel
+    @Environment(\.studioDensity) private var density
     @State private var isPickingImage = false
     @State private var isPickingSaveFolder = false
     @State private var isDropTargeted = false
     @State private var dragStartPoint: CGPoint?
     @State private var dragCurrentPoint: CGPoint?
+    #if os(macOS)
+        @State private var isInspectorPresented = true
+    #else
+        @State private var isInspectorPresented = false
+    #endif
 
     public init(model: ImageStudioModel) {
         self.model = model
     }
 
     public var body: some View {
-        Form {
-            previewSection
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "xmark.octagon.fill")
-                        .foregroundStyle(.red)
+        Group {
+            if model.sourceImage == nil {
+                emptyDropStage
+            } else {
+                StudioCanvasInspectorLayout(
+                    inspectorTitle: "Studio Controls",
+                    isInspectorPresented: $isInspectorPresented
+                ) {
+                    canvasWorkspace
+                } inspector: {
+                    inspectorForm
                 }
             }
-            if model.sourceImage != nil {
-                backgroundAndFrameSection
-                redactionSection
-            }
         }
-        .formStyle(.grouped)
-        .tint(FileLabAction.imageStudio.color)
+        .tint(Self.accentColor)
         .safeAreaBar(edge: .bottom) {
             if model.isWorking {
-                HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text(model.statusText ?? "Working…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel", role: .cancel) { model.cancelWork() }
-                        .keyboardShortcut(.cancelAction)
+                workingProgressBar
+            }
+        }
+        #if os(macOS)
+            .toolbar {
+                if model.sourceImage != nil {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label(
+                                isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing"
+                            )
+                        }
+                        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                        .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+                    }
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
             }
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(
-                        FileLabAction.imageStudio.color,
-                        style: StrokeStyle(lineWidth: 3, dash: [10, 6])
-                    )
-                    .background(FileLabAction.imageStudio.color.opacity(0.08), in: .rect(cornerRadius: 14))
-                    .padding(8)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        #if os(iOS)
+        #else
             .navigationTitle(FileLabAction.imageStudio.title)
         #endif
         .dropDestination(for: URL.self) { urls, _ in
@@ -485,129 +487,276 @@ public struct ImageStudioActionView: View {
         }
     }
 
-    private var previewSection: some View {
-        Section {
-            ZStack {
-                CheckerboardBackground()
-                    .clipShape(.rect(cornerRadius: 10))
-                if let preview = model.previewImage {
-                    interactivePreview(preview)
-                        .padding(12)
-                } else {
-                    emptyCanvasPlaceholder
+    private var emptyDropStage: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Drop a Screenshot or Image",
+                    subtitle:
+                        "Remove backgrounds offline, frame screenshots with gradients and shadows, or blur redact.",
+                    systemImage: FileLabAction.imageStudio.systemImage,
+                    tint: Self.accentColor,
+                    badges: ["BG Remove", "Frame", "Blur Redact", "PNG"],
+                    primaryButtonTitle: "Choose Image…",
+                    secondaryButtonTitle: "Paste Clipboard",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isPickingImage = true },
+                    onSecondaryAction: { model.pasteFromClipboard() }
+                )
+                .frame(maxWidth: 620)
+
+                if let error = model.error {
+                    errorBanner(error)
+                        .frame(maxWidth: 620)
                 }
-                if model.isRenderingPreview {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(6)
-                                .background(.regularMaterial, in: .circle)
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var canvasWorkspace: some View {
+        VStack(spacing: density.sectionSpacing) {
+            sourceToolbarStrip
+            visualPreviewStage
+
+            if let error = model.error {
+                errorBanner(error)
+            }
+
+            if let savedURL = model.lastSavedURL, !model.isWorking {
+                resultBar(savedURL)
+            }
+        }
+        .padding(density.cardPadding)
+        #if os(iOS)
+            .padding(.bottom, 64)
+        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var sourceToolbarStrip: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: FileLabAction.imageStudio.systemImage)
+                    .foregroundStyle(Self.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.sourceName)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let preview = model.previewImage {
+                        Text("\(preview.width) × \(preview.height) px")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else if let source = model.sourceImage {
+                        Text("\(source.width) × \(source.height) px")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+            }
+
+            HStack(spacing: 8) {
+                Button("Paste", systemImage: "doc.on.clipboard") {
+                    StudioHaptics.selection()
+                    model.pasteFromClipboard()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+
+                Button("Replace…", systemImage: "photo.on.rectangle") {
+                    isPickingImage = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+
+                Button("Clear", role: .destructive) {
+                    model.clear()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isWorking)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private var visualPreviewStage: some View {
+        let shape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+        return ZStack {
+            CheckerboardBackground()
+
+            if let preview = model.previewImage {
+                interactivePreview(preview)
+                    .padding(14)
+            } else {
+                loadingCanvasPlaceholder
+            }
+
+            if let preview = model.previewImage {
+                VStack {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: model.isRedacting ? "eye.slash.fill" : "aspectratio")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Self.accentColor)
+                            Text("\(preview.width) × \(preview.height) px")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                            if model.isRedacting {
+                                Text("• Drag to redact")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Self.accentColor)
+                            } else if model.removeBackgroundEnabled {
+                                Text("• Cutout")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: .capsule)
+                        .overlay(
+                            Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                        )
                         Spacer()
                     }
-                    .padding(10)
-                    .allowsHitTesting(false)
-                }
-            }
-            .frame(minHeight: 260, maxHeight: 380)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.secondary.opacity(0.2))
-            )
-
-            controlActionStrip
-
-            if let savedURL = model.lastSavedURL {
-                HStack(spacing: 10) {
-                    Label("Saved \(savedURL.lastPathComponent)", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .font(.caption)
                     Spacer()
-                    ShareLink(item: savedURL)
-                        .font(.caption)
-                    #if os(macOS)
-                        Button("Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([savedURL])
-                        }
-                        .font(.caption)
-                    #endif
                 }
+                .padding(14)
+                .allowsHitTesting(false)
             }
-        } header: {
-            HStack {
-                Text("Preview")
-                Spacer()
-                if let preview = model.previewImage {
-                    Text("\(preview.width) × \(preview.height) px")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+
+            if model.isRenderingPreview {
+                VStack {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(7)
+                            .background(.regularMaterial, in: .circle)
+                    }
+                    Spacer()
                 }
+                .padding(14)
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+        .clipShape(shape)
+        .overlay {
+            if isDropTargeted {
+                shape
+                    .strokeBorder(Self.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [9, 5]))
+                    .background(Self.accentColor.opacity(0.10), in: shape)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                shape
+                    .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
 
-    private var emptyCanvasPlaceholder: some View {
+    private var loadingCanvasPlaceholder: some View {
         VStack(spacing: 10) {
-            Image(systemName: FileLabAction.imageStudio.systemImage)
-                .font(.largeTitle)
-                .foregroundStyle(FileLabAction.imageStudio.color)
-            Text("Drop a screenshot or photo, paste from clipboard, or choose an image.")
+            ProgressView()
+                .controlSize(.regular)
+            Text("Rendering preview…")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
         }
         .padding(24)
     }
 
-    private var controlActionStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button("Paste Clipboard", systemImage: "doc.on.clipboard") {
-                    model.pasteFromClipboard()
+    private var inspectorForm: some View {
+        Form {
+            backgroundAndFrameSection
+            redactionSection
+            exportSection
+        }
+        .formStyle(.grouped)
+        .tint(Self.accentColor)
+    }
+
+    private var workingProgressBar: some View {
+        HStack(spacing: 12) {
+            ProgressView().controlSize(.small)
+            Text(model.statusText ?? "Working…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Cancel", role: .cancel) { model.cancelWork() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "xmark.octagon.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.error = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss error")
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+    }
+
+    private func resultBar(_ savedURL: URL) -> some View {
+        let subtitle: String? =
+            if let preview = model.previewImage {
+                "\(preview.width) × \(preview.height) px • PNG"
+            } else {
+                "Saved PNG"
+            }
+        return StudioResultBar(
+            title: savedURL.lastPathComponent,
+            subtitle: subtitle,
+            tint: .green
+        ) {
+            #if os(macOS)
+                Button("Reveal in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([savedURL])
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(item: savedURL) {
+                    Label("Share", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.bordered)
-                .disabled(model.isWorking)
-
-                Button("Choose Image…", systemImage: "photo.on.rectangle") {
-                    isPickingImage = true
+                .controlSize(.small)
+            #else
+                ShareLink(item: savedURL) {
+                    Label("Share PNG", systemImage: "square.and.arrow.up")
                 }
-                .buttonStyle(.bordered)
-                .disabled(model.isWorking)
-
-                Spacer()
-
-                if model.sourceImage != nil {
-                    Button("Clear", role: .destructive) {
-                        model.clear()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isWorking)
-                }
-            }
-
-            if model.previewImage != nil {
-                HStack(spacing: 8) {
-                    Button(
-                        model.copiedRecently ? "Copied" : "Copy PNG",
-                        systemImage: model.copiedRecently ? "checkmark" : "doc.on.clipboard"
-                    ) {
-                        model.copyPreviewPNG()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isWorking)
-
-                    Button("Save PNG…", systemImage: "square.and.arrow.down") {
-                        isPickingSaveFolder = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.isWorking)
-
-                    Spacer()
-                }
-            }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            #endif
         }
     }
 
@@ -621,11 +770,11 @@ public struct ImageStudioActionView: View {
 
                 if let activeRect = activeDragRect(in: fitted) {
                     Rectangle()
-                        .fill(FileLabAction.imageStudio.color.opacity(0.22))
+                        .fill(Self.accentColor.opacity(0.22))
                         .overlay(
                             Rectangle()
                                 .strokeBorder(
-                                    FileLabAction.imageStudio.color,
+                                    Self.accentColor,
                                     style: StrokeStyle(lineWidth: 2, dash: [5, 3])
                                 )
                         )
@@ -724,7 +873,7 @@ public struct ImageStudioActionView: View {
     }
 
     private var redactionSection: some View {
-        Section {
+        Section("Redaction") {
             Toggle(isOn: $model.isRedacting) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Blur Redact")
@@ -751,6 +900,7 @@ public struct ImageStudioActionView: View {
                 .foregroundStyle(.secondary)
                 Spacer()
                 Button("Undo", systemImage: "arrow.uturn.backward") {
+                    StudioHaptics.selection()
                     model.undoLastRedaction()
                 }
                 .buttonStyle(.bordered)
@@ -758,20 +908,58 @@ public struct ImageStudioActionView: View {
                 .disabled(model.options.redactions.isEmpty)
 
                 Button("Clear", role: .destructive) {
+                    StudioHaptics.selection()
                     model.clearRedactions()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(model.options.redactions.isEmpty)
             }
-        } header: {
-            Text("Redaction")
+        }
+    }
+
+    private var exportSection: some View {
+        Section("Export") {
+            Button {
+                StudioHaptics.lightImpact()
+                model.copyPreviewPNG()
+            } label: {
+                Label(
+                    model.copiedRecently ? "Copied PNG" : "Copy PNG",
+                    systemImage: model.copiedRecently ? "checkmark" : "doc.on.clipboard"
+                )
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(model.previewImage == nil || model.isWorking)
+
+            Button {
+                StudioHaptics.lightImpact()
+                #if os(macOS)
+                    isPickingSaveFolder = true
+                #else
+                    isInspectorPresented = false
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        isPickingSaveFolder = true
+                    }
+                #endif
+            } label: {
+                Label("Save PNG…", systemImage: "square.and.arrow.down")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(model.previewImage == nil || model.isWorking)
         }
     }
 
     private func backdropSwatch(_ style: ImageBackdropStyle) -> some View {
         let isSelected = model.options.backdrop == style
         return Button {
+            StudioHaptics.selection()
             model.options.backdrop = style
         } label: {
             VStack(spacing: 4) {
@@ -798,7 +986,7 @@ public struct ImageStudioActionView: View {
                 .overlay(
                     Circle()
                         .strokeBorder(
-                            isSelected ? FileLabAction.imageStudio.color : Color.clear,
+                            isSelected ? Self.accentColor : Color.clear,
                             lineWidth: 2.5
                         )
                         .padding(-3)
@@ -815,6 +1003,7 @@ public struct ImageStudioActionView: View {
     private func aspectRatioPill(_ preset: ImageAspectRatioPreset) -> some View {
         let isSelected = model.options.aspectRatio == preset
         return Button {
+            StudioHaptics.selection()
             model.options.aspectRatio = preset
         } label: {
             Text(preset.title)
@@ -823,7 +1012,7 @@ public struct ImageStudioActionView: View {
                 .padding(.vertical, 6)
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .background(
-                    isSelected ? FileLabAction.imageStudio.color : Color.secondary.opacity(0.14),
+                    isSelected ? Self.accentColor : Color.secondary.opacity(0.14),
                     in: .capsule
                 )
         }
