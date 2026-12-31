@@ -43,9 +43,9 @@ public struct FileLabOverviewView: View {
                     .photoCollage, .videoStoryboard, .videoCrop,
                 ]
             case .fileUtilities:
-                [.archive, .archivePeek, .qrStudio, .checksum]
+                [.archive, .archivePeek, .checksumManifest, .qrStudio, .checksum]
             case .developerUtilities:
-                [.devUtils]
+                [.devUtils, .dataTable]
             }
         }
 
@@ -57,10 +57,10 @@ public struct FileLabOverviewView: View {
                 "Remove backgrounds, batch resize, add camera EXIF frames & watermarks, extract palettes & icons, "
                     + "compose collages, build video storyboards, or crop & watermark videos offline."
             case .fileUtilities:
-                "Create clean archives, peek inside ZIPs and extract files selectively, generate/scan QR codes, "
-                    + "and verify streaming SHA-256/512 checksums offline."
+                "Create clean archives, peek inside ZIPs, generate/verify folder checksum manifests, "
+                    + "scan QR codes, and verify SHA-256/512 hashes offline."
             case .developerUtilities:
-                "Format JSON, encode Base64 or URLs, inspect JWTs without signature verification, "
+                "Format JSON, encode Base64 or URLs, inspect JWTs, explore & convert CSV/TSV/JSON tables, "
                     + "convert timestamps, and generate UUIDs offline."
             }
         }
@@ -136,6 +136,11 @@ public struct FileLabOverviewView: View {
                 "zip", "unzip", "inspect", "peek", "extract", "archive",
                 "ds_store", "selective", "unpack", "contents", "preview",
             ]
+        case .checksumManifest:
+            [
+                "manifest", "shasum", "sha256", "sha512", "checksums", "folder",
+                "integrity", "verify", "tamper", "audit", "delivery", "batch",
+            ]
         case .qrStudio:
             ["qr", "qrcode", "barcode", "scan", "decode", "wifi", "vcard", "link", "url", "generate"]
         case .checksum:
@@ -144,6 +149,11 @@ public struct FileLabOverviewView: View {
             [
                 "json", "base64", "jwt", "url", "uuid", "timestamp",
                 "epoch", "decode", "format", "minify", "prettify", "developer", "unix",
+            ]
+        case .dataTable:
+            [
+                "csv", "tsv", "json", "table", "spreadsheet", "excel", "numbers",
+                "filter", "sort", "stats", "columns", "markdown", "data",
             ]
         }
     }

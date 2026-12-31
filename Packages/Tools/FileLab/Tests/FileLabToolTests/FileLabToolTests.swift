@@ -12,10 +12,10 @@ private func makeLabTempDir() throws -> URL {
 }
 
 @Suite struct FileLabToolTests {
-    @Test func catalogIncludesAllTwelveActions() {
+    @Test func catalogIncludesAllFourteenActions() {
         let tool = FileLabTool()
         #expect(tool.id == "filelab")
-        #expect(FileLabAction.allCases.count == 12)
+        #expect(FileLabAction.allCases.count == 14)
         #expect(FileLabAction.devUtils.id == "dev-utils")
         #expect(FileLabAction(rawValue: "dev-utils") == .devUtils)
         #expect(FileLabAction.devUtils.title == "Text & Dev Utils")
@@ -52,6 +52,14 @@ private func makeLabTempDir() throws -> URL {
         #expect(FileLabAction(rawValue: "archive-peek") == .archivePeek)
         #expect(FileLabAction.archivePeek.title == "Archive Peek & Extract")
         #expect(FileLabAction.archivePeek.systemImage == "doc.zipper")
+        #expect(FileLabAction.dataTable.id == "data-table")
+        #expect(FileLabAction(rawValue: "data-table") == .dataTable)
+        #expect(FileLabAction.dataTable.title == "Data Table Studio")
+        #expect(FileLabAction.dataTable.systemImage == "tablecells.badge.ellipsis")
+        #expect(FileLabAction.checksumManifest.id == "checksum-manifest")
+        #expect(FileLabAction(rawValue: "checksum-manifest") == .checksumManifest)
+        #expect(FileLabAction.checksumManifest.title == "Folder Checksum Manifest")
+        #expect(FileLabAction.checksumManifest.systemImage == "checkmark.seal.fill")
     }
 
     @Test func streamingChecksumComputesExactSHA256AndVerifiesMatch() async throws {

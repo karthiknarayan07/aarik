@@ -37,6 +37,10 @@ public struct FileLabActionView: View {
             BatchImageWatermarkFrameView(model: workspace.watermarkFrame)
         case .archivePeek:
             ArchiveInspectorView(model: workspace.archiveInspector)
+        case .dataTable:
+            DataTableStudioView(model: workspace.dataTable)
+        case .checksumManifest:
+            BatchChecksumManifestView(model: workspace.checksumManifest)
         case .archive, .qrStudio, .checksum:
             FileLabActionContent(model: workspace.model(for: action))
         }
@@ -66,7 +70,7 @@ private struct FileLabActionContent: View {
             case .checksum:
                 checksumSection
             case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .colorPalette,
-                .photoCollage, .watermarkFrame, .archivePeek:
+                .photoCollage, .watermarkFrame, .archivePeek, .dataTable, .checksumManifest:
                 EmptyView()
             }
             if let error = model.error {

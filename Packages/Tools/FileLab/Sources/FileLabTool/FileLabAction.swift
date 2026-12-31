@@ -29,6 +29,8 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case photoCollage = "photo-collage"
     case watermarkFrame = "watermark-frame"
     case archivePeek = "archive-peek"
+    case dataTable = "data-table"
+    case checksumManifest = "checksum-manifest"
 
     public var id: String { rawValue }
 
@@ -36,9 +38,11 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .archive: "Clean Archive & Vault"
         case .archivePeek: "Archive Peek & Extract"
+        case .checksumManifest: "Folder Checksum Manifest"
         case .qrStudio: "QR & Barcode Studio"
         case .checksum: "Checksum & Verify"
         case .devUtils: "Text & Dev Utils"
+        case .dataTable: "Data Table Studio"
         case .imageStudio: "Screenshot & Image Studio"
         case .batchResize: "Batch Resize & Crop"
         case .videoStoryboard: "Video Storyboard"
@@ -53,9 +57,11 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .archive: "archivebox.fill"
         case .archivePeek: "doc.zipper"
+        case .checksumManifest: "checkmark.seal.fill"
         case .qrStudio: "qrcode.viewfinder"
         case .checksum: "checkmark.shield.fill"
         case .devUtils: "chevron.left.forwardslash.chevron.right"
+        case .dataTable: "tablecells.badge.ellipsis"
         case .imageStudio: "wand.and.stars.inverse"
         case .batchResize: "aspectratio"
         case .videoStoryboard: "film.stack"
@@ -70,9 +76,11 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .archive: .indigo
         case .archivePeek: .indigo
+        case .checksumManifest: .green
         case .qrStudio: .teal
         case .checksum: .green
         case .devUtils: .orange
+        case .dataTable: .teal
         case .imageStudio: .purple
         case .batchResize: .blue
         case .videoStoryboard: .indigo
@@ -103,9 +111,11 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .archive: "Create clean .zip archives without .DS_Store clutter or password-encrypted .aar vaults"
         case .archivePeek: "Inspect .zip contents without extracting and selectively unpack files safely"
+        case .checksumManifest: "Generate SHA-256/512 folder manifests and verify deliveries against tampering"
         case .qrStudio: "Generate crisp QR codes offline or decode QR and barcodes from images"
         case .checksum: "Compute streaming SHA-256 and SHA-512 checksums and verify against expected hashes"
         case .devUtils: "Offline JSON, Base64, URL, JWT & Timestamp tools"
+        case .dataTable: "Inspect, filter, sort, profile & convert CSV, TSV and JSON tables offline"
         case .imageStudio: "Remove background, frame screenshots & blur redaction"
         case .batchResize: "Resize & crop images for web, social & thumbnails"
         case .videoStoryboard: "Generate timestamped contact sheets & frame grids from videos"
