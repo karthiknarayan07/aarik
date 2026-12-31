@@ -10,6 +10,8 @@ public struct MetadataOverviewView: View {
     @Environment(\.studioDensity) private var density
 
     @State private var isDropTargeted = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
 
     #if os(macOS)
         @State private var isShowingImporter = false
@@ -20,8 +22,66 @@ public struct MetadataOverviewView: View {
         self.onDropFiles = onDropFiles
     }
 
+    private static let actionsByID: [String: MetadataAction] = Dictionary(
+        uniqueKeysWithValues: MetadataAction.allCases.map { ($0.id, $0) }
+    )
+
+    private static let searchIndex: StudioCatalogSearchIndex = StudioCatalogSearchIndex(
+        entries: MetadataAction.allCases.map { action in
+            StudioCatalogEntry(
+                id: action.id,
+                title: action.title,
+                subtitle: action.summary,
+                keywords: Self.keywords(for: action),
+                category: "Privacy & File Tools"
+            )
+        }
+    )
+
+    private static func keywords(for action: MetadataAction) -> [String] {
+        switch action {
+        case .scrub:
+            [
+                "gps", "location", "coordinates", "exif", "iptc", "xmp", "strip",
+                "remove", "privacy", "sanitize", "camera", "serial", "author", "anonymize",
+            ]
+        case .inspect:
+            [
+                "exif", "tags", "audit", "viewer", "diff", "side by side",
+                "camera", "lens", "privacy", "check", "hidden", "properties",
+            ]
+        case .specMatrix:
+            [
+                "specs", "codec", "bitrate", "resolution", "fps", "hdr", "compare",
+                "table", "csv", "markdown", "export", "mediainfo", "ffprobe", "technical",
+            ]
+        case .fixDates:
+            [
+                "timestamp", "timestamps", "timezone", "time zone", "clock", "shift",
+                "date", "created", "modified", "exif date", "chronological", "sync",
+            ]
+        case .rename:
+            [
+                "bulk", "pattern", "template", "tokens", "counter", "sequence",
+                "prefix", "suffix", "find", "replace", "undo", "filenames",
+            ]
+        }
+    }
+
     private var gridColumns: [GridItem] {
         [GridItem(.adaptive(minimum: 220), spacing: density.gridSpacing)]
+    }
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var visibleActions: [MetadataAction] {
+        let query = trimmedQuery
+        if query.isEmpty {
+            return MetadataAction.allCases
+        }
+        return Self.searchIndex.search(query).compactMap { Self.actionsByID[$0] }
     }
 
     public var body: some View {
@@ -42,12 +102,22 @@ public struct MetadataOverviewView: View {
                     }
                 #endif
 
-                VStack(alignment: .leading, spacing: density.gridSpacing) {
-                    sectionHeader(title: "Privacy & File Tools", count: MetadataAction.allCases.count)
+                filterBar
 
-                    LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
-                        ForEach(MetadataAction.allCases) { action in
-                            actionTile(action)
+                let actions = visibleActions
+                if actions.isEmpty {
+                    emptyFilterView
+                } else {
+                    VStack(alignment: .leading, spacing: density.gridSpacing) {
+                        sectionHeader(
+                            title: trimmedQuery.isEmpty ? "Privacy & File Tools" : "Best Matches",
+                            count: actions.count
+                        )
+
+                        LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
+                            ForEach(actions) { action in
+                                actionTile(action)
+                            }
                         }
                     }
                 }
@@ -82,6 +152,79 @@ public struct MetadataOverviewView: View {
                 onDropFiles?(supported)
             }
         #endif
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField("Filter privacy & file tools…", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .focused($isSearchFocused)
+                .onSubmit {}
+                .onKeyPress(.escape) {
+                    guard !searchText.isEmpty || isSearchFocused else { return .ignored }
+                    if !searchText.isEmpty {
+                        StudioHaptics.selection()
+                        searchText = ""
+                    } else {
+                        isSearchFocused = false
+                    }
+                    return .handled
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    StudioHaptics.selection()
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+        #if os(macOS)
+            .background {
+                Button("") {
+                    isSearchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+            }
+        #endif
+    }
+
+    private var emptyFilterView: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("No matching privacy & file tools")
+                .font(.headline)
+            Text("Try another search term or show all privacy & file tools.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("Show All Tools") {
+                StudioHaptics.selection()
+                searchText = ""
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     private func sectionHeader(title: String, count: Int) -> some View {

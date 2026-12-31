@@ -68,6 +68,77 @@ public struct PDFOverviewView: View {
         }
     #endif
 
+    private static let actionsByID: [String: PDFAction] = Dictionary(
+        uniqueKeysWithValues: PDFAction.allCases.map { ($0.id, $0) }
+    )
+
+    private static let searchIndex: StudioCatalogSearchIndex = StudioCatalogSearchIndex(
+        entries: Category.groupedSections.flatMap { category in
+            category.actions.map { action in
+                StudioCatalogEntry(
+                    id: action.id,
+                    title: action.title,
+                    subtitle: action.summary,
+                    keywords: Self.keywords(for: action),
+                    category: category.rawValue
+                )
+            }
+        }
+    )
+
+    private static func keywords(for action: PDFAction) -> [String] {
+        switch action {
+        case .compare:
+            ["diff", "changes", "redline", "side by side", "versions", "revisions", "contract"]
+        case .organize:
+            ["reorder", "rearrange", "delete", "pages", "thumbnails", "sort", "remove"]
+        case .outlineEditor:
+            [
+                "bookmark", "bookmarks", "toc", "table of contents",
+                "chapter", "chapters", "split", "headings", "markdown", "navigation",
+            ]
+        case .compress:
+            ["shrink", "smaller", "reduce", "size", "email", "optimize", "kb", "mb", "lightweight"]
+        case .ocr:
+            ["scan", "scanned", "searchable", "recognize", "vision", "copy text", "transcript"]
+        case .batchOCR:
+            ["scan", "text", "vision", "receipt", "invoice", "searchable", "bulk", "entities", "extract"]
+        case .extractTables:
+            [
+                "csv", "tsv", "excel", "numbers", "invoice", "receipt",
+                "spreadsheet", "json", "markdown", "rows", "columns",
+            ]
+        case .extract:
+            ["pull", "subset", "range", "export pages", "keep", "select"]
+        case .merge:
+            ["combine", "join", "concat", "append", "stitch", "binder", "unite"]
+        case .split:
+            ["divide", "break", "separate", "ranges", "burst", "chunk", "slice"]
+        case .rotate:
+            ["turn", "flip", "orientation", "landscape", "portrait", "sideways", "upside down", "90"]
+        case .imagesToPDF:
+            ["jpg", "jpeg", "png", "heic", "photos", "pictures", "a4", "letter", "combine", "album"]
+        case .pdfToImages:
+            ["png", "jpg", "jpeg", "render", "rasterize", "export", "screenshots", "slides"]
+        case .docToPDF:
+            ["markdown", "md", "html", "rtf", "txt", "plain text", "webpage", "convert", "print"]
+        case .lock:
+            ["password", "encrypt", "protect", "secure", "aes", "restrict"]
+        case .unlock:
+            ["decrypt", "unprotect", "remove password", "open"]
+        case .fillForm:
+            ["acroform", "fields", "checkbox", "flatten", "application", "tax", "w9", "interactive"]
+        case .sign:
+            ["signature", "initial", "initials", "date", "stamp", "approve", "contract", "autograph"]
+        case .watermark:
+            ["stamp", "draft", "confidential", "diagonal", "overlay", "brand", "copyright"]
+        case .pageNumbers:
+            ["bates", "folio", "header", "footer", "numbering", "legal", "exhibit"]
+        case .redact:
+            ["blackout", "black out", "censor", "hide", "sanitize", "ssn", "pii", "erase", "privacy"]
+        }
+    }
+
     private var gridColumns: [GridItem] {
         [GridItem(.adaptive(minimum: 220), spacing: density.gridSpacing)]
     }
@@ -78,19 +149,20 @@ public struct PDFOverviewView: View {
 
     private var visibleSections: [(title: String, actions: [PDFAction])] {
         let query = trimmedQuery
-        let matches: (PDFAction) -> Bool = { action in
-            guard !query.isEmpty else { return true }
-            return action.title.localizedStandardContains(query)
-                || action.summary.localizedStandardContains(query)
-        }
-        if selectedCategory == .all {
-            return Category.groupedSections.compactMap { category in
-                let filtered = category.actions.filter(matches)
-                return filtered.isEmpty ? nil : (category.rawValue, filtered)
+        if query.isEmpty {
+            if selectedCategory == .all {
+                return Category.groupedSections.map { ($0.rawValue, $0.actions) }
             }
+            return [(selectedCategory.rawValue, selectedCategory.actions)]
         }
-        let filtered = selectedCategory.actions.filter(matches)
-        return filtered.isEmpty ? [] : [(selectedCategory.rawValue, filtered)]
+
+        let categoryFilter = selectedCategory == .all ? nil : selectedCategory.rawValue
+        let rankedActions = Self.searchIndex
+            .search(query, category: categoryFilter)
+            .compactMap { Self.actionsByID[$0] }
+        guard !rankedActions.isEmpty else { return [] }
+        let sectionTitle = selectedCategory == .all ? "Best Matches" : selectedCategory.rawValue
+        return [(sectionTitle, rankedActions)]
     }
 
     public var body: some View {
@@ -190,6 +262,16 @@ public struct PDFOverviewView: View {
                     .font(.subheadline)
                     .focused($isSearchFocused)
                     .onSubmit {}
+                    .onKeyPress(.escape) {
+                        guard !searchText.isEmpty || isSearchFocused else { return .ignored }
+                        if !searchText.isEmpty {
+                            StudioHaptics.selection()
+                            searchText = ""
+                        } else {
+                            isSearchFocused = false
+                        }
+                        return .handled
+                    }
 
                 if !searchText.isEmpty {
                     Button {

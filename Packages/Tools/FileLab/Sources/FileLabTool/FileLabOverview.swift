@@ -72,6 +72,82 @@ public struct FileLabOverviewView: View {
         ]
     }
 
+    private struct DisplaySection: Identifiable {
+        let id: String
+        let title: String
+        let actions: [FileLabAction]
+        let footer: String?
+        let showsDevUtilityBadges: Bool
+    }
+
+    private static let actionsByID: [String: FileLabAction] = Dictionary(
+        uniqueKeysWithValues: FileLabAction.allCases.map { ($0.id, $0) }
+    )
+
+    private static let searchIndex: StudioCatalogSearchIndex = StudioCatalogSearchIndex(
+        entries: Category.groupedSections.flatMap { category in
+            category.actions.map { action in
+                StudioCatalogEntry(
+                    id: action.id,
+                    title: action.title,
+                    subtitle: action.summary,
+                    keywords: Self.keywords(for: action),
+                    category: category.rawValue
+                )
+            }
+        }
+    )
+
+    private static func keywords(for action: FileLabAction) -> [String] {
+        switch action {
+        case .imageStudio:
+            [
+                "background", "remove bg", "cutout", "screenshot", "mockup",
+                "blur", "redact", "pixelate", "annotate", "shadow",
+            ]
+        case .batchResize:
+            [
+                "resize", "crop", "scale", "dimensions", "thumbnail",
+                "thumbnails", "webp", "jpeg", "png", "social", "bulk",
+            ]
+        case .watermarkFrame:
+            [
+                "exif", "camera", "leica", "polaroid", "frame", "border",
+                "watermark", "copyright", "photo", "gallery", "film", "fujifilm",
+            ]
+        case .colorPalette:
+            [
+                "hex", "rgb", "hsl", "swatch", "swatches", "wcag",
+                "contrast", "accessibility", "icon", "appicon", "slicer", "eyedropper",
+            ]
+        case .photoCollage:
+            ["grid", "bento", "polaroid", "layout", "montage", "scrapbook", "mosaic", "strip"]
+        case .videoStoryboard:
+            ["contact sheet", "frames", "thumbnails", "timestamps", "preview", "filmstrip", "scene", "capture"]
+        case .videoCrop:
+            [
+                "reframe", "aspect ratio", "9:16", "1:1", "16:9",
+                "vertical", "reels", "shorts", "tiktok", "watermark", "logo",
+            ]
+        case .archive:
+            ["zip", "aar", "vault", "compress", "encrypt", "password", "ds_store", "bundle", "pack", "folder"]
+        case .archivePeek:
+            [
+                "zip", "unzip", "inspect", "peek", "extract", "archive",
+                "ds_store", "selective", "unpack", "contents", "preview",
+            ]
+        case .qrStudio:
+            ["qr", "qrcode", "barcode", "scan", "decode", "wifi", "vcard", "link", "url", "generate"]
+        case .checksum:
+            ["hash", "sha", "sha256", "sha-256", "sha512", "sha-512", "digest", "verify", "integrity", "compare"]
+        case .devUtils:
+            [
+                "json", "base64", "jwt", "url", "uuid", "timestamp",
+                "epoch", "decode", "format", "minify", "prettify", "developer", "unix",
+            ]
+        }
+    }
+
     private var gridColumns: [GridItem] {
         [GridItem(.adaptive(minimum: 220), spacing: density.gridSpacing)]
     }
@@ -80,18 +156,35 @@ public struct FileLabOverviewView: View {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var visibleSections: [(category: Category, actions: [FileLabAction])] {
+    private var visibleSections: [DisplaySection] {
         let query = trimmedQuery
-        let matches: (FileLabAction) -> Bool = { action in
-            guard !query.isEmpty else { return true }
-            return action.title.localizedStandardContains(query)
-                || action.summary.localizedStandardContains(query)
+        if query.isEmpty {
+            let categories = selectedCategory == .all ? Category.groupedSections : [selectedCategory]
+            return categories.map { category in
+                DisplaySection(
+                    id: category.id,
+                    title: category.rawValue,
+                    actions: category.actions,
+                    footer: category.footer,
+                    showsDevUtilityBadges: category == .developerUtilities
+                )
+            }
         }
-        let categories = selectedCategory == .all ? Category.groupedSections : [selectedCategory]
-        return categories.compactMap { category in
-            let filtered = category.actions.filter(matches)
-            return filtered.isEmpty ? nil : (category, filtered)
-        }
+
+        let categoryFilter = selectedCategory == .all ? nil : selectedCategory.rawValue
+        let rankedActions = Self.searchIndex
+            .search(query, category: categoryFilter)
+            .compactMap { Self.actionsByID[$0] }
+        guard !rankedActions.isEmpty else { return [] }
+        return [
+            DisplaySection(
+                id: "search-results",
+                title: selectedCategory == .all ? "Best Matches" : selectedCategory.rawValue,
+                actions: rankedActions,
+                footer: selectedCategory == .all ? nil : selectedCategory.footer,
+                showsDevUtilityBadges: rankedActions.contains(.devUtils)
+            )
+        ]
     }
 
     public var body: some View {
@@ -117,9 +210,9 @@ public struct FileLabOverviewView: View {
                 if visibleSections.isEmpty {
                     emptyFilterView
                 } else {
-                    ForEach(visibleSections, id: \.category.id) { section in
+                    ForEach(visibleSections) { section in
                         VStack(alignment: .leading, spacing: density.gridSpacing) {
-                            sectionHeader(title: section.category.rawValue, count: section.actions.count)
+                            sectionHeader(title: section.title, count: section.actions.count)
 
                             LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
                                 ForEach(section.actions) { action in
@@ -127,13 +220,15 @@ public struct FileLabOverviewView: View {
                                 }
                             }
 
-                            if section.category == .developerUtilities {
+                            if section.showsDevUtilityBadges {
                                 devUtilityBadges
                             }
 
-                            Text(section.category.footer)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                            if let footer = section.footer, !footer.isEmpty {
+                                Text(footer)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -177,6 +272,16 @@ public struct FileLabOverviewView: View {
                     .font(.subheadline)
                     .focused($isSearchFocused)
                     .onSubmit {}
+                    .onKeyPress(.escape) {
+                        guard !searchQuery.isEmpty || isSearchFocused else { return .ignored }
+                        if !searchQuery.isEmpty {
+                            StudioHaptics.selection()
+                            searchQuery = ""
+                        } else {
+                            isSearchFocused = false
+                        }
+                        return .handled
+                    }
 
                 if !searchQuery.isEmpty {
                     Button {

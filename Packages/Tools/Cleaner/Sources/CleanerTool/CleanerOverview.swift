@@ -10,6 +10,8 @@ public struct CleanerOverviewView: View {
     @Environment(\.studioDensity) private var density
 
     @State private var isDropTargeted = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
 
     #if os(macOS)
         @State private var isShowingImporter = false
@@ -20,8 +22,71 @@ public struct CleanerOverviewView: View {
         self.onDropFiles = onDropFiles
     }
 
+    private static let actionsByID: [String: CleanerAction] = Dictionary(
+        uniqueKeysWithValues: CleanerAction.allCases.map { ($0.id, $0) }
+    )
+
+    private static let searchIndex: StudioCatalogSearchIndex = StudioCatalogSearchIndex(
+        entries: CleanerAction.allCases.map { action in
+            StudioCatalogEntry(
+                id: action.id,
+                title: action.title,
+                subtitle: action.summary,
+                keywords: Self.keywords(for: action),
+                category: "Cleanup Tools"
+            )
+        }
+    )
+
+    private static func keywords(for action: CleanerAction) -> [String] {
+        switch action {
+        case .duplicates:
+            [
+                "duplicate", "copies", "exact", "similar", "burst", "bursts",
+                "dedupe", "deduplicate", "sharpest", "clone", "redundant",
+            ]
+        case .clutter:
+            [
+                "storage", "space", "disk", "large", "biggest", "oversized",
+                "breakdown", "treemap", "junk", "folders", "size", "usage",
+            ]
+        case .photosAudit:
+            [
+                "4k", "video", "live photo", "live photos", "raw", "dng",
+                "icloud", "library", "bloat", "hevc", "heavy",
+            ]
+        case .photosDeepHygiene:
+            [
+                "blurry", "blur", "out of focus", "dark", "pocket", "screenshots",
+                "screenshot", "bad", "fuzzy", "underexposed", "hygiene", "cleanup",
+            ]
+        case .folderDiff:
+            [
+                "diff", "compare", "sync", "missing", "changed", "identical",
+                "backup", "mirror", "two folders", "delta",
+            ]
+        case .organizeFolder:
+            [
+                "sort", "tidy", "messy", "downloads", "desktop", "rules",
+                "date", "type", "undo", "auto", "clean up", "file",
+            ]
+        }
+    }
+
     private var gridColumns: [GridItem] {
         [GridItem(.adaptive(minimum: 220), spacing: density.gridSpacing)]
+    }
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var visibleActions: [CleanerAction] {
+        let query = trimmedQuery
+        if query.isEmpty {
+            return CleanerAction.allCases
+        }
+        return Self.searchIndex.search(query).compactMap { Self.actionsByID[$0] }
     }
 
     public var body: some View {
@@ -42,12 +107,22 @@ public struct CleanerOverviewView: View {
                     }
                 #endif
 
-                VStack(alignment: .leading, spacing: density.gridSpacing) {
-                    sectionHeader(title: "Cleanup Tools", count: CleanerAction.allCases.count)
+                filterBar
 
-                    LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
-                        ForEach(CleanerAction.allCases) { action in
-                            actionTile(action)
+                let actions = visibleActions
+                if actions.isEmpty {
+                    emptyFilterView
+                } else {
+                    VStack(alignment: .leading, spacing: density.gridSpacing) {
+                        sectionHeader(
+                            title: trimmedQuery.isEmpty ? "Cleanup Tools" : "Best Matches",
+                            count: actions.count
+                        )
+
+                        LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
+                            ForEach(actions) { action in
+                                actionTile(action)
+                            }
                         }
                     }
                 }
@@ -78,6 +153,79 @@ public struct CleanerOverviewView: View {
                 onDropFiles?(urls)
             }
         #endif
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField("Filter cleanup tools…", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .focused($isSearchFocused)
+                .onSubmit {}
+                .onKeyPress(.escape) {
+                    guard !searchText.isEmpty || isSearchFocused else { return .ignored }
+                    if !searchText.isEmpty {
+                        StudioHaptics.selection()
+                        searchText = ""
+                    } else {
+                        isSearchFocused = false
+                    }
+                    return .handled
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    StudioHaptics.selection()
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, density.rowVerticalPadding + 2)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+        #if os(macOS)
+            .background {
+                Button("") {
+                    isSearchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+            }
+        #endif
+    }
+
+    private var emptyFilterView: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("No matching cleanup tools")
+                .font(.headline)
+            Text("Try another search term or show all cleanup tools.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("Show All Tools") {
+                StudioHaptics.selection()
+                searchText = ""
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     private func sectionHeader(title: String, count: Int) -> some View {
