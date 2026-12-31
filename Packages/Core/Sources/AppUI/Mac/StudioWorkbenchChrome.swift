@@ -41,8 +41,8 @@
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
-                            ForEach(store.tabs) { tab in
-                                tabPill(tab)
+                            ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
+                                tabPill(tab, index: index)
                                     .id(tab.id)
                             }
                         }
@@ -88,13 +88,19 @@
         }
 
         @ViewBuilder
-        private func tabPill(_ tab: StudioWorkspaceTab) -> some View {
+        private func tabPill(_ tab: StudioWorkspaceTab, index: Int) -> some View {
             let isActive = tab.id == store.activeTabID
             let isHovered = hoveredTabID == tab.id
             let isDropTargeted = dropTargetedTabID == tab.id
             let canClose = store.tabs.count > 1 && !(tab.destination == .home && tab.isPinned)
+            let hasClosableOtherTabs = store.tabs.contains {
+                $0.id != tab.id && !$0.isPinned && $0.destination != .home
+            }
             let tintColor = tab.tint.color
             let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+            let shortcutHint = tabShortcutHint(forIndex: index)
+            let tooltipText = shortcutHint.map { "\(tab.title) (\($0))" } ?? tab.title
+            let tabAccessibilityLabel = tab.isPinned ? "\(tab.title), Pinned" : tab.title
 
             let pill = HStack(spacing: 6) {
                 Button {
@@ -105,6 +111,7 @@
                             .symbolRenderingMode(.hierarchical)
                             .font(.system(size: 12, weight: isActive ? .semibold : .medium))
                             .foregroundStyle(isActive || isDropTargeted ? tintColor : Color.secondary)
+                            .accessibilityHidden(true)
 
                         Text(tab.title)
                             .font(.caption.weight(isActive ? .semibold : .medium))
@@ -116,12 +123,16 @@
                             Image(systemName: "pin.fill")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(isActive ? tintColor : Color.secondary)
-                                .accessibilityLabel("Pinned")
+                                .accessibilityHidden(true)
                         }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(tooltipText)
+                .accessibilityLabel(tabAccessibilityLabel)
+                .accessibilityHint(isActive ? "Active workspace tab" : "Switches to \(tab.title)")
+                .accessibilityAddTraits(isActive ? .isSelected : [])
 
                 if canClose && (isHovered || isActive) {
                     Button {
@@ -134,8 +145,9 @@
                             .background(Color.primary.opacity(isHovered ? 0.1 : 0.05), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("Close Tab")
+                    .help("Close Tab (⌘W)")
                     .accessibilityLabel("Close \(tab.title)")
+                    .accessibilityHint("Closes this workspace tab")
                 }
             }
             .padding(.horizontal, 10)
@@ -188,17 +200,23 @@
                     }
                 }
 
-                if store.tabs.count > 1 {
-                    Button {
-                        closeOtherTabs(keeping: tab)
-                    } label: {
-                        Label("Close Other Tabs", systemImage: "xmark.square")
-                    }
+                Button {
+                    closeOtherTabs(keeping: tab)
+                } label: {
+                    Label("Close Other Tabs", systemImage: "xmark.square")
                 }
+                .disabled(!hasClosableOtherTabs)
+
+                Divider()
+
+                Button {
+                    reopenLastClosedTab()
+                } label: {
+                    Label("Reopen Closed Tab", systemImage: "arrow.uturn.backward")
+                }
+                .disabled(!store.canReopenClosedTab)
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(tab.title)
-            .accessibilityAddTraits(isActive ? .isSelected : [])
 
             if let onDropOnTab {
                 pill.dropDestination(for: URL.self) { urls, _ in
@@ -216,6 +234,16 @@
             } else {
                 pill
             }
+        }
+
+        private func tabShortcutHint(forIndex index: Int) -> String? {
+            if index < 8 {
+                return "⌘\(index + 1)"
+            }
+            if index == store.tabs.count - 1 {
+                return "⌘9"
+            }
+            return nil
         }
 
         private var newTabButton: some View {
@@ -268,6 +296,15 @@
             }
             if store.activeTabID != previousActiveID {
                 onSelectTab(store.activeTab)
+            }
+        }
+
+        private func reopenLastClosedTab() {
+            let reopened = withAnimation(Motion.animation(.snappy(duration: 0.24), reduceMotion: reduceMotion)) {
+                store.reopenLastClosedTab()
+            }
+            if let reopened {
+                onSelectTab(reopened)
             }
         }
     }
@@ -519,8 +556,9 @@
             chainOutput: StudioOutputChainAction
         ) -> some View {
             Menu {
-                ForEach(StudioOutputChainTarget.availableTargets) { target in
+                ForEach(StudioOutputChainTarget.targets(for: urls)) { target in
                     Button {
+                        StudioHaptics.selection()
                         chainOutput(urls, target: target)
                         toast?.show(
                             "Sent to \(target.title)",

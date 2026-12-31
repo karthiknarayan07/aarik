@@ -63,6 +63,7 @@ final class MacShell {
     let toast = StudioToastCenter()
     let navHistory = StudioNavigationHistory()
     let workspaceTabs: StudioWorkspaceTabStore
+    let presetFavorites: StudioPresetFavoritesStore
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
     @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
     @ObservationIgnored lazy var instantHUD = InstantActionHUDController(shell: self)
@@ -233,6 +234,7 @@ final class MacShell {
             enabledToolIDs: enabledToolIDs
         )
         self.workspaceTabs = StudioWorkspaceTabStore(defaults: defaults)
+        self.presetFavorites = StudioPresetFavoritesStore(defaults: defaults)
         self.useIconRail = defaults.object(forKey: Self.useIconRailDefaultsKey) as? Bool ?? true
         self.sessionState = restoredSession
         self.sidebarVisibility = restoredSession.isSidebarHidden ? .detailOnly : .all
@@ -272,15 +274,8 @@ final class MacShell {
         convert.host = host
         navHistory.record(StudioNavEntry(toolID: "home"))
         let isUITesting = ProcessInfo.processInfo.arguments.contains("-uiTesting")
-        if !isUITesting, let toolID = restoredSession.activeToolID {
-            if toolID == convert.tool.id {
-                scene.selection = .page(.localFiles)
-                requestedToolRoute = nil
-            } else {
-                requestedToolRoute = MacToolRoute(toolID: toolID, page: restoredSession.activePage)
-            }
-            navHistory.record(StudioNavEntry(toolID: toolID, page: restoredSession.activePage))
-            syncTabForTool(id: toolID, page: restoredSession.activePage)
+        if !isUITesting {
+            restoreInitialWorkspaceRoute(restoredSession: restoredSession, enabledToolIDs: enabledToolIDs)
         } else {
             syncTabForPrimaryPage(.home)
         }
@@ -483,9 +478,23 @@ final class MacShell {
         }
     }
 
+    @discardableResult
+    func reopenLastClosedTab() -> Bool {
+        guard let reopened = workspaceTabs.reopenLastClosedTab() else { return false }
+        StudioHaptics.selection()
+        activateTab(reopened)
+        return true
+    }
+
     func selectTab(at index: Int) {
         guard index >= 0, index < workspaceTabs.tabs.count else { return }
-        workspaceTabs.selectTab(at: index)
+        workspaceTabs.selectTab(atIndex: index)
+        activateTab(workspaceTabs.activeTab)
+    }
+
+    func selectLastTab() {
+        guard !workspaceTabs.tabs.isEmpty else { return }
+        workspaceTabs.selectLastTab()
         activateTab(workspaceTabs.activeTab)
     }
 
@@ -499,6 +508,95 @@ final class MacShell {
         guard workspaceTabs.tabs.count > 1 else { return }
         workspaceTabs.selectPreviousTab()
         activateTab(workspaceTabs.activeTab)
+    }
+
+    func isPresetAvailable(_ preset: StudioSavedPreset) -> Bool {
+        let resolved = resolvedRoute(for: preset)
+        return toolAvailability.isEnabled(resolved.toolID)
+    }
+
+    func openPreset(_ preset: StudioSavedPreset) {
+        presetFavorites.recordUse(id: preset.id)
+        let resolved = resolvedRoute(for: preset)
+        openTool(id: resolved.toolID, page: resolved.page)
+        toast.show(
+            "Opened \(preset.title)",
+            systemImage: preset.systemImage,
+            tint: preset.tint.color
+        )
+    }
+
+    private func resolvedRoute(for preset: StudioSavedPreset) -> (toolID: String, page: String?) {
+        let normalizedPage = preset.page.flatMap { $0.isEmpty ? nil : $0 }
+        if tools.contains(where: { $0.id == preset.toolID }) {
+            return (preset.toolID, normalizedPage)
+        }
+        if let normalizedPage {
+            if FileLabAction(rawValue: normalizedPage) != nil {
+                return (FileLabTool().id, normalizedPage)
+            }
+            if PDFAction(rawValue: normalizedPage) != nil {
+                return (DocumentTool().id, normalizedPage)
+            }
+            if AudioAction(rawValue: normalizedPage) != nil {
+                return (AudioTool().id, normalizedPage)
+            }
+            if MetadataAction(rawValue: normalizedPage) != nil {
+                return (MetadataTool().id, normalizedPage)
+            }
+            if CleanerAction.from(page: normalizedPage) != nil {
+                return (CleanerTool().id, normalizedPage)
+            }
+        }
+        return (convert.tool.id, normalizedPage)
+    }
+
+    private func restoreInitialWorkspaceRoute(
+        restoredSession: MacSessionState,
+        enabledToolIDs: Set<String>
+    ) {
+        switch workspaceTabs.activeTab.destination {
+        case .ask:
+            scene.selection = .ask
+            requestedToolRoute = nil
+            navHistory.record(StudioNavEntry(toolID: "ask"))
+            return
+        case .media(let page) where enabledToolIDs.contains(convert.tool.id):
+            applyInitialMediaPage(page)
+            requestedToolRoute = nil
+            navHistory.record(StudioNavEntry(toolID: convert.tool.id, page: page))
+            return
+        case .suite(let toolID, let page) where enabledToolIDs.contains(toolID):
+            requestedToolRoute = MacToolRoute(toolID: toolID, page: page)
+            navHistory.record(StudioNavEntry(toolID: toolID, page: page))
+            return
+        case .home, .media, .suite:
+            break
+        }
+
+        if let toolID = restoredSession.activeToolID {
+            if toolID == convert.tool.id {
+                applyInitialMediaPage(restoredSession.activePage)
+                requestedToolRoute = nil
+            } else {
+                requestedToolRoute = MacToolRoute(toolID: toolID, page: restoredSession.activePage)
+            }
+            navHistory.record(StudioNavEntry(toolID: toolID, page: restoredSession.activePage))
+            syncTabForTool(id: toolID, page: restoredSession.activePage)
+        } else {
+            syncTabForPrimaryPage(.home)
+        }
+    }
+
+    private func applyInitialMediaPage(_ page: String?) {
+        let normalizedPage = page.flatMap { $0.isEmpty ? nil : $0 }
+        if let normalizedPage, let resolved = VideoPage(persistenceKey: normalizedPage),
+            resolved != .overview, resolved != .ask
+        {
+            scene.selection = .page(resolved)
+        } else {
+            scene.selection = .page(.localFiles)
+        }
     }
 
     func toggleSessionOutputsTray() {

@@ -146,7 +146,7 @@ public enum StudioShortcutRegistry: Sendable {
             category: .navigation,
             title: "Switch Studio Suite",
             detail: "Jump directly to Studio Home or any enabled studio suite",
-            keyDisplay: "⌘1–6",
+            keyDisplay: "⌥⌘1–7",
             keyCharacter: "1",
             platform: .macOS
         ),
@@ -160,12 +160,30 @@ public enum StudioShortcutRegistry: Sendable {
             platform: .macOS
         ),
         StudioShortcutDescriptor(
+            id: "navigation.reopenClosedTab",
+            category: .navigation,
+            title: "Reopen Closed Tab",
+            detail: "Restore the most recently closed workbench tab",
+            keyDisplay: "⇧⌘T",
+            keyCharacter: "t",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
             id: "navigation.closeTab",
             category: .navigation,
             title: "Close Tab",
             detail: "Close the currently active workbench tab",
             keyDisplay: "⌘W",
             keyCharacter: "w",
+            platform: .macOS
+        ),
+        StudioShortcutDescriptor(
+            id: "navigation.jumpToTab",
+            category: .navigation,
+            title: "Jump to Tab",
+            detail: "Switch directly to open tab 1–8, or press ⌘9 for the last tab",
+            keyDisplay: "⌘1–9",
+            keyCharacter: "1",
             platform: .macOS
         ),
         StudioShortcutDescriptor(

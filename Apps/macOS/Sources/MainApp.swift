@@ -35,7 +35,7 @@ private struct UpdateCommands: Commands {
     }
 }
 
-/// File menu → New Tool Tab… (⌘T) and Close Tab (⌘W).
+/// File menu → New Tool Tab… (⌘T), Reopen Closed Tab (⇧⌘T), and Close Tab (⌘W).
 private struct WorkbenchTabCommands: Commands {
     let shell: MacShell
 
@@ -45,6 +45,11 @@ private struct WorkbenchTabCommands: Commands {
                 shell.openCommandPalette()
             }
             .keyboardShortcut("t", modifiers: .command)
+            Button("Reopen Closed Tab") {
+                shell.reopenLastClosedTab()
+            }
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+            .disabled(!shell.workspaceTabs.canReopenClosedTab)
             Button("Close Tab") {
                 shell.closeActiveTab()
             }
@@ -116,6 +121,25 @@ private struct ViewCommands: Commands {
             }
             .keyboardShortcut(.tab, modifiers: [.control, .shift])
             .disabled(shell.workspaceTabs.tabs.count <= 1)
+            Menu("Select Tab") {
+                ForEach(0..<8, id: \.self) { index in
+                    let title =
+                        index < shell.workspaceTabs.tabs.count
+                        ? shell.workspaceTabs.tabs[index].title
+                        : "Tab \(index + 1)"
+                    Button(title) {
+                        shell.selectTab(at: index)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                    .disabled(index >= shell.workspaceTabs.tabs.count)
+                }
+                Divider()
+                Button("Last Tab") {
+                    shell.selectLastTab()
+                }
+                .keyboardShortcut("9", modifiers: .command)
+                .disabled(shell.workspaceTabs.tabs.count <= 1)
+            }
             Divider()
             Button("Back") {
                 shell.navigateBack()
@@ -166,7 +190,7 @@ private struct ToolMenuItem: Identifiable {
     let shortcut: KeyEquivalent?
 }
 
-/// Tools menu for jumping directly to Studio Home (⌘1) or any enabled studio tool (⌘2–⌘6).
+/// Tools menu for jumping directly to Studio Home (⌥⌘1) or any enabled studio tool (⌥⌘2–⌥⌘7).
 private struct ToolsCommands: Commands {
     let shell: MacShell
 
@@ -175,7 +199,7 @@ private struct ToolsCommands: Commands {
             ToolMenuItem(
                 id: tool.id,
                 title: tool.title,
-                shortcut: index < 5 ? KeyEquivalent(Character("\(index + 2)")) : nil
+                shortcut: index < 6 ? KeyEquivalent(Character("\(index + 2)")) : nil
             )
         }
     }
@@ -185,14 +209,14 @@ private struct ToolsCommands: Commands {
             Button("Studio Home") {
                 shell.openSuite(at: 0)
             }
-            .keyboardShortcut("1", modifiers: .command)
+            .keyboardShortcut("1", modifiers: [.command, .option])
             Divider()
             ForEach(toolItems) { item in
                 if let shortcut = item.shortcut {
                     Button(item.title) {
                         shell.openTool(id: item.id)
                     }
-                    .keyboardShortcut(shortcut, modifiers: .command)
+                    .keyboardShortcut(shortcut, modifiers: [.command, .option])
                 } else {
                     Button(item.title) {
                         shell.openTool(id: item.id)

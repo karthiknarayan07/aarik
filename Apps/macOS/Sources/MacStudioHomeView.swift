@@ -16,8 +16,10 @@ struct MacStudioHomeView: View {
 
     @Environment(\.studioDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isDropTargeted = false
     @State private var isPickingFiles = false
+    @State private var hoveredPresetID: String?
 
     var body: some View {
         ScrollView {
@@ -45,6 +47,11 @@ struct MacStudioHomeView: View {
                 }
 
                 storageAndActivityPulseCard
+
+                if !pinnedPresets.isEmpty {
+                    pinnedPresetsSection
+                }
+
                 suitesBentoSection
 
                 if !recentPills.isEmpty {
@@ -442,6 +449,171 @@ struct MacStudioHomeView: View {
                 .lineLimit(1)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Pinned Quick Presets Strip
+
+    private var pinnedPresets: [StudioSavedPreset] {
+        shell.presetFavorites.pinnedPresets.filter { shell.isPresetAvailable($0) }
+    }
+
+    private var pinnedPresetsSection: some View {
+        let allAvailablePresets = shell.presetFavorites.recentPresets.filter { shell.isPresetAvailable($0) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "pin.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Text("Pinned Quick Presets")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                }
+
+                Spacer(minLength: 8)
+
+                Menu {
+                    ForEach(allAvailablePresets) { preset in
+                        Button {
+                            StudioHaptics.selection()
+                            shell.presetFavorites.togglePin(id: preset.id)
+                        } label: {
+                            Label(
+                                preset.title,
+                                systemImage: preset.isPinned ? "checkmark.circle.fill" : "circle"
+                            )
+                        }
+                    }
+                    Divider()
+                    Button {
+                        StudioHaptics.selection()
+                        shell.presetFavorites.resetToDefaults()
+                    } label: {
+                        Label("Restore Default Presets", systemImage: "arrow.counterclockwise")
+                    }
+                } label: {
+                    Label("Manage", systemImage: "slider.horizontal.3")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Pin or unpin quick presets")
+                .accessibilityLabel("Manage pinned quick presets")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(pinnedPresets) { preset in
+                        pinnedPresetCard(preset)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Pinned Quick Presets")
+    }
+
+    private func pinnedPresetCard(_ preset: StudioSavedPreset) -> some View {
+        let tint = preset.tint.color
+        let isHovered = hoveredPresetID == preset.id
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let helpText = preset.subtitle.isEmpty ? "Launch \(preset.title)" : "\(preset.title) — \(preset.subtitle)"
+
+        return Button {
+            StudioHaptics.selection()
+            shell.openPreset(preset)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: preset.systemImage)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        tint.opacity(reduceTransparency ? 0.24 : 0.16),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(preset.title)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if preset.useCount > 0 {
+                            Text("\(preset.useCount)×")
+                                .font(.caption2.monospacedDigit().weight(.medium))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+
+                    if !preset.subtitle.isEmpty {
+                        Text(preset.subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, density == .compact ? 7 : 9)
+            .frame(minWidth: 196, maxWidth: 256, alignment: .leading)
+            .studioGlassSurface(cornerRadius: 14, tint: isHovered ? tint : nil, interactive: true)
+            .overlay {
+                if isHovered {
+                    shape.strokeBorder(tint.opacity(reduceTransparency ? 0.65 : 0.45), lineWidth: 1)
+                }
+            }
+            .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(Motion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion)) {
+                hoveredPresetID = hovering ? preset.id : (hoveredPresetID == preset.id ? nil : hoveredPresetID)
+            }
+        }
+        .help(helpText)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(preset.title)
+        .accessibilityHint(preset.subtitle.isEmpty ? "Launches this saved preset" : preset.subtitle)
+        .contextMenu {
+            Button {
+                StudioHaptics.selection()
+                shell.openPreset(preset)
+            } label: {
+                Label("Launch Preset", systemImage: "play.fill")
+            }
+
+            Button {
+                StudioHaptics.selection()
+                shell.presetFavorites.togglePin(id: preset.id)
+            } label: {
+                Label(
+                    preset.isPinned ? "Unpin Preset" : "Pin Preset",
+                    systemImage: preset.isPinned ? "pin.slash" : "pin"
+                )
+            }
+
+            Divider()
+
+            Button {
+                StudioHaptics.selection()
+                shell.presetFavorites.resetToDefaults()
+            } label: {
+                Label("Restore Default Presets", systemImage: "arrow.counterclockwise")
+            }
+        }
     }
 
     // MARK: - Studio Suites Bento Grid
