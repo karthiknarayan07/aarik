@@ -60,7 +60,7 @@ struct PDFActionContent: View {
         }
         .navigationTitle(model.action.title)
         #if os(macOS)
-            .navigationSubtitle(model.documents.first?.name ?? "")
+            .navigationSubtitle(actionSubtitle)
         #endif
         .toolbar { toolbar }
         .fileImporter(
@@ -100,6 +100,26 @@ struct PDFActionContent: View {
         }
     }
 
+    private var actionSubtitle: String {
+        switch model.action {
+        case .imagesToPDF:
+            let count = model.imageInputs.count
+            return count == 0 ? "" : (count == 1 ? "1 image" : "\(count) images")
+        case .docToPDF:
+            return model.docInputURL?.lastPathComponent ?? ""
+        default:
+            return model.documents.first?.name ?? ""
+        }
+    }
+
+    private var dropPromptText: String {
+        switch model.action {
+        case .imagesToPDF: "You can also drop images here."
+        case .docToPDF: "You can also drop Markdown, HTML, RTF, or text files here."
+        default: "You can also drop PDFs here."
+        }
+    }
+
     // MARK: Empty
 
     private var emptyState: some View {
@@ -115,7 +135,7 @@ struct PDFActionContent: View {
             VStack(spacing: 8) {
                 Text(model.action.emptyDetail)
                 #if os(macOS)
-                    Text("You can also drop PDFs here.").font(.footnote)
+                    Text(dropPromptText).font(.footnote)
                 #endif
             }
         } actions: {
@@ -785,18 +805,26 @@ struct PDFActionContent: View {
     }
 
     private func copyBatchFiles(_ files: [URL], to folder: URL) {
-        let accessed = folder.startAccessingSecurityScopedResource()
-        defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-        for file in files {
-            var dest = folder.appending(path: file.lastPathComponent)
-            var counter = 2
-            while FileManager.default.fileExists(atPath: dest.path) {
-                let stem = file.deletingPathExtension().lastPathComponent
-                let ext = file.pathExtension
-                dest = folder.appending(path: "\(stem)-\(counter).\(ext)")
-                counter += 1
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    let accessed = folder.startAccessingSecurityScopedResource()
+                    defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
+                    for file in files {
+                        var dest = folder.appending(path: file.lastPathComponent)
+                        var counter = 2
+                        while FileManager.default.fileExists(atPath: dest.path) {
+                            let stem = file.deletingPathExtension().lastPathComponent
+                            let ext = file.pathExtension
+                            dest = folder.appending(path: "\(stem)-\(counter).\(ext)")
+                            counter += 1
+                        }
+                        try FileManager.default.copyItem(at: file, to: dest)
+                    }
+                }.value
+            } catch {
+                model.error = "Could not save all files: \(error.localizedDescription)"
             }
-            try? FileManager.default.copyItem(at: file, to: dest)
         }
     }
 }

@@ -33,7 +33,6 @@ struct AudioActionContent: View {
                 emptyState
             } else {
                 content
-                    .disabled(model.isWorking || model.result != nil)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -165,6 +164,7 @@ struct AudioActionContent: View {
                             Text(format.title).tag(format)
                         }
                     }
+                    .disabled(model.isWorking)
                 } header: {
                     Text("Transcription")
                 } footer: {
@@ -191,6 +191,7 @@ struct AudioActionContent: View {
                 } footer: {
                     Text("Creates a separate verified audio file. Your original file is unchanged.")
                 }
+                .disabled(model.isWorking || model.result != nil)
 
             case .trim:
                 Section {
@@ -213,8 +214,9 @@ struct AudioActionContent: View {
                                 .multilineTextAlignment(.trailing)
                         }
                     } else {
+                        let secondsText = model.minimumSilenceSeconds.formatted(.number.precision(.fractionLength(1)))
                         Stepper(
-                            "Minimum Silence: \(model.minimumSilenceSeconds.formatted(.number.precision(.fractionLength(1)))) s",
+                            "Minimum Silence: \(secondsText) s",
                             value: $model.minimumSilenceSeconds,
                             in: 0.4...3.0,
                             step: 0.2
@@ -225,6 +227,7 @@ struct AudioActionContent: View {
                 } footer: {
                     Text("Outputs an M4A copy and keeps your original file untouched.")
                 }
+                .disabled(model.isWorking || model.result != nil)
             }
         }
         .formStyle(.grouped)
@@ -377,6 +380,9 @@ struct AudioResultCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("audio.result")
+        .onChange(of: model.exportFormat) { _, _ in
+            didCopy = false
+        }
     }
 }
 
@@ -404,7 +410,8 @@ func audioDetail(duration: Double, byteSize: Int64) -> String {
 extension AudioOutputFormat {
     var contentType: UTType {
         switch self {
-        case .m4aAAC, .m4aALAC, .m4rRingtone: .mpeg4Audio
+        case .m4aAAC, .m4aALAC: .mpeg4Audio
+        case .m4rRingtone: UTType(filenameExtension: "m4r") ?? .mpeg4Audio
         case .wav: .wav
         case .aiff: .aiff
         }

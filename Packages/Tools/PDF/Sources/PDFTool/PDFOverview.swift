@@ -1,34 +1,84 @@
 import AppCore
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The five actions as a native grouped list: a tinted symbol, the title and what it does.
+/// The PDF actions grouped into 4 scannable workflows, with direct drag-and-drop routing on macOS.
 public struct PDFOverviewView: View {
     private let open: (PDFAction) -> Void
+    private let onDropFiles: (([URL]) -> Void)?
+    @State private var isDropTargeted = false
 
     /// `open` is how the Mac window selects an action; on iPhone each row pushes its own screen.
-    public init(open: @escaping (PDFAction) -> Void = { _ in }) { self.open = open }
+    public init(open: @escaping (PDFAction) -> Void = { _ in }, onDropFiles: (([URL]) -> Void)? = nil) {
+        self.open = open
+        self.onDropFiles = onDropFiles
+    }
+
+    private static let sections: [(title: String, actions: [PDFAction])] = [
+        ("Optimize & Extract", [.compress, .ocr, .extract]),
+        ("Organize Pages", [.merge, .organize, .split, .rotate]),
+        ("Convert", [.imagesToPDF, .pdfToImages, .docToPDF]),
+        ("Protect & Mark", [.lock, .unlock, .sign, .watermark, .pageNumbers, .redact]),
+    ]
 
     public var body: some View {
         Form {
-            Section {
-                #if os(iOS)
+            #if os(iOS)
+                Section("Quick Capture") {
                     NavigationLink(value: ToolRoute(toolID: DocumentTool().id, page: "scan")) {
                         Label("Scan Document", systemImage: "doc.viewfinder")
                     }
                     .accessibilityIdentifier("pdf.action.scan")
-                #endif
-                ForEach(PDFAction.allCases) { action in
-                    row(action)
                 }
-            } header: {
-                Text("What do you want to do?")
-            } footer: {
-                Text(
-                    "PDFs stay on this device. Each result is a copy; you can choose to replace an original afterward.")
+            #else
+                if onDropFiles != nil {
+                    Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.down.doc.fill")
+                                .font(.title2)
+                                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Drop PDFs or Images to Start")
+                                    .font(.headline)
+                                Text("One PDF opens Compress, multiple PDFs open Merge, images open Images to PDF.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            #endif
+
+            ForEach(Self.sections, id: \.title) { group in
+                Section(group.title) {
+                    ForEach(group.actions) { action in
+                        row(action)
+                    }
+                }
             }
+
+            Section {
+                Text(
+                    "PDFs stay on this device. Each result is a copy; you can choose to replace an original afterward."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            .listRowBackground(Color.clear)
         }
         .formStyle(.grouped)
-        .navigationTitle("PDF")
+        #if os(iOS)
+            .navigationTitle("PDF")
+        #endif
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let onDropFiles, !urls.isEmpty else { return false }
+            onDropFiles(urls)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
     }
 
     @ViewBuilder private func row(_ action: PDFAction) -> some View {
@@ -92,7 +142,24 @@ struct PDFActionRow: View {
             if let page, let action = PDFAction(rawValue: page) {
                 PDFActionView(workspace: workspace, action: action)
             } else {
-                PDFOverviewView { open($0.id) }
+                PDFOverviewView(
+                    open: { open($0.id) },
+                    onDropFiles: { urls in
+                        let pdfs = urls.filter { $0.pathExtension.lowercased() == "pdf" }
+                        if !pdfs.isEmpty {
+                            let target: PDFAction = pdfs.count >= 2 ? .merge : .compress
+                            workspace.receive(PDFServiceRequest(action: target, urls: pdfs))
+                            open(target.id)
+                            return
+                        }
+                        let images = urls.filter {
+                            UTType(filenameExtension: $0.pathExtension.lowercased())?.conforms(to: .image) == true
+                        }
+                        if !images.isEmpty {
+                            workspace.model(for: .imagesToPDF).add(images)
+                            open(PDFAction.imagesToPDF.id)
+                        }
+                    })
             }
         }
     }

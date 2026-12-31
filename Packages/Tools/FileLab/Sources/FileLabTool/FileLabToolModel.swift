@@ -1,5 +1,7 @@
 import AppCore
+import CoreGraphics
 import Foundation
+import ImageIO
 import Observation
 
 @MainActor
@@ -10,6 +12,7 @@ public final class FileLabWorkspace {
 
     public init(relaunchGate: RelaunchGate? = nil) {
         self.relaunchGate = relaunchGate
+        Self.sweepStaleWorkDirs()
         build()
     }
 
@@ -37,6 +40,16 @@ public final class FileLabWorkspace {
             await model.cancelAndWait()
         }
     }
+
+    private static func sweepStaleWorkDirs() {
+        let root = URL.temporaryDirectory
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        else { return }
+        for item in items where item.lastPathComponent.hasPrefix("filelab-") {
+            try? FileManager.default.removeItem(at: item)
+        }
+    }
 }
 
 @MainActor
@@ -45,19 +58,26 @@ final class FileLabToolModel {
     let action: FileLabAction
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private var currentTask: Task<Void, Never>?
+    @ObservationIgnored private var archiveWorkDir: URL?
 
     private(set) var inputURLs: [URL] = []
     private(set) var isWorking = false
+    private(set) var statusText: String?
     var error: String?
 
-    // Archive state
+    // Archive & Vault state
     var archiveMode: FileArchiveMode = .cleanZip
     var archivePassword = ""
     private(set) var archiveOutputURL: URL?
+    private(set) var archiveOutputSize: Int64?
+    var decryptVaultURL: URL?
+    var decryptPassword = ""
+    private(set) var decryptedOutputDirectory: URL?
 
     // QR Studio state
     var qrText = ""
     private(set) var generatedQRData: Data?
+    private(set) var generatedQRImage: CGImage?
     private(set) var decodedBarcodes: [DecodedBarcode] = []
 
     // Checksum state
@@ -81,6 +101,11 @@ final class FileLabToolModel {
             }
             return
         }
+        if action == .archive, urls.count == 1, urls[0].pathExtension.lowercased() == "aar" {
+            decryptVaultURL = urls[0]
+            decryptedOutputDirectory = nil
+            return
+        }
         var seen = Set(inputURLs.map { $0.standardizedFileURL.path })
         for url in urls {
             let path = url.standardizedFileURL.path
@@ -95,55 +120,92 @@ final class FileLabToolModel {
         inputURLs.remove(atOffsets: offsets)
     }
 
+    func cancelWork() {
+        currentTask?.cancel()
+        currentTask = nil
+        isWorking = false
+        statusText = nil
+    }
+
     func clearAll() {
         currentTask?.cancel()
         currentTask = nil
-        if let old = archiveOutputURL {
-            try? FileManager.default.removeItem(at: old)
-        }
+        cleanupArchiveWorkDir()
         archiveOutputURL = nil
+        archiveOutputSize = nil
+        decryptVaultURL = nil
+        decryptPassword = ""
+        decryptedOutputDirectory = nil
         inputURLs = []
         archivePassword = ""
         qrText = ""
         generatedQRData = nil
+        generatedQRImage = nil
         decodedBarcodes = []
         expectedHash = ""
         checksumReport = nil
+        statusText = nil
         error = nil
+        isWorking = false
     }
 
     func cancelAndWait() async {
         currentTask?.cancel()
         await currentTask?.value
         currentTask = nil
+        cleanupArchiveWorkDir()
     }
 
     func generateQR() {
+        guard !isWorking else { return }
+        let text = qrText
         error = nil
-        do {
-            generatedQRData = try QRBarcodeService.generateQRCodePNG(text: qrText)
-        } catch {
-            self.error = error.localizedDescription
+        isWorking = true
+        statusText = "Generating QR code…"
+        currentTask = Task { [weak self] in
+            do {
+                let (png, image) = try await Task.detached(priority: .userInitiated) {
+                    let data = try QRBarcodeService.generateQRCodePNG(text: text)
+                    let cg: CGImage? =
+                        CGImageSourceCreateWithData(data as CFData, nil)
+                        .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+                    return (data, cg)
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.generatedQRData = png
+                self?.generatedQRImage = image
+                self?.isWorking = false
+                self?.statusText = nil
+            } catch is CancellationError {
+                self?.isWorking = false
+                self?.statusText = nil
+            } catch {
+                self?.error = error.localizedDescription
+                self?.isWorking = false
+                self?.statusText = nil
+            }
         }
     }
 
     func decodeBarcodes(from url: URL) {
         error = nil
         isWorking = true
+        statusText = "Scanning image for codes…"
         currentTask = Task { [weak self] in
             do {
                 let items = try await QRBarcodeService.decodeBarcodes(in: url)
-                await MainActor.run {
-                    guard let self else { return }
-                    self.decodedBarcodes = items
-                    if items.isEmpty { self.error = "No QR code or barcode detected in this image." }
-                    self.isWorking = false
-                }
+                guard !Task.isCancelled else { return }
+                self?.decodedBarcodes = items
+                if items.isEmpty { self?.error = "No QR code or barcode detected in this image." }
+                self?.isWorking = false
+                self?.statusText = nil
+            } catch is CancellationError {
+                self?.isWorking = false
+                self?.statusText = nil
             } catch {
-                await MainActor.run {
-                    self?.error = error.localizedDescription
-                    self?.isWorking = false
-                }
+                self?.error = error.localizedDescription
+                self?.isWorking = false
+                self?.statusText = nil
             }
         }
     }
@@ -152,18 +214,21 @@ final class FileLabToolModel {
         error = nil
         checksumReport = nil
         isWorking = true
+        statusText = "Computing SHA-256 and SHA-512…"
         currentTask = Task { [weak self] in
             do {
                 let report = try await FileChecksumService.compute(for: url)
-                await MainActor.run {
-                    self?.checksumReport = report
-                    self?.isWorking = false
-                }
+                guard !Task.isCancelled else { return }
+                self?.checksumReport = report
+                self?.isWorking = false
+                self?.statusText = nil
+            } catch is CancellationError {
+                self?.isWorking = false
+                self?.statusText = nil
             } catch {
-                await MainActor.run {
-                    self?.error = error.localizedDescription
-                    self?.isWorking = false
-                }
+                self?.error = error.localizedDescription
+                self?.isWorking = false
+                self?.statusText = nil
             }
         }
     }
@@ -171,10 +236,10 @@ final class FileLabToolModel {
     func createArchive() {
         guard !isWorking, !inputURLs.isEmpty else { return }
         error = nil
-        if let old = archiveOutputURL {
-            try? FileManager.default.removeItem(at: old)
-            archiveOutputURL = nil
-        }
+        cleanupArchiveWorkDir()
+        archiveOutputURL = nil
+        archiveOutputSize = nil
+
         let inputs = inputURLs
         let mode = archiveMode
         let passphrase = archivePassword
@@ -183,13 +248,16 @@ final class FileLabToolModel {
         let workDir = URL.temporaryDirectory.appending(
             path: "filelab-\(UUID().uuidString)", directoryHint: .isDirectory)
         let dest = workDir.appending(path: "\(stem).\(ext)")
+        archiveWorkDir = workDir
 
         isWorking = true
-        let token = relaunchGate?.beginIndependentWork()
+        statusText = mode == .cleanZip ? "Creating clean ZIP…" : "Encrypting vault…"
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
         currentTask = Task { [weak self] in
             defer {
-                if let self, let token {
-                    Task { @MainActor in self.relaunchGate?.endIndependentWork(token) }
+                if let token {
+                    Task { @MainActor in gate?.endIndependentWork(token) }
                 }
             }
             do {
@@ -200,18 +268,84 @@ final class FileLabToolModel {
                 case .encryptedVault:
                     try await ArchiveService.createEncryptedVault(inputs: inputs, passphrase: passphrase, output: dest)
                 }
-                await MainActor.run {
-                    self?.archiveOutputURL = dest
-                    self?.archivePassword = ""
-                    self?.isWorking = false
+                let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: workDir)
+                    return
                 }
+                self?.archiveOutputURL = dest
+                self?.archiveOutputSize = size
+                self?.archivePassword = ""
+                self?.isWorking = false
+                self?.statusText = nil
+            } catch is CancellationError {
+                try? FileManager.default.removeItem(at: workDir)
+                self?.isWorking = false
+                self?.statusText = nil
             } catch {
                 try? FileManager.default.removeItem(at: workDir)
-                await MainActor.run {
-                    self?.error = error.localizedDescription
-                    self?.isWorking = false
+                self?.error = error.localizedDescription
+                self?.isWorking = false
+                self?.statusText = nil
+            }
+        }
+    }
+
+    func decryptVault(to outputDirectory: URL) {
+        guard !isWorking, let vaultURL = decryptVaultURL else { return }
+        let passphrase = decryptPassword
+        guard !passphrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        error = nil
+        decryptedOutputDirectory = nil
+        isWorking = true
+        statusText = "Unlocking encrypted vault…"
+        let gate = relaunchGate
+        let token = gate?.beginIndependentWork()
+        currentTask = Task { [weak self] in
+            defer {
+                if let token {
+                    Task { @MainActor in gate?.endIndependentWork(token) }
                 }
             }
+            let scopedVault = vaultURL.startAccessingSecurityScopedResource()
+            let scopedOut = outputDirectory.startAccessingSecurityScopedResource()
+            defer {
+                if scopedVault { vaultURL.stopAccessingSecurityScopedResource() }
+                if scopedOut { outputDirectory.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let stem = vaultURL.deletingPathExtension().lastPathComponent
+                var targetDir = outputDirectory.appending(path: "\(stem) (Unlocked)", directoryHint: .isDirectory)
+                var counter = 2
+                while FileManager.default.fileExists(atPath: targetDir.path) {
+                    targetDir = outputDirectory.appending(
+                        path: "\(stem) (Unlocked \(counter))", directoryHint: .isDirectory)
+                    counter += 1
+                }
+                try await ArchiveService.extractEncryptedVault(
+                    archiveURL: vaultURL, passphrase: passphrase, outputDirectory: targetDir)
+                self?.decryptedOutputDirectory = targetDir
+                self?.decryptPassword = ""
+                self?.isWorking = false
+                self?.statusText = nil
+            } catch is CancellationError {
+                self?.isWorking = false
+                self?.statusText = nil
+            } catch {
+                self?.error = error.localizedDescription
+                self?.isWorking = false
+                self?.statusText = nil
+            }
+        }
+    }
+
+    private func cleanupArchiveWorkDir() {
+        if let dir = archiveWorkDir {
+            try? FileManager.default.removeItem(at: dir)
+            archiveWorkDir = nil
+        } else if let old = archiveOutputURL {
+            try? FileManager.default.removeItem(at: old.deletingLastPathComponent())
         }
     }
 }

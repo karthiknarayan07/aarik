@@ -398,7 +398,10 @@ struct PDFResultCard: View {
             .font(.subheadline)
             .fixedSize(horizontal: false, vertical: true)
             if let error = model.error { Text(error).foregroundStyle(.red).font(.footnote) }
-            if model.replacedOriginal == nil, model.replaceableDocuments.count < model.documents.count {
+            if model.replacedOriginal == nil,
+                model.action != .split, model.action != .pdfToImages,
+                model.replaceableDocuments.count < model.documents.count
+            {
                 Text("Some originals cannot be safely identified for replacement. You can save or share the copy.")
                     .foregroundStyle(.secondary).font(.footnote)
             }

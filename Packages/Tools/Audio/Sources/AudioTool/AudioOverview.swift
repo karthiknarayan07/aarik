@@ -3,19 +3,42 @@ import SwiftUI
 
 public struct AudioOverviewView: View {
     private let open: (AudioAction) -> Void
+    private let onDropFiles: (([URL]) -> Void)?
+    @State private var isDropTargeted = false
 
-    public init(open: @escaping (AudioAction) -> Void = { _ in }) {
+    public init(open: @escaping (AudioAction) -> Void = { _ in }, onDropFiles: (([URL]) -> Void)? = nil) {
         self.open = open
+        self.onDropFiles = onDropFiles
     }
 
     public var body: some View {
         Form {
+            #if os(macOS)
+                if onDropFiles != nil {
+                    Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: "waveform.badge.plus")
+                                .font(.title2)
+                                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.teal)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Drop Audio or Video to Start")
+                                    .font(.headline)
+                                Text("Opens offline transcription immediately; switch actions anytime.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            #endif
             Section {
                 ForEach(AudioAction.allCases) { action in
                     row(action)
                 }
             } header: {
-                Text("What do you want to do?")
+                Text("Audio Actions")
             } footer: {
                 Text("Audio and video stay on this device. Every result is a new copy or transcript.")
             }
@@ -24,6 +47,15 @@ public struct AudioOverviewView: View {
         #if os(iOS)
             .navigationTitle("Audio")
         #endif
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let onDropFiles else { return false }
+            let supported = urls.filter(AudioWorkspace.isSupported)
+            guard !supported.isEmpty else { return false }
+            onDropFiles(supported)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
     }
 
     @ViewBuilder private func row(_ action: AudioAction) -> some View {
@@ -86,7 +118,12 @@ struct AudioActionRow: View {
             if let page, let action = AudioAction(rawValue: page) {
                 AudioActionView(workspace: workspace, action: action)
             } else {
-                AudioOverviewView { open($0.id) }
+                AudioOverviewView(
+                    open: { open($0.id) },
+                    onDropFiles: { urls in
+                        workspace.receive(urls: urls, action: .transcribe)
+                        open(AudioAction.transcribe.id)
+                    })
             }
         }
     }

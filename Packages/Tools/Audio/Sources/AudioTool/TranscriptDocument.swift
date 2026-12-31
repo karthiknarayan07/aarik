@@ -144,7 +144,7 @@ struct TranscriptTextDocument: FileDocument {
 }
 
 struct AudioCopyDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.audio] }
+    static var readableContentTypes: [UTType] { [.audio, .movie] }
     let url: URL?
 
     init(url: URL?) {

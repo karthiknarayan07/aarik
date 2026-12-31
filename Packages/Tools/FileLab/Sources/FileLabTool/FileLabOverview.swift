@@ -3,19 +3,42 @@ import SwiftUI
 
 public struct FileLabOverviewView: View {
     private let open: (FileLabAction) -> Void
+    private let onDropFiles: (([URL]) -> Void)?
+    @State private var isDropTargeted = false
 
-    public init(open: @escaping (FileLabAction) -> Void = { _ in }) {
+    public init(open: @escaping (FileLabAction) -> Void = { _ in }, onDropFiles: (([URL]) -> Void)? = nil) {
         self.open = open
+        self.onDropFiles = onDropFiles
     }
 
     public var body: some View {
         Form {
+            #if os(macOS)
+                if onDropFiles != nil {
+                    Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: "archivebox.fill")
+                                .font(.title2)
+                                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.indigo)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Drop Files or Folders to Start")
+                                    .font(.headline)
+                                Text("Drop a file to hash or archive, or drop an .aar vault to unlock it.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            #endif
             Section {
                 ForEach(FileLabAction.allCases) { action in
                     row(action)
                 }
             } header: {
-                Text("What do you want to run?")
+                Text("Utilities")
             } footer: {
                 Text("Clean archives, QR tools, and streaming SHA-256/512 verification run offline on your device.")
             }
@@ -24,6 +47,13 @@ public struct FileLabOverviewView: View {
         #if os(iOS)
             .navigationTitle("File & Dev Lab")
         #endif
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let onDropFiles, !urls.isEmpty else { return false }
+            onDropFiles(urls)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
     }
 
     @ViewBuilder private func row(_ action: FileLabAction) -> some View {
@@ -86,7 +116,12 @@ struct FileLabActionRow: View {
             if let page, let action = FileLabAction(rawValue: page) {
                 FileLabActionView(workspace: workspace, action: action)
             } else {
-                FileLabOverviewView { open($0.id) }
+                FileLabOverviewView(
+                    open: { open($0.id) },
+                    onDropFiles: { urls in
+                        workspace.receive(urls: urls, action: .archive)
+                        open(FileLabAction.archive.id)
+                    })
             }
         }
     }
