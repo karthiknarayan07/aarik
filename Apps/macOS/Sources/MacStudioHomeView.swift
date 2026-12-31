@@ -1,0 +1,666 @@
+import AppCore
+import AppKit
+import AppUI
+import AudioTool
+import CleanerTool
+import FileLabTool
+import MetadataTool
+import PDFTool
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Cross-tool Studio Home workspace for macOS: Liquid Glass command bar, universal drop canvas,
+/// live storage and queue pulse, pinned-first suite Bento grid, recent quick jumps, and recent outputs.
+struct MacStudioHomeView: View {
+    let shell: MacShell
+
+    @Environment(\.studioDensity) private var density
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isDropTargeted = false
+    @State private var isPickingFiles = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                commandBar
+
+                StudioHeroDropCanvas(
+                    title: "Drop Any File or Folder to Begin",
+                    subtitle: "Auto-routes videos, photos, PDFs, archives, and folders "
+                        + "straight to the right offline tool.",
+                    systemImage: "arrow.down.doc.fill",
+                    tint: .blue,
+                    badges: ["4K Video", "PDF", "HEIC / PNG", "ZIP / AAR"],
+                    primaryButtonTitle: "Choose Files…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: { isPickingFiles = true }
+                )
+
+                if let pending = shell.pendingWindowDrop {
+                    windowDropActionBar(pending)
+                }
+
+                storageAndActivityPulseCard
+                suitesBentoSection
+
+                if !recentPills.isEmpty {
+                    recentQuickJumpsSection
+                }
+
+                if !shell.recentOutputs.entries.isEmpty {
+                    recentOutputsSection
+                }
+            }
+            .padding(density.cardPadding + 4)
+            .frame(maxWidth: 1080, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !urls.isEmpty else { return false }
+            shell.handleWindowDrop(urls)
+            return true
+        } isTargeted: { targeted in
+            if reduceMotion {
+                isDropTargeted = targeted
+            } else {
+                withAnimation(.snappy(duration: 0.2)) {
+                    isDropTargeted = targeted
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $isPickingFiles,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result, !urls.isEmpty {
+                shell.handleWindowDrop(urls)
+            }
+        }
+    }
+
+    // MARK: - Top Studio Command Bar
+
+    private var commandBar: some View {
+        let peerCount = shell.continuityDrop.peers.count
+        return HStack(spacing: density == .compact ? 8 : 10) {
+            Button {
+                shell.openCommandPalette()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("Jump to any tool, action, or workflow…")
+                        .font(density == .compact ? .callout : .body)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("⌘K")
+                        .font(.caption.monospaced().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary.opacity(0.75), in: .rect(cornerRadius: 5))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, density == .compact ? 7 : 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .studioGlassSurface(cornerRadius: 12, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .help("Open Quick Launcher (⌘K)")
+
+            commandPill(
+                title: "Recipes",
+                systemImage: "flowchart",
+                tint: .purple,
+                isActive: shell.isShowingRecipesStudio,
+                badgeCount: nil
+            ) {
+                shell.openRecipesStudio()
+            }
+            .help("Open Workflow Recipes Studio (⇧⌘R)")
+
+            commandPill(
+                title: "Drop Shelf",
+                systemImage: "tray.and.arrow.down",
+                tint: .accentColor,
+                isActive: shell.isDropShelfVisible,
+                badgeCount: nil
+            ) {
+                shell.toggleDropShelf()
+            }
+            .help("Toggle Floating Drop Shelf (⇧⌘D)")
+
+            commandPill(
+                title: "Nearby",
+                systemImage: "antenna.radiowaves.left.and.right",
+                tint: .teal,
+                isActive: shell.isShowingContinuityDrop || peerCount > 0,
+                badgeCount: peerCount > 0 ? peerCount : nil
+            ) {
+                shell.openContinuityDrop()
+            }
+            .help("Open Offline Continuity Drop to send or receive files with nearby devices")
+        }
+    }
+
+    private func commandPill(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        isActive: Bool,
+        badgeCount: Int?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if let badgeCount {
+                    Text("\(badgeCount)")
+                        .font(.caption2.monospacedDigit().weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(tint, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, density == .compact ? 7 : 9)
+            .studioGlassSurface(cornerRadius: 12, tint: isActive ? tint : nil, interactive: true)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Pending Drop Contextual Action Strip
+
+    private func windowDropActionBar(_ pending: UniversalDropPartition) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label(
+                    pending.hasAnySupported
+                        ? "\(pending.summaryText) ready"
+                        : "\(pending.unsupported.count) file(s) ready",
+                    systemImage: "sparkles"
+                )
+                .font(.callout.weight(.semibold))
+                Spacer()
+                Button {
+                    shell.clearPendingWindowDrop()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss dropped files")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if !pending.convertibleMedia.isEmpty {
+                        dropChip("Shrink Media", systemImage: "film", tint: .blue) {
+                            shell.runWindowDropMedia()
+                        }
+                    }
+                    if !pending.images.isEmpty {
+                        dropChip("Image Studio", systemImage: "wand.and.stars.inverse", tint: .purple) {
+                            shell.routeWindowDropToFileLab(action: .imageStudio)
+                        }
+                    }
+                    if pending.pdfs.count >= 2 {
+                        dropChip("Merge PDFs", systemImage: "doc.on.doc", tint: .orange) {
+                            shell.routeWindowDropPDFs(to: .merge)
+                        }
+                    }
+                    if !pending.pdfs.isEmpty {
+                        dropChip("Organize Pages", systemImage: "rectangle.grid.2x2", tint: .orange) {
+                            shell.routeWindowDropPDFs(to: .organize)
+                        }
+                        dropChip("Compress PDF", systemImage: "arrow.down.circle", tint: .orange) {
+                            shell.routeWindowDropPDFs(to: .compress)
+                        }
+                        dropChip("OCR PDF", systemImage: "doc.text.viewfinder", tint: .orange) {
+                            shell.routeWindowDropPDFs(to: .ocr)
+                        }
+                    }
+                    if !pending.audioCapable.isEmpty {
+                        dropChip("Transcribe", systemImage: "waveform", tint: .teal) {
+                            shell.routeWindowDropAudio(to: .transcribe)
+                        }
+                        dropChip("Convert Audio", systemImage: "music.note", tint: .teal) {
+                            shell.routeWindowDropAudio(to: .convert)
+                        }
+                    }
+                    if pending.hasAnySupported {
+                        dropChip("Strip Metadata", systemImage: "shield.checkered", tint: .green) {
+                            shell.routeWindowDropToMetadata(action: .scrub)
+                        }
+                    }
+                    dropChip("Clean ZIP / File Lab", systemImage: "archivebox", tint: .indigo) {
+                        shell.routeWindowDropToFileLab(action: .archive)
+                    }
+                }
+            }
+        }
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .accentColor)
+    }
+
+    private func dropChip(
+        _ title: String,
+        systemImage: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(tint.gradient, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Storage & Activity Pulse Card
+
+    private var storageAndActivityPulseCard: some View {
+        let activity = shell.services.activity
+        let isPaused = shell.services.queuePause.isPaused
+        let status: (label: String, detail: String, icon: String, tint: Color) =
+            if !activity.isIdle {
+                if isPaused {
+                    (
+                        "Paused",
+                        "\(activity.queue) queued",
+                        "pause.circle.fill",
+                        .orange
+                    )
+                } else if let progress = activity.runningProgress {
+                    (
+                        "Active",
+                        "\(Int((progress * 100).rounded()))% · \(activity.queue) in queue",
+                        "bolt.circle.fill",
+                        .blue
+                    )
+                } else {
+                    (
+                        "Active",
+                        "\(activity.queue) in queue",
+                        "bolt.circle.fill",
+                        .blue
+                    )
+                }
+            } else {
+                ("Idle", "Ready offline", "checkmark.circle.fill", .green)
+            }
+
+        return HStack(spacing: density == .compact ? 12 : 16) {
+            HStack(spacing: 10) {
+                Image(systemName: status.icon)
+                    .font(.title2)
+                    .foregroundStyle(status.tint)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Queue")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Text(status.label)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(status.tint)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(status.tint.opacity(0.14), in: Capsule())
+                    }
+                    Text(status.detail)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+            }
+
+            Divider()
+                .frame(height: 30)
+
+            pulseMetric(
+                label: "Completed",
+                value: "\(activity.completed)",
+                tint: .primary
+            )
+
+            Divider()
+                .frame(height: 30)
+
+            pulseMetric(
+                label: "Storage Saved",
+                value: ByteFormat.string(activity.savedBytes),
+                tint: activity.savedBytes > 0 ? .green : .primary
+            )
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                Button("Open Media") {
+                    shell.openTool(id: shell.convert.tool.id)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(density == .compact ? .small : .regular)
+
+                Button("Open Queue") {
+                    shell.showQueue()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(density == .compact ? .small : .regular)
+            }
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density == .compact ? 10 : 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+    }
+
+    private func pulseMetric(label: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.callout.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .lineLimit(1)
+        }
+    }
+
+    // MARK: - Studio Suites Bento Grid
+
+    private var suitesBentoSection: some View {
+        let columns = [GridItem(.adaptive(minimum: 210), spacing: density.gridSpacing)]
+        return VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+            HStack {
+                Text("Studio Suites")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("Right-click a suite to pin")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+
+            LazyVGrid(columns: columns, spacing: density.gridSpacing) {
+                ForEach(orderedSuites) { suite in
+                    let pinned = shell.toolUsage.isPinned(suite.toolID)
+                    Button {
+                        shell.openTool(id: suite.toolID)
+                    } label: {
+                        StudioBentoCard(
+                            title: suite.title,
+                            subtitle: suite.subtitle,
+                            systemImage: suite.systemImage,
+                            tint: suite.tint,
+                            badge: suite.badge,
+                            isPinned: pinned
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(
+                        RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                    )
+                    .contextMenu {
+                        Button("Open \(suite.title)") {
+                            shell.openTool(id: suite.toolID)
+                        }
+                        Button(pinned ? "Unpin" : "Pin to Top") {
+                            shell.toolUsage.togglePin(toolID: suite.toolID)
+                        }
+                        if !suite.quickPages.isEmpty {
+                            Divider()
+                            ForEach(suite.quickPages, id: \.page) { quick in
+                                Button(quick.label) {
+                                    shell.openTool(id: suite.toolID, page: quick.page)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Recent Quick Jumps
+
+    private var recentQuickJumpsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Recent Quick Jumps")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") {
+                    shell.toolUsage.clearRecents()
+                }
+                .font(.caption)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(recentPills) { pill in
+                        Button {
+                            shell.openTool(id: pill.toolID, page: pill.page)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: pill.systemImage)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(pill.tint)
+                                Text(pill.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, density.rowVerticalPadding)
+                            .studioGlassSurface(cornerRadius: 16, interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+        }
+    }
+
+    // MARK: - Recent Outputs
+
+    private var recentOutputsSection: some View {
+        let items = Array(shell.recentOutputs.entries.prefix(6))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Recent Outputs")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") {
+                    shell.recentOutputs.clear()
+                }
+                .font(.caption)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(items) { record in
+                        let existing = shell.recentOutputs.existingURLs(for: record)
+                        Button {
+                            if !existing.isEmpty {
+                                NSWorkspace.shared.activateFileViewerSelecting(existing)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: existing.isEmpty ? "doc.questionmark" : "folder.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(existing.isEmpty ? Color.secondary : Color.accentColor)
+                                Text(record.actionTitle)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if record.bytesSaved > 0 {
+                                    Text("−\(ByteFormat.string(record.bytesSaved))")
+                                        .font(.caption2.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(.green)
+                                }
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, density.rowVerticalPadding)
+                            .studioGlassSurface(cornerRadius: 16, interactive: !existing.isEmpty)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(existing.isEmpty)
+                        .help(existing.isEmpty ? "Output moved or deleted" : "Reveal in Finder")
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+        }
+    }
+
+    // MARK: - Suite Descriptors
+
+    private var orderedSuites: [StudioSuiteTile] {
+        let queueCount = shell.services.activity.queue
+        let mediaBadge = queueCount > 0 ? "\(queueCount) queued" : "Video & Photos"
+        let base: [StudioSuiteTile] = [
+            StudioSuiteTile(
+                toolID: shell.convert.tool.id,
+                title: shell.convert.tool.title,
+                subtitle: "Shrink 4K video and photos offline with full metadata intact.",
+                systemImage: shell.convert.tool.systemImage,
+                tint: .blue,
+                badge: mediaBadge,
+                quickPages: []
+            ),
+            StudioSuiteTile(
+                toolID: DocumentTool().id,
+                title: "PDF",
+                subtitle: "Organize pages, compare diffs, compress, merge, and run OCR.",
+                systemImage: DocumentTool().systemImage,
+                tint: .orange,
+                badge: "\(PDFAction.allCases.count) tools",
+                quickPages: [
+                    ("Organize Pages", PDFAction.organize.id),
+                    ("Compare PDFs", PDFAction.compare.id),
+                    ("Compress PDF", PDFAction.compress.id),
+                    ("Merge PDFs", PDFAction.merge.id),
+                    ("OCR PDF", PDFAction.ocr.id),
+                ]
+            ),
+            StudioSuiteTile(
+                toolID: AudioTool().id,
+                title: "Audio",
+                subtitle: "Transcribe speech privately on-device and convert audio tracks.",
+                systemImage: AudioTool().systemImage,
+                tint: .teal,
+                badge: "\(AudioAction.allCases.count) tools",
+                quickPages: [
+                    ("Transcribe Offline", AudioAction.transcribe.id),
+                    ("Convert Audio", AudioAction.convert.id),
+                ]
+            ),
+            StudioSuiteTile(
+                toolID: MetadataTool().id,
+                title: "Privacy",
+                subtitle: "Audit embedded metadata, scrub EXIF tags, and batch rename.",
+                systemImage: MetadataTool().systemImage,
+                tint: .green,
+                badge: "\(MetadataAction.allCases.count) tools",
+                quickPages: [
+                    ("Scrub Metadata", MetadataAction.scrub.id),
+                    ("Inspect & Audit", MetadataAction.inspect.id),
+                    ("Batch Rename", MetadataAction.rename.id),
+                ]
+            ),
+            StudioSuiteTile(
+                toolID: CleanerTool().id,
+                title: "Cleaner",
+                subtitle: "Audit disk usage, diff folders, and surface duplicate files.",
+                systemImage: CleanerTool().systemImage,
+                tint: .pink,
+                badge: "\(CleanerAction.allCases.count) tools",
+                quickPages: [
+                    ("Storage Audit", CleanerAction.storageAudit.id),
+                    ("Compare Folders", CleanerAction.folderDiff.id),
+                    ("Find Duplicates", CleanerAction.duplicates.id),
+                ]
+            ),
+            StudioSuiteTile(
+                toolID: FileLabTool().id,
+                title: "File Lab",
+                subtitle: "Image Studio, batch resize, clean archives, QR, and dev utilities.",
+                systemImage: FileLabTool().systemImage,
+                tint: .indigo,
+                badge: "\(FileLabAction.allCases.count) tools",
+                quickPages: [
+                    ("Screenshot & Image Studio", FileLabAction.imageStudio.id),
+                    ("Batch Resize & Crop", FileLabAction.batchResize.id),
+                    ("Text & Dev Utils", FileLabAction.devUtils.id),
+                    ("Clean Archive", FileLabAction.archive.id),
+                    ("QR & Barcodes", FileLabAction.qrStudio.id),
+                ]
+            ),
+        ].filter { suite in shell.visibleTools.contains { $0.id == suite.toolID } }
+
+        let byID = Dictionary(uniqueKeysWithValues: base.map { ($0.toolID, $0) })
+        return shell.toolUsage.orderedToolIDs(from: base.map(\.toolID)).compactMap { byID[$0] }
+    }
+
+    private var recentPills: [StudioRecentPill] {
+        let suitesByID = Dictionary(uniqueKeysWithValues: orderedSuites.map { ($0.toolID, $0) })
+        return shell.toolUsage.recentEntries.prefix(6).compactMap { entry in
+            guard let suite = suitesByID[entry.toolID] else { return nil }
+            let suffix = entry.page.map { " · \($0.capitalized)" } ?? ""
+            return StudioRecentPill(
+                id: entry.id,
+                toolID: entry.toolID,
+                page: entry.page,
+                title: "\(suite.title)\(suffix)",
+                systemImage: suite.systemImage,
+                tint: suite.tint
+            )
+        }
+    }
+}
+
+private struct StudioSuiteTile: Identifiable {
+    let toolID: String
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let tint: Color
+    let badge: String?
+    let quickPages: [(label: String, page: String)]
+    var id: String { toolID }
+}
+
+private struct StudioRecentPill: Identifiable {
+    let id: String
+    let toolID: String
+    let page: String?
+    let title: String
+    let systemImage: String
+    let tint: Color
+}

@@ -45,6 +45,7 @@ final class MacShell {
     let appMovementMonitor = AppMovementMonitor()
     let queryMemory = CommandBarQueryMemoryStore()
     let highlightsTracker: ReleaseHighlightsTracker
+    let globalActivity: StudioGlobalActivityModel
     let declarativeConfigURL: URL
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
     @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
@@ -61,6 +62,13 @@ final class MacShell {
         didSet {
             guard appearance != oldValue else { return }
             services.defaults.set(appearance.rawValue, forKey: AppAppearance.defaultsKey)
+        }
+    }
+    /// User-selected interface density (`Comfortable` or `Compact`).
+    var density: StudioDensity {
+        didSet {
+            guard density != oldValue else { return }
+            StudioDensity.save(density, in: services.defaults)
         }
     }
     /// The sidebar column; the View menu and the toolbar button both change it.
@@ -110,6 +118,9 @@ final class MacShell {
     /// Tracks completed job IDs already recorded into `recentOutputs` during this session.
     @ObservationIgnored private var recordedJobIDs: Set<UUID> = []
     @ObservationIgnored private var hasSeededRecordedJobs = false
+    /// Tracks completion timestamps for queue jobs synced to `globalActivity` so restored history doesn't linger.
+    @ObservationIgnored private var finishedJobTimestamps: [UUID: Date] = [:]
+    @ObservationIgnored private var hasSeededGlobalActivity = false
 
     init(
         directory: URL = MacShell.supportDirectory(), defaults: UserDefaults = .standard,
@@ -160,7 +171,9 @@ final class MacShell {
         self.permissions = PermissionsManager()
         self.storageInspector = AppStorageInspector(appDataURL: directory)
         self.highlightsTracker = ReleaseHighlightsTracker(defaults: defaults)
+        self.globalActivity = StudioGlobalActivityModel(linkedActivityLog: services.activityLog)
         self.appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
+        self.density = StudioDensity.current(in: defaults)
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
@@ -168,6 +181,7 @@ final class MacShell {
             guard let self else { return }
             self.menuBarRuns.dropStale(presentJobs: Set(jobs.map(\.id)))
             self.recordCompletedJobs(jobs)
+            self.syncGlobalActivity(jobs: jobs)
         }
         services.observeRunFinished { [weak self] summary in
             guard let self else { return }
@@ -336,6 +350,7 @@ final class MacShell {
     func reloadPreferencesAfterBackupChange() {
         let defaults = services.defaults
         appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
+        density = StudioDensity.current(in: defaults)
         toolAvailability.reloadFromDefaults()
         globalHotkey.reloadFromDefaults()
         services.speed = services.settings.speed
@@ -366,6 +381,113 @@ final class MacShell {
                 bytesSaved: max(0, outcome.bytesBefore - outcome.bytesAfter)
             )
         }
+    }
+
+    func syncGlobalActivity(jobs: [Job]) {
+        let isPaused = services.queuePause.isPaused
+        let presentIDs = Set(jobs.map(\.id))
+        finishedJobTimestamps = finishedJobTimestamps.filter { presentIDs.contains($0.key) }
+
+        let now = Date.now
+        let restoredFallback = now.addingTimeInterval(-60)
+        if !hasSeededGlobalActivity {
+            hasSeededGlobalActivity = true
+            for job in jobs {
+                switch job.state {
+                case .completed, .keptAsIs, .failed:
+                    finishedJobTimestamps[job.id] = min(job.createdAt, restoredFallback)
+                case .queued, .running:
+                    break
+                }
+            }
+        }
+
+        var activeTasks: [StudioGlobalTask] = []
+        var finishedTasks: [StudioGlobalTask] = []
+
+        for job in jobs {
+            switch job.state {
+            case .running(let progress):
+                finishedJobTimestamps.removeValue(forKey: job.id)
+                activeTasks.append(
+                    StudioGlobalTask(
+                        id: job.id.uuidString,
+                        source: StudioGlobalActivityModel.queueSource,
+                        title: job.displayName,
+                        detail: job.phase,
+                        progress: progress,
+                        state: .running,
+                        outputURLs: [],
+                        timestamp: job.createdAt
+                    )
+                )
+            case .queued:
+                finishedJobTimestamps.removeValue(forKey: job.id)
+                activeTasks.append(
+                    StudioGlobalTask(
+                        id: job.id.uuidString,
+                        source: StudioGlobalActivityModel.queueSource,
+                        title: job.displayName,
+                        detail: isPaused ? "Paused" : "Queued",
+                        progress: nil,
+                        state: isPaused ? .paused : .running,
+                        outputURLs: [],
+                        timestamp: job.createdAt
+                    )
+                )
+            case .completed(let outcome):
+                let timestamp = finishedJobTimestamps[job.id] ?? now
+                finishedJobTimestamps[job.id] = timestamp
+                let detail =
+                    outcome.savedBytes > 0
+                    ? "Saved \(ByteFormat.string(outcome.savedBytes))"
+                    : "Finished"
+                finishedTasks.append(
+                    StudioGlobalTask(
+                        id: job.id.uuidString,
+                        source: StudioGlobalActivityModel.queueSource,
+                        title: job.displayName,
+                        detail: detail,
+                        progress: 1.0,
+                        state: .completed,
+                        outputURLs: outcome.output.isFileURL ? [outcome.output] : [],
+                        timestamp: timestamp
+                    )
+                )
+            case .keptAsIs(let reason, _):
+                let timestamp = finishedJobTimestamps[job.id] ?? now
+                finishedJobTimestamps[job.id] = timestamp
+                finishedTasks.append(
+                    StudioGlobalTask(
+                        id: job.id.uuidString,
+                        source: StudioGlobalActivityModel.queueSource,
+                        title: job.displayName,
+                        detail: reason,
+                        progress: 1.0,
+                        state: .completed,
+                        outputURLs: [],
+                        timestamp: timestamp
+                    )
+                )
+            case .failed(let reason, _):
+                let timestamp = finishedJobTimestamps[job.id] ?? now
+                finishedJobTimestamps[job.id] = timestamp
+                finishedTasks.append(
+                    StudioGlobalTask(
+                        id: job.id.uuidString,
+                        source: StudioGlobalActivityModel.queueSource,
+                        title: job.displayName,
+                        detail: reason,
+                        progress: nil,
+                        state: .failed,
+                        outputURLs: [],
+                        timestamp: timestamp
+                    )
+                )
+            }
+        }
+
+        globalActivity.syncQueueTasks(activeTasks + finishedTasks.reversed(), isPaused: isPaused)
     }
 
     func openSettings() {

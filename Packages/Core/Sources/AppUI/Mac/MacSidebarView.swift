@@ -23,8 +23,8 @@
         }
     }
 
-    /// The sidebar, as in Mail and Xcode: the shell's Home and Ask, then a Tools section with the hosted tools' pages
-    /// nested under their own disclosure rows. The primary tool lists only its pages, through `ToolSidebarModel`.
+    /// The sidebar, as in Mail and Xcode: the shell's Home and Ask, then a Tools section with the primary tool's pages
+    /// and each additional suite (defaulting to single top-level suite rows unless sub-tools are enabled in View).
     public struct MacSidebarView<Module: MacToolScene>: View {
         let module: Module
         /// Whether Ask is listed: only while the on-device model can be asked.
@@ -33,6 +33,7 @@
         @Binding var extraToolPage: String?
         let extraTools: [MacExtraTool]
         @AppStorage private var isToolExpanded: Bool
+        @AppStorage("sidebar.showSubTools") private var showSubTools = false
 
         public init(
             module: Module, showsAsk: Bool, activeExtraToolID: Binding<String?> = .constant(nil),
@@ -69,7 +70,10 @@
             let sidebar = MacSidebarModel(showsAsk: showsAsk, tool: module.sidebar)
             let selection = Binding<MacSidebarSelection<Module.Destination>?> {
                 if let activeID = activeExtraToolID, extraTools.contains(where: { $0.tool.id == activeID }) {
-                    return extraToolPage.map { .toolPage(tool: activeID, page: $0) } ?? .tool(activeID)
+                    if showSubTools, let page = extraToolPage {
+                        return .toolPage(tool: activeID, page: page)
+                    }
+                    return .tool(activeID)
                 }
                 return module.selection.map(MacSidebarSelection.page)
             } set: { newValue in
@@ -107,7 +111,14 @@
                             title: module.tool.title, systemImage: module.tool.systemImage, tint: module.sidebarTint)
                     }
                     ForEach(extraTools, id: \.tool.id) { entry in
-                        ExtraToolSidebarGroup<Module.Destination>(entry: entry)
+                        if showSubTools {
+                            ExtraToolSidebarGroup<Module.Destination>(entry: entry)
+                        } else {
+                            SidebarRowLabel(
+                                title: entry.tool.title, systemImage: entry.tool.systemImage, tint: entry.tint
+                            )
+                            .tag(MacSidebarSelection<Module.Destination>.tool(entry.tool.id))
+                        }
                     }
                 }
             }

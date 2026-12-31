@@ -17,13 +17,15 @@
         @Binding var requestedToolRoute: MacToolRoute?
         let onOpenCommandPalette: (() -> Void)?
         let homeHeader: (() -> AnyView)?
+        let studioHome: (() -> AnyView)?
 
         public init(
             module: Module, services: AppServices, sidebarVisibility: Binding<NavigationSplitViewVisibility>,
             extraTools: [MacExtraTool] = [],
             requestedToolRoute: Binding<MacToolRoute?> = .constant(nil),
             onOpenCommandPalette: (() -> Void)? = nil,
-            homeHeader: (() -> AnyView)? = nil
+            homeHeader: (() -> AnyView)? = nil,
+            studioHome: (() -> AnyView)? = nil
         ) {
             self.module = module
             self.services = services
@@ -32,6 +34,7 @@
             self._requestedToolRoute = requestedToolRoute
             self.onOpenCommandPalette = onOpenCommandPalette
             self.homeHeader = homeHeader
+            self.studioHome = studioHome
         }
 
         public init(
@@ -121,7 +124,9 @@
         @ViewBuilder private var toolPage: some View {
             switch module.selection {
             case .home:
-                if let homeHeader {
+                if let studioHome {
+                    studioHome()
+                } else if let homeHeader {
                     VStack(spacing: 0) {
                         homeHeader()
                         Divider()

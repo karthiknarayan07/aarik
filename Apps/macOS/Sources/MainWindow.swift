@@ -65,9 +65,10 @@ private struct MainWindowContent: View {
             extraTools: extraTools,
             requestedToolRoute: $shell.requestedToolRoute,
             onOpenCommandPalette: { shell.openCommandPalette() },
-            homeHeader: { AnyView(MacHomeHeaderView(shell: shell)) }
+            studioHome: { AnyView(MacStudioHomeView(shell: shell)) }
         )
         .preferredColorScheme(shell.appearance.preferredColorScheme)
+        .environment(\.studioDensity, shell.density)
         .sheet(isPresented: $shell.isShowingCommandPalette) {
             CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)
         }
@@ -105,9 +106,23 @@ private struct MainWindowContent: View {
             .frame(minWidth: 540, minHeight: 500)
         }
         .overlay(alignment: .bottomTrailing) {
-            ActivityBannerPill(entry: shell.services.activityLog.activeBannerEntry) {
-                shell.openDiagnostics()
-            }
+            StudioActivityDrawerPill(
+                model: shell.globalActivity,
+                fallbackEntry: shell.services.activityLog.activeBannerEntry,
+                onTogglePause: {
+                    shell.services.toggleQueuePaused()
+                    shell.syncGlobalActivity(jobs: shell.services.jobs)
+                },
+                onOpenQueue: {
+                    shell.showQueue()
+                },
+                onOpenDiagnostics: {
+                    shell.openDiagnostics()
+                },
+                onRevealURL: { url in
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            )
             .padding(16)
         }
     }

@@ -174,7 +174,7 @@ struct StudioSettingsView: View {
 
 /// General settings page covering Launch at Login, Appearance, Media defaults, Queue, Performance, and Updates.
 struct StudioGeneralSettingsPage: View {
-    let shell: MacShell
+    @Bindable var shell: MacShell
     @Bindable var updater: Updater
 
     @AppStorage(AppSettings.Keys.preset) private var preset = Preset.balanced
@@ -266,14 +266,26 @@ struct StudioGeneralSettingsPage: View {
                     title: "Appearance",
                     caption: "Match macOS appearance automatically or stay in Light or Dark mode."
                 ) {
-                    Picker(
-                        "Appearance",
-                        selection: Binding(
-                            get: { shell.appearance },
-                            set: { shell.appearance = $0 }
-                        )
-                    ) {
+                    Picker("Appearance", selection: $shell.appearance) {
                         ForEach(AppAppearance.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 210)
+                }
+
+                Divider()
+
+                SettingsRow(
+                    systemImage: "rectangle.grid.2x2",
+                    tint: .indigo,
+                    title: "Interface Density",
+                    caption: shell.density.summary
+                ) {
+                    Picker("Interface Density", selection: $shell.density) {
+                        ForEach(StudioDensity.allCases) { option in
                             Text(option.title).tag(option)
                         }
                     }

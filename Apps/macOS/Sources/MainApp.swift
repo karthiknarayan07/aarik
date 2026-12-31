@@ -33,9 +33,10 @@ private struct UpdateCommands: Commands {
     }
 }
 
-/// View → Show/Hide Sidebar (⌃⌘S), Inspector (⌥⌘I), Command Palette (⌘K), and Drop Shelf (⇧⌘D).
+/// View → Show/Hide Sidebar (⌃⌘S), Sub-Tools, Inspector (⌥⌘I), Density, Command Palette (⌘K), and Drop Shelf (⇧⌘D).
 private struct ViewCommands: Commands {
     let shell: MacShell
+    @AppStorage("sidebar.showSubTools") private var showSubTools = false
 
     var body: some Commands {
         CommandGroup(replacing: .sidebar) {
@@ -44,12 +45,25 @@ private struct ViewCommands: Commands {
                 shell.sidebarVisibility = shell.sidebarVisibility == .detailOnly ? .all : .detailOnly
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
+            Toggle("Show Sub-Tools in Sidebar", isOn: $showSubTools)
             Button(shell.scene.isInspectorPresented ? "Hide Inspector" : "Show Inspector") {
                 shell.showMainWindow()
                 shell.scene.isInspectorPresented.toggle()
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
             .disabled(shell.scene.selection == nil || !shell.scene.hasInspector(on: shell.scene.selection))
+            Divider()
+            Picker(
+                "Interface Density",
+                selection: Binding(
+                    get: { shell.density },
+                    set: { shell.density = $0 }
+                )
+            ) {
+                ForEach(StudioDensity.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
             Divider()
             Button("Quick Launcher…") {
                 shell.toggleQuickLauncher()
