@@ -97,7 +97,12 @@ public final class StagedPickup {
         for url in pending {
             deliveredCanonicalPaths.insert(url.standardizedFileURL.resolvingSymlinksInPath().path)
         }
-        services.watchStaged(pending)
+        let mediaOnly = await Task.detached(priority: .userInitiated) {
+            UniversalDropClassifier.partition(pending).convertibleMedia
+        }.value
+        if !mediaOnly.isEmpty {
+            services.watchStaged(mediaOnly)
+        }
         deliver(pending.map(MediaInput.file))
         return pending
     }

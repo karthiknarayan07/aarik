@@ -143,8 +143,13 @@ struct IOSOnboardingView: View {
             finish()
             return
         }
-        let wasPhotos = step == 1
+        if step == 1 {
+            Task {
+                await requestPhotosAccess()
+                step += 1
+            }
+            return
+        }
         step += 1
-        if wasPhotos { Task { await requestPhotosAccess() } }
     }
 }

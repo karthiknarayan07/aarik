@@ -30,13 +30,25 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    private var didFinish = false
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if !didFinish, isBeingDismissed {
+            stagingTask?.cancel()
+            model.cleanupStagedCopies()
+        }
+    }
+
     private func cancel() {
+        didFinish = true
         stagingTask?.cancel()
         model.cleanupStagedCopies()
         extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
     }
 
     private func finish() {
+        didFinish = true
         extensionContext?.completeRequest(returningItems: nil)
     }
 }

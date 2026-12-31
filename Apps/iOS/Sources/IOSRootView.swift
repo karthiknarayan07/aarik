@@ -162,31 +162,62 @@ private struct IOSToolsGrid: View {
     }
 }
 
-/// A system color per tool, stable across launches (the id's bytes, not `hashValue`).
+/// A system color per tool, aligned with the Mac sidebar tints and free of hash collisions.
 private enum IOSTint {
     static func color(for id: String) -> Color {
-        let palette: [Color] = [.blue, .pink, .orange, .green, .purple, .teal, .indigo]
-        return palette[id.utf8.reduce(0) { ($0 &+ Int($1)) % palette.count }]
+        switch id {
+        case "pdf": .orange
+        case "audio": .teal
+        case "metadata": .green
+        case "cleaner": .pink
+        case "filelab": .indigo
+        default: .blue
+        }
     }
 }
 
-/// Search across every tool; a result pushes in the Search tab's own stack.
+/// Search across every tool and the primary library; a result pushes in the Search tab's own stack.
 private struct IOSSearchTab: View {
     let scenes: [AnyIOSToolScene]
     @State private var query = ""
 
+    private var matchingTools: [AnyIOSToolScene] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return scenes.filter { $0.tool.title.localizedCaseInsensitiveContains(trimmed) }
+    }
+
     var body: some View {
         NavigationStack {
-            // One tool offers search today; its results are a list of their own.
-            Group {
-                if let scene = scenes.first {
-                    scene.search(query: query)
-                } else {
-                    ContentUnavailableView.search(text: query)
+            VStack(spacing: 0) {
+                if !matchingTools.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(matchingTools) { scene in
+                                NavigationLink(value: ToolRoute(toolID: scene.id)) {
+                                    Label(scene.tool.title, systemImage: scene.tool.systemImage)
+                                        .font(.callout.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(IOSTint.color(for: scene.id).opacity(0.16), in: .capsule)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                    }
+                }
+                Group {
+                    if let scene = scenes.first {
+                        scene.search(query: query)
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
                 }
             }
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Search your videos")
+            .searchable(text: $query, prompt: "Search tools and library")
             .routeDestinations(scenes)
         }
     }

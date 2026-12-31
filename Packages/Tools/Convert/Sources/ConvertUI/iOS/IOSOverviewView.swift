@@ -88,7 +88,10 @@
                         if let summary {
                             IOSSmartPicksSection(model: model)
                             IOSLibraryOverviewSections(model: model, summary: summary)
-                            IOSBiggestSavingsSection(summary: summary, reveal: model.reveal)
+                            IOSBiggestSavingsSection(summary: summary) { entry in
+                                model.reveal(entry)
+                                open(entry.library == .photos ? .photos : .files)
+                            }
                         }
                     }
                     .listStyle(.insetGrouped)

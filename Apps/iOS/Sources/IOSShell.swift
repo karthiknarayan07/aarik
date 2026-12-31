@@ -30,6 +30,7 @@ final class IOSShell {
     private let liveActivity: LiveActivityController
     /// Writes the widget snapshot and pause flag to the App Group when they change, and applies the control's toggle.
     private let widgetSync = WidgetSync()
+    @ObservationIgnored private var stagedObserver: (any NSObjectProtocol)?
 
     init(
         directory: URL = IOSShell.supportDirectory(),
@@ -105,8 +106,31 @@ final class IOSShell {
         await convert.start()
         backgroundRun.start()
         liveActivity.start()
+        observeStagedHandoffs()
         consumeQuickLaunchRoute()
         pickUpStaged()
+    }
+
+    private func observeStagedHandoffs() {
+        guard stagedObserver == nil else { return }
+        stagedObserver = NotificationCenter.default.addObserver(
+            forName: StagedPickup.didStageNotification, object: StagedPickup.shared, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.applyPendingIntentOptions()
+                self?.pickUpStaged()
+            }
+        }
+    }
+
+    private func applyPendingIntentOptions() {
+        guard let options = StagedPickup.shared.consumePendingOptions() else { return }
+        if let preset = options.preset {
+            convert.preset = preset
+        }
+        if options.sourceName != nil || options.resolutionName != nil || options.dateRangeName != nil {
+            handoff.stage(ToolRoute(toolID: convert.tool.id, page: IOSPage.photos.rawValue))
+        }
     }
 
     /// The app is the writer of the widget's snapshot: it writes on every queue change and every pause change, and
@@ -177,25 +201,28 @@ final class IOSShell {
         Task { [weak self, services, scenes] in
             let deliverPartition: ([URL]) -> Void = { [weak self] urls in
                 let partition = UniversalDropClassifier.partition(urls)
+                var primaryRoute: ToolRoute?
                 if !partition.convertibleMedia.isEmpty,
                     let scene = scenes.first(where: { $0.tool.accepts(.file(partition.convertibleMedia[0])) })
                 {
                     scene.receive(partition.convertibleMedia.map(MediaInput.file))
-                    self?.handoff.stage(ToolRoute(toolID: scene.id, page: IOSPage.queue.rawValue))
-                    return
+                    primaryRoute = ToolRoute(toolID: scene.id, page: IOSPage.queue.rawValue)
                 }
                 if !partition.pdfs.isEmpty,
-                    let pdfScene = scenes.first(where: { $0.id == "pdf" })
+                    let pdfScene = scenes.first(where: { $0.id == DocumentTool().id })
                 {
                     pdfScene.receive(partition.pdfs.map(MediaInput.file))
-                    self?.handoff.stage(ToolRoute(toolID: pdfScene.id))
-                    return
+                    let action: PDFAction = partition.pdfs.count >= 2 ? .merge : .compress
+                    primaryRoute = primaryRoute ?? ToolRoute(toolID: pdfScene.id, page: action.id)
                 }
                 if !partition.audio.isEmpty,
-                    let audioScene = scenes.first(where: { $0.id == "audio" })
+                    let audioScene = scenes.first(where: { $0.id == AudioTool().id })
                 {
                     audioScene.receive(partition.audio.map(MediaInput.file))
-                    self?.handoff.stage(ToolRoute(toolID: audioScene.id, page: "transcribe"))
+                    primaryRoute = primaryRoute ?? ToolRoute(toolID: audioScene.id, page: AudioAction.transcribe.id)
+                }
+                if let primaryRoute {
+                    self?.handoff.stage(primaryRoute)
                 }
             }
             #if DEBUG
