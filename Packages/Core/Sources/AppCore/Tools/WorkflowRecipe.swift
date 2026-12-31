@@ -8,6 +8,10 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
     case shrinkVideo(shortSide: Int, bitrateMbps: Int)
     case transcribeAudio
     case createCleanZip
+    case mergePDFs
+    case imagesToPDF
+    case convertAudio(format: String)
+    case normalizeAudio
 
     public var id: String {
         switch self {
@@ -17,6 +21,10 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
         case .shrinkVideo(let side, let mbps): "shrinkVideo-\(side)-\(mbps)"
         case .transcribeAudio: "transcribeAudio"
         case .createCleanZip: "createCleanZip"
+        case .mergePDFs: "mergePDFs"
+        case .imagesToPDF: "imagesToPDF"
+        case .convertAudio(let format): "convertAudio-\(format.lowercased())"
+        case .normalizeAudio: "normalizeAudio"
         }
     }
 
@@ -28,6 +36,35 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
         case .shrinkVideo(let side, let mbps): "Shrink Video (\(side)p, \(mbps) Mbps)"
         case .transcribeAudio: "Transcribe Offline"
         case .createCleanZip: "Create Clean ZIP"
+        case .mergePDFs: "Merge PDFs"
+        case .imagesToPDF: "Images to PDF"
+        case .convertAudio(let format): "Convert Audio (\(format.uppercased()))"
+        case .normalizeAudio: "Normalize Audio Loudness"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .ocrPDF:
+            "Recognize text in scanned PDFs offline so pages become searchable."
+        case .compressPDF(let preset):
+            "Reduce PDF file size using the \(preset.capitalized) preset."
+        case .stripMetadata:
+            "Remove GPS coordinates, camera tags, and author details into a clean copy."
+        case .shrinkVideo(let side, let mbps):
+            "Downscale video to \(side)p at \(mbps) Mbps while preserving metadata."
+        case .transcribeAudio:
+            "Generate an offline Markdown transcript from audio or video speech."
+        case .createCleanZip:
+            "Bundle outputs into a .DS_Store-free ZIP archive."
+        case .mergePDFs:
+            "Combine multiple PDF files in order into a single document."
+        case .imagesToPDF:
+            "Pack photos or scans into one multi-page PDF."
+        case .convertAudio(let format):
+            "Convert audio or extract soundtracks to \(format.uppercased())."
+        case .normalizeAudio:
+            "Level peak audio loudness offline without clipping."
         }
     }
 
@@ -39,15 +76,23 @@ public enum WorkflowStepKind: Codable, Equatable, Hashable, Identifiable, Sendab
         case .shrinkVideo: "film"
         case .transcribeAudio: "waveform"
         case .createCleanZip: "archivebox"
+        case .mergePDFs: "doc.on.doc"
+        case .imagesToPDF: "photo.on.rectangle.angled"
+        case .convertAudio: "waveform.circle"
+        case .normalizeAudio: "speaker.wave.3"
         }
     }
 
     public static let allTemplates: [WorkflowStepKind] = [
         .ocrPDF,
         .compressPDF(preset: "balanced"),
+        .mergePDFs,
+        .imagesToPDF,
         .stripMetadata,
         .shrinkVideo(shortSide: 1080, bitrateMbps: 8),
         .transcribeAudio,
+        .convertAudio(format: "m4a"),
+        .normalizeAudio,
         .createCleanZip,
     ]
 }
@@ -74,6 +119,10 @@ public struct WorkflowRecipe: Codable, Equatable, Identifiable, Sendable {
         self.isBuiltIn = isBuiltIn
     }
 
+    public var pipelineSummary: String {
+        steps.map(\.title).joined(separator: " → ")
+    }
+
     public static let builtInRecipes: [WorkflowRecipe] = [
         WorkflowRecipe(
             id: UUID(uuidString: "A1111111-1111-1111-1111-111111111101") ?? UUID(),
@@ -94,6 +143,20 @@ public struct WorkflowRecipe: Codable, Equatable, Identifiable, Sendable {
             name: "Clean Delivery Bundle",
             summary: "Scrub private metadata from files and pack into a .DS_Store-free ZIP.",
             steps: [.stripMetadata, .createCleanZip],
+            isBuiltIn: true
+        ),
+        WorkflowRecipe(
+            id: UUID(uuidString: "A1111111-1111-1111-1111-111111111104") ?? UUID(),
+            name: "Photo Pack to PDF",
+            summary: "Combine photos into one balanced PDF and scrub private EXIF metadata.",
+            steps: [.imagesToPDF, .compressPDF(preset: "balanced"), .stripMetadata],
+            isBuiltIn: true
+        ),
+        WorkflowRecipe(
+            id: UUID(uuidString: "A1111111-1111-1111-1111-111111111105") ?? UUID(),
+            name: "Podcast Ready Audio",
+            summary: "Normalize recording loudness and export a clean audio copy ready to share.",
+            steps: [.normalizeAudio, .convertAudio(format: "mp3")],
             isBuiltIn: true
         ),
     ]
