@@ -50,9 +50,8 @@ public struct JobStore: Sendable {
     }
 
     public func save(_ jobs: [Job]) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(jobs).write(to: fileURL, options: .atomic)
+        try PrivateFileStore.write(encoder.encode(jobs), to: fileURL, container: directory)
     }
 }

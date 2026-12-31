@@ -121,7 +121,7 @@ public final class AppServices {
         assistantClient: any LanguageModelClient = .real,
         autoStartDefault: Bool = SettingsStore.platformAutoStartDefault
     ) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? PrivateFileStore.createDirectory(at: directory, container: directory)
         let settings = SettingsStore(defaults, autoStartDefault: autoStartDefault)
         self.directory = directory
         self.defaults = defaults

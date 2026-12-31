@@ -20,4 +20,17 @@ public enum AppInfo {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    /// The short marketing version string (e.g. `"1.2.0"`), falling back to `"1.0"` in test/CLI hosts.
+    public static var version: String {
+        version(in: .main)
+    }
+
+    public static func version(in bundle: Bundle) -> String {
+        if let raw = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return "1.0"
+    }
 }
