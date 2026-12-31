@@ -321,6 +321,11 @@ final class IOSShell {
                 fileLabWorkspace.receive(urls: [url], action: .archive)
                 stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archive.id))
                 toast.show("Opened in Vault", systemImage: "archivebox.fill", tint: .indigo)
+
+            case .archivePeek(let url):
+                fileLabWorkspace.receive(urls: [url], action: .archivePeek)
+                stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id))
+                toast.show("Opened in Archive Peek & Extract", systemImage: "doc.zipper", tint: .indigo)
             }
 
         case .choose(let summary, let options, let payload):
@@ -357,6 +362,13 @@ final class IOSShell {
                 fileLabWorkspace.receive(urls: files, action: .batchResize)
             }
             stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.batchResize.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .watermarkFrame:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .watermarkFrame)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.watermarkFrame.id))
             toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
 
         case .colorPalette:
@@ -416,11 +428,32 @@ final class IOSShell {
             stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.batchOCR.id))
             toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
 
+        case .extractTables:
+            if !files.isEmpty {
+                pdfWorkspace.receive(PDFServiceRequest(action: .extractTables, urls: files))
+            }
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.extractTables.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .outlineEditor:
+            if !files.isEmpty {
+                pdfWorkspace.receive(PDFServiceRequest(action: .outlineEditor, urls: files))
+            }
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.outlineEditor.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
         case .stripMetadata:
             if !files.isEmpty {
                 metadataWorkspace.receive(urls: files, action: .scrub)
             }
             stageRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.scrub.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
+
+        case .archivePeek:
+            if !files.isEmpty {
+                fileLabWorkspace.receive(urls: files, action: .archivePeek)
+            }
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id))
             toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint)
 
         case .cleanArchive:
@@ -465,6 +498,22 @@ final class IOSShell {
 
         case .mediaStudio:
             Task { await routeImportedFiles(validURLs) }
+
+        case .watermarkFrame:
+            fileLabWorkspace.receive(urls: validURLs, action: .watermarkFrame)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.watermarkFrame.id))
+
+        case .extractTables:
+            pdfWorkspace.receive(PDFServiceRequest(action: .extractTables, urls: validURLs))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.extractTables.id))
+
+        case .outlineEditor:
+            pdfWorkspace.receive(PDFServiceRequest(action: .outlineEditor, urls: validURLs))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.outlineEditor.id))
+
+        case .archivePeek:
+            fileLabWorkspace.receive(urls: validURLs, action: .archivePeek)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id))
 
         case .cleanArchive:
             fileLabWorkspace.receive(urls: validURLs, action: .archive)
@@ -533,6 +582,11 @@ final class IOSShell {
             stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.batchResize.id))
             toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
 
+        case .exifFrameWatermark:
+            fileLabWorkspace.receive(urls: files, action: .watermarkFrame)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.watermarkFrame.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
         case .colorPalette:
             fileLabWorkspace.receive(urls: files, action: .colorPalette)
             stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.colorPalette.id))
@@ -568,6 +622,16 @@ final class IOSShell {
             stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.fillForm.id))
             toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
 
+        case .extractPDFTables:
+            pdfWorkspace.receive(PDFServiceRequest(action: .extractTables, urls: files))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.extractTables.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .editPDFOutline:
+            pdfWorkspace.receive(PDFServiceRequest(action: .outlineEditor, urls: files))
+            stageRoute(ToolRoute(toolID: DocumentTool().id, page: PDFAction.outlineEditor.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
         case .stripMetadata:
             metadataWorkspace.receive(urls: files, action: .scrub)
             stageRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.scrub.id))
@@ -576,6 +640,16 @@ final class IOSShell {
         case .specMatrix:
             metadataWorkspace.receive(urls: files, action: .specMatrix)
             stageRoute(ToolRoute(toolID: MetadataTool().id, page: MetadataAction.specMatrix.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .archivePeek:
+            fileLabWorkspace.receive(urls: files, action: .archivePeek)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .checksum:
+            fileLabWorkspace.receive(urls: files, action: .checksum)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.checksum.id))
             toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
 
         case .cleanArchive:

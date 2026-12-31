@@ -9,6 +9,7 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
     case videoStoryboard
     case imageStudio
     case batchResize
+    case exifFrameWatermark
     case colorPalette
     case photoCollage
     case pdfCompress
@@ -16,8 +17,12 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
     case pdfOrganize
     case pdfBatchOCR
     case pdfFillForm
+    case extractPDFTables
+    case editPDFOutline
     case stripMetadata
     case specMatrix
+    case archivePeek
+    case checksum
     case cleanArchive
     case continuityDrop
     case dropShelf
@@ -31,6 +36,7 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .videoStoryboard: "Video Storyboard"
         case .imageStudio: "Image Studio"
         case .batchResize: "Batch Resize & Crop"
+        case .exifFrameWatermark: "EXIF Frame & Watermark"
         case .colorPalette: "Color Palette"
         case .photoCollage: "Photo Collage"
         case .pdfCompress: "Optimize PDF"
@@ -38,8 +44,12 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .pdfOrganize: "Organize Pages"
         case .pdfBatchOCR: "Batch Vision OCR"
         case .pdfFillForm: "Fill PDF Form"
+        case .extractPDFTables: "Extract Tables & Invoices"
+        case .editPDFOutline: "Edit Outline & Split Chapters"
         case .stripMetadata: "Strip Metadata"
         case .specMatrix: "Spec Matrix"
+        case .archivePeek: "Peek & Selective Extract"
+        case .checksum: "Checksum & Verify"
         case .cleanArchive: "Clean Archive & Vault"
         case .continuityDrop: "Continuity Drop"
         case .dropShelf: "Add to Drop Shelf"
@@ -53,6 +63,7 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .videoStoryboard: "Generate timestamped frame grids and contact sheets"
         case .imageStudio: "Remove background, frame screenshots, and blur redactions"
         case .batchResize: "Resize and crop images for web, social, or thumbnails"
+        case .exifFrameWatermark: "Add camera EXIF gallery frame or watermark"
         case .colorPalette: "Extract color palettes, audit contrast, and slice assets"
         case .photoCollage: "Arrange photos into clean grids and bento layouts"
         case .pdfCompress: "Make a lighter verified copy ready for email or uploads"
@@ -60,8 +71,12 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .pdfOrganize: "Reorder, rotate, delete, or extract PDF pages visually"
         case .pdfBatchOCR: "Recognize text and extract entities offline with Vision"
         case .pdfFillForm: "Complete interactive PDF form fields and optionally flatten"
+        case .extractPDFTables: "Export PDF tables to CSV, Excel TSV, or JSON"
+        case .editPDFOutline: "Edit bookmarks or split PDF by chapter"
         case .stripMetadata: "Remove GPS, camera serials, and author tags into clean copies"
         case .specMatrix: "Compare codecs, dimensions, and file specs side by side"
+        case .archivePeek: "Inspect ZIP contents without unpacking"
+        case .checksum: "Compute SHA-256 or SHA-512 checksums and verify integrity offline"
         case .cleanArchive: "Bundle clean ZIP archives or encrypted vaults offline"
         case .continuityDrop: "Send directly to a nearby Mac, iPhone, or iPad locally"
         case .dropShelf: "Stage files on the floating Mac shelf for later chaining"
@@ -75,6 +90,7 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .videoStoryboard: "film.stack"
         case .imageStudio: "wand.and.stars.inverse"
         case .batchResize: "aspectratio"
+        case .exifFrameWatermark: "photo.artframe"
         case .colorPalette: "paintpalette.fill"
         case .photoCollage: "rectangle.grid.2x2.fill"
         case .pdfCompress: "arrow.down.circle.fill"
@@ -82,8 +98,12 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .pdfOrganize: "rectangle.grid.2x2"
         case .pdfBatchOCR: "text.viewfinder"
         case .pdfFillForm: "list.bullet.clipboard.fill"
+        case .extractPDFTables: "tablecells.fill"
+        case .editPDFOutline: "list.bullet.indent"
         case .stripMetadata: "shield.checkered"
         case .specMatrix: "tablecells"
+        case .archivePeek: "doc.zipper"
+        case .checksum: "checkmark.shield.fill"
         case .cleanArchive: "archivebox.fill"
         case .continuityDrop: "antenna.radiowaves.left.and.right"
         case .dropShelf: "tray.and.arrow.down"
@@ -97,6 +117,7 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .videoStoryboard: .indigo
         case .imageStudio: .purple
         case .batchResize: .cyan
+        case .exifFrameWatermark: .orange
         case .colorPalette: .pink
         case .photoCollage: .orange
         case .pdfCompress: .orange
@@ -104,11 +125,58 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .pdfOrganize: .red
         case .pdfBatchOCR: .indigo
         case .pdfFillForm: .teal
+        case .extractPDFTables: .teal
+        case .editPDFOutline: .purple
         case .stripMetadata: .green
         case .specMatrix: .teal
+        case .archivePeek: .indigo
+        case .checksum: .green
         case .cleanArchive: .indigo
         case .continuityDrop: .teal
         case .dropShelf: .purple
+        }
+    }
+
+    public var toolID: String {
+        switch self {
+        case .mediaOptimize: "downscale-video"
+        case .videoCrop, .videoStoryboard, .imageStudio, .batchResize, .exifFrameWatermark,
+            .colorPalette, .photoCollage, .archivePeek, .checksum, .cleanArchive:
+            "filelab"
+        case .pdfCompress, .pdfMerge, .pdfOrganize, .pdfBatchOCR, .pdfFillForm,
+            .extractPDFTables, .editPDFOutline:
+            "pdf"
+        case .stripMetadata, .specMatrix:
+            "metadata"
+        case .continuityDrop:
+            "continuity"
+        case .dropShelf:
+            "shelf"
+        }
+    }
+
+    public var page: String? {
+        switch self {
+        case .mediaOptimize, .continuityDrop, .dropShelf: nil
+        case .videoCrop: "video-crop"
+        case .videoStoryboard: "video-storyboard"
+        case .imageStudio: "image-studio"
+        case .batchResize: "batch-resize"
+        case .exifFrameWatermark: "watermark-frame"
+        case .colorPalette: "color-palette"
+        case .photoCollage: "photo-collage"
+        case .pdfCompress: "compress"
+        case .pdfMerge: "merge"
+        case .pdfOrganize: "organize"
+        case .pdfBatchOCR: "batchOCR"
+        case .pdfFillForm: "fillForm"
+        case .extractPDFTables: "extractTables"
+        case .editPDFOutline: "outlineEditor"
+        case .stripMetadata: "scrub"
+        case .specMatrix: "specMatrix"
+        case .archivePeek: "archive-peek"
+        case .checksum: "checksum"
+        case .cleanArchive: "archive"
         }
     }
 }
@@ -152,6 +220,16 @@ public struct StudioLensPlan: Equatable, Sendable {
     }
 }
 
+/// Input category recognized by `StudioUniversalActionLensEngine`.
+public enum StudioLensInputCategory: String, CaseIterable, Equatable, Sendable {
+    case video
+    case image
+    case pdf
+    case audio
+    case zipArchive
+    case other
+}
+
 /// Deterministic offline planner that inspects dropped or selected file URLs and suggests the sharpest cross-suite
 /// actions without performing network requests or blocking the main actor.
 public enum StudioUniversalActionLensEngine: Sendable {
@@ -168,10 +246,10 @@ public enum StudioUniversalActionLensEngine: Sendable {
         "m4a", "mp3", "wav", "aiff", "aif", "caf", "flac", "aac", "opus", "ogg",
     ]
 
-    private static let maxSuggestions = 6
+    private static let maxSuggestions = 8
 
     /// Classifies `urls` using `UniversalDropClassifier`, filename extensions, and `UTType` conformance, returning
-    /// the top 4–6 contextual actions across all suites.
+    /// the top 4–8 contextual actions across all suites.
     public static func plan(for urls: [URL], includeMacShelf: Bool = false) -> StudioLensPlan {
         guard !urls.isEmpty else {
             return StudioLensPlan(fileCount: 0, summary: "No files ready", suggestions: [])
@@ -181,6 +259,7 @@ public enum StudioUniversalActionLensEngine: Sendable {
         var imageCount = 0
         var pdfCount = 0
         var audioCount = 0
+        var zipCount = 0
         var otherCount = 0
 
         for url in urls {
@@ -189,7 +268,8 @@ public enum StudioUniversalActionLensEngine: Sendable {
             case .image: imageCount += 1
             case .pdf: pdfCount += 1
             case .audio: audioCount += 1
-            case .unsupported: otherCount += 1
+            case .zipArchive: zipCount += 1
+            case .other: otherCount += 1
             }
         }
 
@@ -200,6 +280,7 @@ public enum StudioUniversalActionLensEngine: Sendable {
             imageCount: imageCount,
             pdfCount: pdfCount,
             audioCount: audioCount,
+            zipCount: zipCount,
             otherCount: otherCount
         )
 
@@ -209,6 +290,7 @@ public enum StudioUniversalActionLensEngine: Sendable {
             imageCount: imageCount,
             pdfCount: pdfCount,
             audioCount: audioCount,
+            zipCount: zipCount,
             otherCount: otherCount,
             includeMacShelf: includeMacShelf
         )
@@ -224,11 +306,15 @@ public enum StudioUniversalActionLensEngine: Sendable {
         return StudioLensPlan(fileCount: total, summary: summary, suggestions: Array(suggestions))
     }
 
-    private static func classify(_ url: URL) -> DropItemCategory {
-        guard !url.hasDirectoryPath else { return .unsupported }
+    /// Classifies a single file URL into a lens input category, distinguishing `.zip` archives from `.aar` vaults
+    /// and generic files.
+    public static func classify(_ url: URL) -> StudioLensInputCategory {
+        guard !url.hasDirectoryPath else { return .other }
         let ext = url.pathExtension.lowercased()
 
         if !ext.isEmpty {
+            if ext == "zip" { return .zipArchive }
+            if ext == "aar" { return .other }
             if ext == "pdf" { return .pdf }
             if knownVideoExtensions.contains(ext) { return .video }
             if knownImageExtensions.contains(ext) { return .image }
@@ -239,28 +325,41 @@ public enum StudioUniversalActionLensEngine: Sendable {
                     isDirectory: false,
                     isPackage: false
                 )
-                if detected != .unsupported {
-                    return detected
+                if let mapped = mapDropCategory(detected) {
+                    return mapped
                 }
                 if type.conforms(to: .video) {
                     return .video
                 }
             }
-            return .unsupported
+            return .other
         }
 
         guard let diskType = UniversalDropClassifier.diskContentType(of: url) else {
-            return .unsupported
+            return .other
+        }
+        if diskType == .zip {
+            return .zipArchive
         }
         let detected = UniversalDropClassifier.category(
             contentType: diskType,
             isDirectory: false,
             isPackage: false
         )
-        if detected != .unsupported {
-            return detected
+        if let mapped = mapDropCategory(detected) {
+            return mapped
         }
-        return diskType.conforms(to: .video) ? .video : .unsupported
+        return diskType.conforms(to: .video) ? .video : .other
+    }
+
+    private static func mapDropCategory(_ category: DropItemCategory) -> StudioLensInputCategory? {
+        switch category {
+        case .video: .video
+        case .image: .image
+        case .pdf: .pdf
+        case .audio: .audio
+        case .unsupported: nil
+        }
     }
 
     private static func makeSummary(
@@ -269,6 +368,7 @@ public enum StudioUniversalActionLensEngine: Sendable {
         imageCount: Int,
         pdfCount: Int,
         audioCount: Int,
+        zipCount: Int,
         otherCount: Int
     ) -> String {
         if videoCount == total {
@@ -283,6 +383,9 @@ public enum StudioUniversalActionLensEngine: Sendable {
         if audioCount == total {
             return total == 1 ? "1 Audio File ready" : "\(total) Audio Files ready"
         }
+        if zipCount == total {
+            return total == 1 ? "1 ZIP Archive ready" : "\(total) ZIP Archives ready"
+        }
         if otherCount == total {
             return total == 1 ? "1 File ready" : "\(total) Files ready"
         }
@@ -295,6 +398,7 @@ public enum StudioUniversalActionLensEngine: Sendable {
         imageCount: Int,
         pdfCount: Int,
         audioCount: Int,
+        zipCount: Int,
         otherCount: Int,
         includeMacShelf: Bool
     ) -> [StudioLensActionKind] {
@@ -302,27 +406,42 @@ public enum StudioUniversalActionLensEngine: Sendable {
             if total == 1 {
                 return [.mediaOptimize, .videoCrop, .videoStoryboard, .stripMetadata, .continuityDrop]
             }
-            return includeMacShelf
-                ? [.mediaOptimize, .specMatrix, .videoCrop, .stripMetadata, .continuityDrop]
-                : [.mediaOptimize, .specMatrix, .videoCrop, .videoStoryboard, .stripMetadata, .continuityDrop]
+            return [.mediaOptimize, .specMatrix, .videoCrop, .videoStoryboard, .stripMetadata, .continuityDrop]
         }
 
         if imageCount == total {
             if total == 1 {
-                return [.imageStudio, .batchResize, .colorPalette, .stripMetadata, .continuityDrop]
+                return [
+                    .imageStudio, .batchResize, .exifFrameWatermark,
+                    .colorPalette, .stripMetadata, .continuityDrop,
+                ]
             }
-            return includeMacShelf
-                ? [.photoCollage, .batchResize, .imageStudio, .stripMetadata, .continuityDrop]
-                : [.photoCollage, .batchResize, .imageStudio, .colorPalette, .stripMetadata, .continuityDrop]
+            return [
+                .photoCollage, .batchResize, .exifFrameWatermark,
+                .imageStudio, .colorPalette, .stripMetadata, .continuityDrop,
+            ]
         }
 
         if pdfCount == total {
             if total == 1 {
                 return includeMacShelf
-                    ? [.pdfCompress, .pdfOrganize, .pdfFillForm, .stripMetadata, .continuityDrop]
-                    : [.pdfCompress, .pdfOrganize, .pdfFillForm, .pdfBatchOCR, .stripMetadata, .continuityDrop]
+                    ? [
+                        .pdfCompress, .pdfOrganize, .extractPDFTables, .editPDFOutline,
+                        .pdfBatchOCR, .pdfFillForm, .stripMetadata,
+                    ]
+                    : [
+                        .pdfCompress, .pdfOrganize, .extractPDFTables, .editPDFOutline,
+                        .pdfBatchOCR, .pdfFillForm, .stripMetadata, .continuityDrop,
+                    ]
             }
-            return [.pdfMerge, .pdfBatchOCR, .pdfCompress, .stripMetadata, .continuityDrop]
+            return [.pdfMerge, .pdfBatchOCR, .pdfCompress, .extractPDFTables, .stripMetadata, .continuityDrop]
+        }
+
+        if zipCount == total {
+            if total == 1 {
+                return [.archivePeek, .checksum, .continuityDrop, .cleanArchive]
+            }
+            return [.archivePeek, .checksum, .cleanArchive, .continuityDrop]
         }
 
         if audioCount == total {
@@ -334,7 +453,7 @@ public enum StudioUniversalActionLensEngine: Sendable {
         }
 
         // Mixed file selections across multiple media or document types.
-        if pdfCount > 0, imageCount > 0, videoCount == 0, audioCount == 0, otherCount == 0 {
+        if pdfCount > 0, imageCount > 0, videoCount == 0, audioCount == 0, zipCount == 0, otherCount == 0 {
             return [.pdfBatchOCR, .cleanArchive, .stripMetadata, .specMatrix, .continuityDrop]
         }
 
@@ -373,6 +492,10 @@ public enum StudioUniversalActionLensEngine: Sendable {
             subtitle = "Arrange \(fileCount) photos into a clean grid or bento collage"
         case .batchResize where fileCount > 1:
             subtitle = "Resize and crop all \(fileCount) photos in one offline pass"
+        case .exifFrameWatermark where fileCount > 1:
+            subtitle = "Add EXIF gallery frames or watermarks across \(fileCount) photos offline"
+        case .checksum where fileCount > 1:
+            subtitle = "Compute and verify SHA-256 or SHA-512 digests across \(fileCount) files"
         case .specMatrix where fileCount > 1:
             subtitle = "Compare specs across \(min(fileCount, 10)) files side by side"
         default:

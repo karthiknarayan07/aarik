@@ -272,6 +272,24 @@ struct StudioFluidityTests {
         )
     }
 
+    @Test func smartPasteRoutesSingleZIPDirectlyToArchivePeekAndMultipleZIPsToChoice() {
+        let zip1 = URL(filePath: "/tmp/export.zip")
+        let zip2 = URL(filePath: "/tmp/assets.zip")
+
+        #expect(
+            SmartPasteClassifier.classify(urls: [zip1])
+                == .direct(.archivePeek(url: zip1))
+        )
+        #expect(
+            SmartPasteClassifier.classify(urls: [zip1, zip2])
+                == .choose(
+                    summary: "2 ZIP archives pasted",
+                    options: [.archivePeek, .cleanArchive, .continuityDrop],
+                    payload: .files([zip1, zip2])
+                )
+        )
+    }
+
     @Test func smartPasteClassifiesPDFsImagesVideosAndMixedFiles() {
         let pdf1 = URL(filePath: "/tmp/invoice.pdf")
         let pdf2 = URL(filePath: "/tmp/receipt.pdf")
@@ -279,7 +297,10 @@ struct StudioFluidityTests {
             SmartPasteClassifier.classify(urls: [pdf1])
                 == .choose(
                     summary: "1 PDF pasted",
-                    options: [.pdfCompress, .pdfOrganize, .pdfBatchOCR, .stripMetadata, .continuityDrop],
+                    options: [
+                        .pdfCompress, .pdfOrganize, .extractTables, .outlineEditor,
+                        .pdfBatchOCR, .stripMetadata, .continuityDrop,
+                    ],
                     payload: .files([pdf1])
                 )
         )
@@ -298,7 +319,10 @@ struct StudioFluidityTests {
             SmartPasteClassifier.classify(urls: [img1])
                 == .choose(
                     summary: "1 image pasted",
-                    options: [.imageStudio, .batchResize, .colorPalette, .stripMetadata, .mediaStudio, .continuityDrop],
+                    options: [
+                        .imageStudio, .batchResize, .watermarkFrame,
+                        .colorPalette, .stripMetadata, .mediaStudio, .continuityDrop,
+                    ],
                     payload: .files([img1])
                 )
         )
@@ -306,7 +330,10 @@ struct StudioFluidityTests {
             SmartPasteClassifier.classify(urls: [img1, img2])
                 == .choose(
                     summary: "2 images pasted",
-                    options: [.imageStudio, .batchResize, .colorPalette, .stripMetadata, .mediaStudio, .continuityDrop],
+                    options: [
+                        .imageStudio, .batchResize, .watermarkFrame,
+                        .colorPalette, .stripMetadata, .mediaStudio, .continuityDrop,
+                    ],
                     payload: .files([img1, img2])
                 )
         )
@@ -345,7 +372,10 @@ struct StudioFluidityTests {
             SmartPasteClassifier.classify(urls: [], hasImage: true)
                 == .choose(
                     summary: "Clipboard image ready",
-                    options: [.imageStudio, .batchResize, .colorPalette, .stripMetadata, .continuityDrop],
+                    options: [
+                        .imageStudio, .batchResize, .watermarkFrame,
+                        .colorPalette, .stripMetadata, .continuityDrop,
+                    ],
                     payload: .files([])
                 )
         )
@@ -376,8 +406,17 @@ struct StudioFluidityTests {
 
     @Test func outputChainTargetMetadataAndPlatformAvailability() {
         let all = StudioOutputChainTarget.allCases
-        #expect(all.count == 5)
+        #expect(all.count == 9)
         #expect(Set(all.map(\.id)).count == all.count)
+
+        #expect(StudioOutputChainTarget.archivePeek.title == "Archive Peek & Extract")
+        #expect(StudioOutputChainTarget.archivePeek.systemImage == "doc.zipper")
+        #expect(StudioOutputChainTarget.extractTables.title == "Extract PDF Tables")
+        #expect(StudioOutputChainTarget.extractTables.systemImage == "tablecells.fill")
+        #expect(StudioOutputChainTarget.outlineEditor.title == "Edit PDF Outline")
+        #expect(StudioOutputChainTarget.outlineEditor.systemImage == "list.bullet.indent")
+        #expect(StudioOutputChainTarget.watermarkFrame.title == "EXIF Frame & Watermark")
+        #expect(StudioOutputChainTarget.watermarkFrame.systemImage == "photo.artframe")
 
         for target in all {
             #expect(!target.title.isEmpty)
@@ -392,6 +431,57 @@ struct StudioFluidityTests {
         #else
             #expect(!available.contains(.dropShelf))
             #expect(available.count == all.count - 1)
+        #endif
+    }
+
+    @Test func outputChainTargetsFilterSmartlyByOutputFileType() {
+        let zipTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/bundle.zip")])
+        #expect(zipTargets.contains(.archivePeek))
+        #expect(!zipTargets.contains(.extractTables))
+        #expect(!zipTargets.contains(.outlineEditor))
+        #expect(!zipTargets.contains(.watermarkFrame))
+
+        let vaultTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/backup.aar")])
+        #expect(!vaultTargets.contains(.archivePeek))
+        #expect(!vaultTargets.contains(.extractTables))
+        #expect(!vaultTargets.contains(.outlineEditor))
+        #expect(!vaultTargets.contains(.watermarkFrame))
+
+        let pdfTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/report.pdf")])
+        #expect(pdfTargets.contains(.extractTables))
+        #expect(pdfTargets.contains(.outlineEditor))
+        #expect(!pdfTargets.contains(.archivePeek))
+        #expect(!pdfTargets.contains(.watermarkFrame))
+
+        let imageTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/frame.heic")])
+        #expect(imageTargets.contains(.watermarkFrame))
+        #expect(!imageTargets.contains(.archivePeek))
+        #expect(!imageTargets.contains(.extractTables))
+        #expect(!imageTargets.contains(.outlineEditor))
+
+        let videoTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/clip.mov")])
+        #expect(!videoTargets.contains(.archivePeek))
+        #expect(!videoTargets.contains(.extractTables))
+        #expect(!videoTargets.contains(.outlineEditor))
+        #expect(!videoTargets.contains(.watermarkFrame))
+        #expect(videoTargets.contains(.stripMetadata))
+        #expect(videoTargets.contains(.mediaStudio))
+        #expect(videoTargets.contains(.cleanArchive))
+        #expect(videoTargets.contains(.continuityDrop))
+
+        let mixedTargets = StudioOutputChainTarget.targets(for: [
+            URL(filePath: "/tmp/report.pdf"),
+            URL(filePath: "/tmp/photo.png"),
+        ])
+        #expect(mixedTargets.contains(.extractTables))
+        #expect(mixedTargets.contains(.outlineEditor))
+        #expect(mixedTargets.contains(.watermarkFrame))
+        #expect(!mixedTargets.contains(.archivePeek))
+
+        #if os(macOS)
+            #expect(videoTargets.contains(.dropShelf))
+        #else
+            #expect(!videoTargets.contains(.dropShelf))
         #endif
     }
 

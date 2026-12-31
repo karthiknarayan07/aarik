@@ -747,7 +747,7 @@ public struct StudioResultBar<Actions: View>: View {
 
     private func continueInMenu(_ chainOutput: StudioOutputChainAction) -> some View {
         Menu {
-            ForEach(StudioOutputChainTarget.availableTargets) { target in
+            ForEach(StudioOutputChainTarget.targets(for: outputURLs)) { target in
                 Button {
                     StudioHaptics.selection()
                     chainOutput(outputURLs, target: target)

@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendable {
     case stripMetadata
     case mediaStudio
+    case watermarkFrame
+    case extractTables
+    case outlineEditor
+    case archivePeek
     case cleanArchive
     case continuityDrop
     case dropShelf
@@ -16,6 +20,10 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
         switch self {
         case .stripMetadata: "Strip Metadata"
         case .mediaStudio: "Media Studio"
+        case .watermarkFrame: "EXIF Frame & Watermark"
+        case .extractTables: "Extract PDF Tables"
+        case .outlineEditor: "Edit PDF Outline"
+        case .archivePeek: "Archive Peek & Extract"
         case .cleanArchive: "Clean ZIP / Vault"
         case .continuityDrop: "Continuity Drop"
         case .dropShelf: "Add to Drop Shelf"
@@ -26,6 +34,10 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
         switch self {
         case .stripMetadata: "shield.checkered"
         case .mediaStudio: "film"
+        case .watermarkFrame: "photo.artframe"
+        case .extractTables: "tablecells.fill"
+        case .outlineEditor: "list.bullet.indent"
+        case .archivePeek: "doc.zipper"
         case .cleanArchive: "archivebox"
         case .continuityDrop: "antenna.radiowaves.left.and.right"
         case .dropShelf: "tray.and.arrow.down"
@@ -36,6 +48,10 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
         switch self {
         case .stripMetadata: .green
         case .mediaStudio: .blue
+        case .watermarkFrame: .orange
+        case .extractTables: .teal
+        case .outlineEditor: .purple
+        case .archivePeek: .indigo
         case .cleanArchive: .indigo
         case .continuityDrop: .teal
         case .dropShelf: .purple
@@ -54,6 +70,28 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
         #else
             allCases.filter { !$0.isMacOnly }
         #endif
+    }
+
+    /// Returns platform-supported chain targets tailored to the file types present in `urls`.
+    /// `.zip` outputs include `.archivePeek`, `.pdf` outputs include `.extractTables` and `.outlineEditor`,
+    /// and image outputs include `.watermarkFrame`.
+    public static func targets(for urls: [URL]) -> [StudioOutputChainTarget] {
+        let hasZIP = urls.contains(where: SmartPasteClassifier.isZIPArchive)
+        let hasPDF = urls.contains(where: SmartPasteClassifier.isPDF)
+        let hasImage = urls.contains(where: SmartPasteClassifier.isImage)
+
+        return availableTargets.filter { target in
+            switch target {
+            case .archivePeek:
+                return hasZIP
+            case .extractTables, .outlineEditor:
+                return hasPDF
+            case .watermarkFrame:
+                return hasImage
+            case .stripMetadata, .mediaStudio, .cleanArchive, .continuityDrop, .dropShelf:
+                return true
+            }
+        }
     }
 }
 
@@ -80,12 +118,14 @@ public enum SmartPasteDirectDestination: Equatable, Sendable {
     case devUtils(text: String)
     case qrStudio(text: String)
     case fileLabVault(url: URL)
+    case archivePeek(url: URL)
 }
 
 /// Quick-pick action chip offered when pasted content fits multiple studio tools.
 public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable {
     case imageStudio
     case batchResize
+    case watermarkFrame
     case colorPalette
     case videoCrop
     case videoStoryboard
@@ -94,7 +134,10 @@ public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable
     case pdfMerge
     case pdfOrganize
     case pdfBatchOCR
+    case extractTables
+    case outlineEditor
     case stripMetadata
+    case archivePeek
     case cleanArchive
     case continuityDrop
     case devUtils
@@ -106,6 +149,7 @@ public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable
         switch self {
         case .imageStudio: "Image Studio"
         case .batchResize: "Batch Resize"
+        case .watermarkFrame: "EXIF Frame & Watermark"
         case .colorPalette: "Color Palette"
         case .videoCrop: "Video Crop"
         case .videoStoryboard: "Storyboard"
@@ -114,7 +158,10 @@ public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable
         case .pdfMerge: "Merge PDFs"
         case .pdfOrganize: "Organize Pages"
         case .pdfBatchOCR: "OCR PDF"
+        case .extractTables: "Extract Tables"
+        case .outlineEditor: "Outline & Chapters"
         case .stripMetadata: "Strip Metadata"
+        case .archivePeek: "Archive Peek"
         case .cleanArchive: "Clean Archive"
         case .continuityDrop: "Continuity Drop"
         case .devUtils: "Dev Utils"
@@ -126,6 +173,7 @@ public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable
         switch self {
         case .imageStudio: "wand.and.stars.inverse"
         case .batchResize: "arrow.up.left.and.arrow.down.right"
+        case .watermarkFrame: "photo.artframe"
         case .colorPalette: "paintpalette"
         case .videoCrop: "crop"
         case .videoStoryboard: "rectangle.split.3x3"
@@ -134,7 +182,10 @@ public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable
         case .pdfMerge: "doc.on.doc"
         case .pdfOrganize: "rectangle.grid.2x2"
         case .pdfBatchOCR: "doc.text.viewfinder"
+        case .extractTables: "tablecells.fill"
+        case .outlineEditor: "list.bullet.indent"
         case .stripMetadata: "shield.checkered"
+        case .archivePeek: "doc.zipper"
         case .cleanArchive: "archivebox"
         case .continuityDrop: "antenna.radiowaves.left.and.right"
         case .devUtils: "chevron.left.forwardslash.chevron.right"
@@ -146,6 +197,7 @@ public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable
         switch self {
         case .imageStudio: .purple
         case .batchResize: .purple
+        case .watermarkFrame: .orange
         case .colorPalette: .pink
         case .videoCrop: .blue
         case .videoStoryboard: .blue
@@ -154,7 +206,10 @@ public enum SmartPasteChoiceAction: String, CaseIterable, Identifiable, Sendable
         case .pdfMerge: .orange
         case .pdfOrganize: .orange
         case .pdfBatchOCR: .orange
+        case .extractTables: .teal
+        case .outlineEditor: .purple
         case .stripMetadata: .green
+        case .archivePeek: .indigo
         case .cleanArchive: .indigo
         case .continuityDrop: .teal
         case .devUtils: .mint
@@ -204,7 +259,10 @@ public enum SmartPasteClassifier: Sendable {
         if hasImage {
             return .choose(
                 summary: "Clipboard image ready",
-                options: [.imageStudio, .batchResize, .colorPalette, .stripMetadata, .continuityDrop],
+                options: [
+                    .imageStudio, .batchResize, .watermarkFrame,
+                    .colorPalette, .stripMetadata, .continuityDrop,
+                ],
                 payload: .files([])
             )
         }
@@ -221,11 +279,25 @@ public enum SmartPasteClassifier: Sendable {
             return .direct(.fileLabVault(url: urls[0]))
         }
 
+        if urls.allSatisfy(isZIPArchive) {
+            if urls.count == 1 {
+                return .direct(.archivePeek(url: urls[0]))
+            }
+            return .choose(
+                summary: "\(urls.count) ZIP archives pasted",
+                options: [.archivePeek, .cleanArchive, .continuityDrop],
+                payload: .files(urls)
+            )
+        }
+
         if urls.allSatisfy(isPDF) {
             if urls.count == 1 {
                 return .choose(
                     summary: "1 PDF pasted",
-                    options: [.pdfCompress, .pdfOrganize, .pdfBatchOCR, .stripMetadata, .continuityDrop],
+                    options: [
+                        .pdfCompress, .pdfOrganize, .extractTables, .outlineEditor,
+                        .pdfBatchOCR, .stripMetadata, .continuityDrop,
+                    ],
                     payload: .files(urls)
                 )
             }
@@ -240,7 +312,10 @@ public enum SmartPasteClassifier: Sendable {
             let summary = urls.count == 1 ? "1 image pasted" : "\(urls.count) images pasted"
             return .choose(
                 summary: summary,
-                options: [.imageStudio, .batchResize, .colorPalette, .stripMetadata, .mediaStudio, .continuityDrop],
+                options: [
+                    .imageStudio, .batchResize, .watermarkFrame,
+                    .colorPalette, .stripMetadata, .mediaStudio, .continuityDrop,
+                ],
                 payload: .files(urls)
             )
         }
@@ -283,7 +358,15 @@ public enum SmartPasteClassifier: Sendable {
         !url.hasDirectoryPath && url.pathExtension.lowercased() == "aar"
     }
 
-    private static func isPDF(_ url: URL) -> Bool {
+    static func isZIPArchive(_ url: URL) -> Bool {
+        guard !url.hasDirectoryPath else { return false }
+        let ext = url.pathExtension.lowercased()
+        if ext == "zip" { return true }
+        if !ext.isEmpty { return false }
+        return UniversalDropClassifier.diskContentType(of: url) == .zip
+    }
+
+    static func isPDF(_ url: URL) -> Bool {
         guard !url.hasDirectoryPath else { return false }
         let ext = url.pathExtension.lowercased()
         if ext == "pdf" { return true }
@@ -293,7 +376,7 @@ public enum SmartPasteClassifier: Sendable {
         return UniversalDropClassifier.diskContentType(of: url)?.conforms(to: .pdf) == true
     }
 
-    private static func isImage(_ url: URL) -> Bool {
+    static func isImage(_ url: URL) -> Bool {
         guard !url.hasDirectoryPath else { return false }
         let ext = url.pathExtension.lowercased()
         if knownImageExtensions.contains(ext) { return true }

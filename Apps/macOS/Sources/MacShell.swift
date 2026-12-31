@@ -542,6 +542,9 @@ final class MacShell {
         case .batchResize:
             if !urls.isEmpty { fileLab.receive(urls: urls, action: .batchResize) }
             openTool(id: FileLabTool().id, page: FileLabAction.batchResize.id)
+        case .exifFrameWatermark:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .watermarkFrame) }
+            openTool(id: FileLabTool().id, page: FileLabAction.watermarkFrame.id)
         case .colorPalette:
             if !urls.isEmpty { fileLab.receive(urls: urls, action: .colorPalette) }
             openTool(id: FileLabTool().id, page: FileLabAction.colorPalette.id)
@@ -563,12 +566,24 @@ final class MacShell {
         case .pdfFillForm:
             if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .fillForm, urls: urls)) }
             openTool(id: DocumentTool().id, page: PDFAction.fillForm.id)
+        case .extractPDFTables:
+            if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .extractTables, urls: urls)) }
+            openTool(id: DocumentTool().id, page: PDFAction.extractTables.id)
+        case .editPDFOutline:
+            if !urls.isEmpty { pdf.receive(PDFServiceRequest(action: .outlineEditor, urls: urls)) }
+            openTool(id: DocumentTool().id, page: PDFAction.outlineEditor.id)
         case .stripMetadata:
             if !urls.isEmpty { metadata.receive(urls: urls, action: .scrub) }
             openTool(id: MetadataTool().id, page: MetadataAction.scrub.id)
         case .specMatrix:
             if !urls.isEmpty { metadata.receive(urls: urls, action: .specMatrix) }
             openTool(id: MetadataTool().id, page: MetadataAction.specMatrix.id)
+        case .archivePeek:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .archivePeek) }
+            openTool(id: FileLabTool().id, page: FileLabAction.archivePeek.id)
+        case .checksum:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .checksum) }
+            openTool(id: FileLabTool().id, page: FileLabAction.checksum.id)
         case .cleanArchive:
             if !urls.isEmpty { fileLab.receive(urls: urls, action: .archive) }
             openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
@@ -963,6 +978,10 @@ final class MacShell {
                 fileLab.receive(urls: [url], action: .archive)
                 openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
                 toast.show("Loaded vault", systemImage: "archivebox.fill", tint: .indigo)
+            case .archivePeek(let url):
+                fileLab.receive(urls: [url], action: .archivePeek)
+                openTool(id: FileLabTool().id, page: FileLabAction.archivePeek.id)
+                toast.show("Opened in Archive Peek & Extract", systemImage: "doc.zipper", tint: .indigo)
             }
         case .choose(let summary, let options, let payload):
             pendingSmartPaste = PendingSmartPaste(summary: summary, options: options, payload: payload)
@@ -992,6 +1011,9 @@ final class MacShell {
         case .batchResize:
             if !files.isEmpty { fileLab.receive(urls: files, action: .batchResize) }
             openTool(id: FileLabTool().id, page: FileLabAction.batchResize.id)
+        case .watermarkFrame:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .watermarkFrame) }
+            openTool(id: FileLabTool().id, page: FileLabAction.watermarkFrame.id)
         case .colorPalette:
             if !files.isEmpty { fileLab.receive(urls: files, action: .colorPalette) }
             openTool(id: FileLabTool().id, page: FileLabAction.colorPalette.id)
@@ -1016,9 +1038,18 @@ final class MacShell {
         case .pdfBatchOCR:
             if !files.isEmpty { pdf.receive(PDFServiceRequest(action: .batchOCR, urls: files)) }
             openTool(id: DocumentTool().id, page: PDFAction.batchOCR.id)
+        case .extractTables:
+            if !files.isEmpty { pdf.receive(PDFServiceRequest(action: .extractTables, urls: files)) }
+            openTool(id: DocumentTool().id, page: PDFAction.extractTables.id)
+        case .outlineEditor:
+            if !files.isEmpty { pdf.receive(PDFServiceRequest(action: .outlineEditor, urls: files)) }
+            openTool(id: DocumentTool().id, page: PDFAction.outlineEditor.id)
         case .stripMetadata:
             if !files.isEmpty { metadata.receive(urls: files, action: .scrub) }
             openTool(id: MetadataTool().id, page: MetadataAction.scrub.id)
+        case .archivePeek:
+            if !files.isEmpty { fileLab.receive(urls: files, action: .archivePeek) }
+            openTool(id: FileLabTool().id, page: FileLabAction.archivePeek.id)
         case .cleanArchive:
             if !files.isEmpty { fileLab.receive(urls: files, action: .archive) }
             openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
@@ -1048,6 +1079,18 @@ final class MacShell {
         case .mediaStudio:
             openTool(id: convert.tool.id)
             convert.addFiles(urls)
+        case .watermarkFrame:
+            fileLab.receive(urls: urls, action: .watermarkFrame)
+            openTool(id: FileLabTool().id, page: FileLabAction.watermarkFrame.id)
+        case .extractTables:
+            pdf.receive(PDFServiceRequest(action: .extractTables, urls: urls))
+            openTool(id: DocumentTool().id, page: PDFAction.extractTables.id)
+        case .outlineEditor:
+            pdf.receive(PDFServiceRequest(action: .outlineEditor, urls: urls))
+            openTool(id: DocumentTool().id, page: PDFAction.outlineEditor.id)
+        case .archivePeek:
+            fileLab.receive(urls: urls, action: .archivePeek)
+            openTool(id: FileLabTool().id, page: FileLabAction.archivePeek.id)
         case .cleanArchive:
             fileLab.receive(urls: urls, action: .archive)
             openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
