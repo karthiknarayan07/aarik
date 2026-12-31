@@ -1,19 +1,54 @@
 import AudioTool
+import CleanerTool
 import FileLabTool
 import Foundation
 import MediaEngine
 import MetadataTool
 import PDFTool
 
+public enum CLIDevOperation: Equatable, Sendable {
+    case jsonPretty(String)
+    case jsonMinify(String)
+    case base64Encode(String, urlSafe: Bool)
+    case base64Decode(String)
+    case urlEncode(String)
+    case urlDecode(String)
+    case jwtDecode(String)
+    case uuid(lowercase: Bool)
+}
+
 public enum CLICommand: Equatable, Sendable {
     case help
     case shrink(input: String, output: String, shortSide: Int?, h264: Bool, targetMB: Double?)
     case pdfCompress(input: String, output: String, preset: PDFCompressionPreset, targetMB: Double?)
     case pdfOCR(input: String, output: String)
+    case pdfMerge(inputs: [String], output: String)
+    case pdfSplit(input: String, every: Int, outputDirectory: String)
+    case cleanAudit(folder: String, json: Bool)
+    case dev(CLIDevOperation)
     case scrub(input: String, output: String)
     case transcribe(input: String, format: TranscriptExportFormat)
     case checksum(input: String, expected: String?)
     case zip(inputs: [String], output: String)
+
+    public static let usageText = """
+        usage:
+          studiocli shrink <in> <out> [--short-side N] [--h264] [--target-mb N]
+          studiocli pdf compress <in> <out> [--preset smaller|balanced|high] [--target-mb N]
+          studiocli pdf ocr <in> <out>
+          studiocli pdf merge <in1.pdf> <in2.pdf> […] -o <out.pdf>
+          studiocli pdf split <in.pdf> --every <N> -o <outputDir>
+          studiocli clean audit <folder> [--json]
+          studiocli dev json <pretty|minify> <input>
+          studiocli dev base64 <encode|decode> [--url-safe] <input>
+          studiocli dev url <encode|decode> <input>
+          studiocli dev jwt [decode] <token>
+          studiocli dev uuid [--lowercase]
+          studiocli scrub <in> <out>
+          studiocli transcribe <in> [--format txt|md|srt|vtt]
+          studiocli checksum <file> [--expect HEX]
+          studiocli zip <in…> <out.zip>
+        """
 }
 
 public enum CLIParseError: Error, Equatable, LocalizedError {
@@ -29,6 +64,8 @@ public enum CLIParseError: Error, Equatable, LocalizedError {
 public enum CLIRunError: Error, Equatable, LocalizedError {
     case outputExists(String)
     case checksumMismatch(expected: String, actual: String)
+    case pathNotFound(String)
+    case notADirectory(String)
 
     public var errorDescription: String? {
         switch self {
@@ -36,21 +73,16 @@ public enum CLIRunError: Error, Equatable, LocalizedError {
             "Output file already exists and will not be overwritten: \(path)"
         case .checksumMismatch(let expected, let actual):
             "MISMATCH expected \(expected), got \(actual)"
+        case .pathNotFound(let path):
+            "Path does not exist: \(path)"
+        case .notADirectory(let path):
+            "Expected a folder path: \(path)"
         }
     }
 }
 
 public enum CLIParser {
-    public static let helpText = """
-        usage:
-          studiocli shrink <in> <out> [--short-side N] [--h264] [--target-mb N]
-          studiocli pdf compress <in> <out> [--preset smaller|balanced|high] [--target-mb N]
-          studiocli pdf ocr <in> <out>
-          studiocli scrub <in> <out>
-          studiocli transcribe <in> [--format txt|md|srt|vtt]
-          studiocli checksum <file> [--expect HEX]
-          studiocli zip <in…> <out.zip>
-        """
+    public static var helpText: String { CLICommand.usageText }
 
     public static func parse(_ args: [String]) throws -> CLICommand {
         guard let first = args.first else {
@@ -123,9 +155,21 @@ public enum CLIParser {
                 guard args.count == 4 else { throw CLIParseError.usage(helpText) }
                 return .pdfOCR(input: args[2], output: args[3])
 
+            case "merge":
+                return try parsePDFMerge(Array(args.dropFirst(2)))
+
+            case "split":
+                return try parsePDFSplit(Array(args.dropFirst(2)))
+
             default:
                 throw CLIParseError.usage(helpText)
             }
+
+        case "clean":
+            return try parseClean(Array(args.dropFirst()))
+
+        case "dev":
+            return try parseDev(Array(args.dropFirst()))
 
         case "scrub":
             guard args.count == 3 else { throw CLIParseError.usage(helpText) }
@@ -170,13 +214,174 @@ public enum CLIParser {
             throw CLIParseError.usage(helpText)
         }
     }
+
+    private static func parsePDFMerge(_ args: [String]) throws -> CLICommand {
+        var inputs: [String] = []
+        var output: String?
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "-o", "--output":
+                i += 1
+                guard i < args.count, output == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                output = args[i]
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                inputs.append(args[i])
+            }
+            i += 1
+        }
+        guard inputs.count >= 2, let output else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .pdfMerge(inputs: inputs, output: output)
+    }
+
+    private static func parsePDFSplit(_ args: [String]) throws -> CLICommand {
+        var input: String?
+        var every: Int?
+        var outputDirectory: String?
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--every":
+                i += 1
+                guard i < args.count, every == nil, let count = Int(args[i]), count >= 1 else {
+                    throw CLIParseError.usage(helpText)
+                }
+                every = count
+            case "-o", "--output":
+                i += 1
+                guard i < args.count, outputDirectory == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                outputDirectory = args[i]
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard input == nil else {
+                    throw CLIParseError.usage(helpText)
+                }
+                input = args[i]
+            }
+            i += 1
+        }
+        guard let input, let every, let outputDirectory else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .pdfSplit(input: input, every: every, outputDirectory: outputDirectory)
+    }
+
+    private static func parseClean(_ args: [String]) throws -> CLICommand {
+        guard args.count >= 2, args[0] == "audit" else {
+            throw CLIParseError.usage(helpText)
+        }
+        var folder: String?
+        var json = false
+        var i = 1
+        while i < args.count {
+            switch args[i] {
+            case "--json":
+                json = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard folder == nil else {
+                    throw CLIParseError.usage(helpText)
+                }
+                folder = args[i]
+            }
+            i += 1
+        }
+        guard let folder else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .cleanAudit(folder: folder, json: json)
+    }
+
+    private static func parseDev(_ args: [String]) throws -> CLICommand {
+        guard let tool = args.first else {
+            throw CLIParseError.usage(helpText)
+        }
+        switch tool {
+        case "json":
+            guard args.count == 3 else { throw CLIParseError.usage(helpText) }
+            switch args[1] {
+            case "pretty":
+                return .dev(.jsonPretty(args[2]))
+            case "minify":
+                return .dev(.jsonMinify(args[2]))
+            default:
+                throw CLIParseError.usage(helpText)
+            }
+
+        case "base64":
+            guard args.count >= 3 else { throw CLIParseError.usage(helpText) }
+            switch args[1] {
+            case "encode":
+                if args.count == 3 {
+                    return .dev(.base64Encode(args[2], urlSafe: false))
+                }
+                if args.count == 4, args[2] == "--url-safe" {
+                    return .dev(.base64Encode(args[3], urlSafe: true))
+                }
+                if args.count == 4, args[3] == "--url-safe" {
+                    return .dev(.base64Encode(args[2], urlSafe: true))
+                }
+                throw CLIParseError.usage(helpText)
+            case "decode":
+                guard args.count == 3 else { throw CLIParseError.usage(helpText) }
+                return .dev(.base64Decode(args[2]))
+            default:
+                throw CLIParseError.usage(helpText)
+            }
+
+        case "url":
+            guard args.count == 3 else { throw CLIParseError.usage(helpText) }
+            switch args[1] {
+            case "encode":
+                return .dev(.urlEncode(args[2]))
+            case "decode":
+                return .dev(.urlDecode(args[2]))
+            default:
+                throw CLIParseError.usage(helpText)
+            }
+
+        case "jwt":
+            if args.count == 2, args[1] != "decode", args[1] != "encode" {
+                return .dev(.jwtDecode(args[1]))
+            }
+            if args.count == 3, args[1] == "decode" {
+                return .dev(.jwtDecode(args[2]))
+            }
+            throw CLIParseError.usage(helpText)
+
+        case "uuid":
+            if args.count == 1 {
+                return .dev(.uuid(lowercase: false))
+            }
+            if args.count == 2, args[1] == "--lowercase" {
+                return .dev(.uuid(lowercase: true))
+            }
+            throw CLIParseError.usage(helpText)
+
+        default:
+            throw CLIParseError.usage(helpText)
+        }
+    }
 }
 
 public enum CLIRunner {
     public static func execute(_ command: CLICommand) async throws -> String {
         switch command {
         case .help:
-            return CLIParser.helpText
+            return CLICommand.usageText
 
         case .shrink(let input, let output, let shortSide, let h264, let targetMB):
             let spec = DownscaleSpec(
@@ -215,6 +420,67 @@ public enum CLIRunner {
                 operation: .ocr(.accurate),
                 flattenUnsupported: true)
             return "OCR PDF written to \(output)"
+
+        case .pdfMerge(let inputs, let output):
+            guard inputs.count >= 2 else {
+                throw CLIParseError.usage(CLICommand.usageText)
+            }
+            let outURL = URL(filePath: output)
+            guard !FileManager.default.fileExists(atPath: outURL.path) else {
+                throw CLIRunError.outputExists(output)
+            }
+            let destDir = outURL.deletingLastPathComponent()
+            let partialURL = destDir.appending(
+                path: ".\(outURL.lastPathComponent).partial-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: partialURL) }
+            try PDFProcessor.run(
+                inputs: inputs.map { URL(filePath: $0) },
+                output: partialURL,
+                operation: .merge,
+                flattenUnsupported: true)
+            do {
+                try AtomicOutput.moveWithoutReplacing(partialURL, to: outURL)
+            } catch let error as POSIXError where error.code == .EEXIST {
+                throw CLIRunError.outputExists(output)
+            }
+            return "Merged \(inputs.count) PDFs into \(output)"
+
+        case .pdfSplit(let input, let every, let outputDirectory):
+            guard every >= 1 else {
+                throw CLIParseError.usage(CLICommand.usageText)
+            }
+            let checkURL = URL(filePath: outputDirectory)
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: checkURL.path, isDirectory: &isDir), !isDir.boolValue {
+                throw CLIRunError.outputExists(outputDirectory)
+            }
+            let outDirURL = URL(filePath: outputDirectory, directoryHint: .isDirectory)
+            let parts = try PDFSplitter.split(
+                input: URL(filePath: input),
+                outputDirectory: outDirURL,
+                mode: .everyNPages(every),
+                flattenUnsupported: true)
+            let fileWord = parts.count == 1 ? "file" : "files"
+            return "Split \(input) into \(parts.count) \(fileWord) in \(outputDirectory)"
+
+        case .cleanAudit(let folder, let json):
+            let resolvedURL = URL(filePath: folder).resolvingSymlinksInPath()
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resolvedURL.path, isDirectory: &isDir) else {
+                throw CLIRunError.pathNotFound(folder)
+            }
+            guard isDir.boolValue else {
+                throw CLIRunError.notADirectory(folder)
+            }
+            let folderURL = URL(filePath: folder, directoryHint: .isDirectory)
+            let report = try StorageBreakdownAnalyzer.analyze(folder: folderURL)
+            if json {
+                return try formatCleanAuditJSON(report)
+            }
+            return formatCleanAuditText(report)
+
+        case .dev(let operation):
+            return try executeDev(operation)
 
         case .scrub(let input, let output):
             let outURL = URL(filePath: output)
@@ -260,5 +526,201 @@ public enum CLIRunner {
                 output: URL(filePath: output))
             return "Archive created at \(output)"
         }
+    }
+
+    private struct CleanAuditJSONReport: Encodable {
+        struct Category: Encodable {
+            let id: String
+            let title: String
+            let fileCount: Int
+            let totalBytes: Int64
+            let sharePercent: Double
+        }
+
+        struct Folder: Encodable {
+            let name: String
+            let path: String
+            let fileCount: Int
+            let totalBytes: Int64
+        }
+
+        struct File: Encodable {
+            let name: String
+            let path: String
+            let category: String
+            let byteSize: Int64
+        }
+
+        let folder: String
+        let totalBytes: Int64
+        let totalFileCount: Int
+        let categories: [Category]
+        let topFolders: [Folder]
+        let largestFiles: [File]
+    }
+
+    private static func executeDev(_ operation: CLIDevOperation) throws -> String {
+        switch operation {
+        case .jsonPretty(let input):
+            return try DevTextUtilities.formatJSON(input, pretty: true)
+        case .jsonMinify(let input):
+            return try DevTextUtilities.formatJSON(input, pretty: false)
+        case .base64Encode(let input, let urlSafe):
+            return DevTextUtilities.encodeBase64(input, urlSafe: urlSafe)
+        case .base64Decode(let input):
+            return try DevTextUtilities.decodeBase64(input)
+        case .urlEncode(let input):
+            return DevTextUtilities.encodeURL(input)
+        case .urlDecode(let input):
+            return try DevTextUtilities.decodeURL(input)
+        case .jwtDecode(let token):
+            let decoded = try DevTextUtilities.decodeJWTPayload(token)
+            return """
+                Header:
+                \(decoded.headerJSON)
+
+                Payload:
+                \(decoded.payloadJSON)
+
+                Note: \(DevTextUtilities.jwtOfflineDisclaimer)
+                """
+        case .uuid(let lowercase):
+            return DevTextUtilities.generateUUID(lowercase: lowercase)
+        }
+    }
+
+    private static func formatCleanAuditJSON(_ report: StorageBreakdownReport) throws -> String {
+        let payload = CleanAuditJSONReport(
+            folder: report.rootURL.standardizedFileURL.path,
+            totalBytes: report.totalBytes,
+            totalFileCount: report.totalFileCount,
+            categories: report.categories.map { bucket in
+                CleanAuditJSONReport.Category(
+                    id: bucket.category.rawValue,
+                    title: bucket.category.title,
+                    fileCount: bucket.fileCount,
+                    totalBytes: bucket.totalBytes,
+                    sharePercent: sharePercent(part: bucket.totalBytes, total: report.totalBytes))
+            },
+            topFolders: report.topFolders.prefix(5).map { folder in
+                CleanAuditJSONReport.Folder(
+                    name: folder.name,
+                    path: folder.folderURL.standardizedFileURL.path,
+                    fileCount: folder.fileCount,
+                    totalBytes: folder.totalBytes)
+            },
+            largestFiles: report.largestFiles.prefix(5).map { file in
+                CleanAuditJSONReport.File(
+                    name: file.name,
+                    path: file.url.standardizedFileURL.path,
+                    category: file.category.rawValue,
+                    byteSize: file.byteSize)
+            }
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(payload)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func formatCleanAuditText(_ report: StorageBreakdownReport) -> String {
+        let totalSize = report.totalBytes.formatted(.byteCount(style: .file))
+        let totalFilesWord = report.totalFileCount == 1 ? "file" : "files"
+        var lines: [String] = [
+            "Storage Audit: \(report.rootURL.standardizedFileURL.path)",
+            "Total: \(totalSize) (\(report.totalFileCount) \(totalFilesWord))",
+        ]
+
+        guard report.totalFileCount > 0 else {
+            lines.append("")
+            lines.append("No files found.")
+            return lines.joined(separator: "\n")
+        }
+
+        lines.append("")
+        lines.append("Categories")
+        let categoryRows = report.categories.map { bucket in
+            let sizeText = bucket.totalBytes.formatted(.byteCount(style: .file))
+            let pctText = formatPercent(sharePercent(part: bucket.totalBytes, total: report.totalBytes))
+            let countWord = bucket.fileCount == 1 ? "file" : "files"
+            return (
+                label: bucket.category.title,
+                size: sizeText,
+                detail: "\(pctText)  (\(bucket.fileCount) \(countWord))"
+            )
+        }
+        appendAlignedRows(categoryRows, to: &lines)
+
+        let topFolders = Array(report.topFolders.prefix(5))
+        lines.append("")
+        lines.append("Top 5 Folders")
+        if topFolders.isEmpty {
+            lines.append("  (none)")
+        } else {
+            let folderRows = topFolders.enumerated().map { idx, folder in
+                let sizeText = folder.totalBytes.formatted(.byteCount(style: .file))
+                let countWord = folder.fileCount == 1 ? "file" : "files"
+                return (
+                    label: "\(idx + 1). \(folder.name)",
+                    size: sizeText,
+                    detail: "(\(folder.fileCount) \(countWord))"
+                )
+            }
+            appendAlignedRows(folderRows, to: &lines)
+        }
+
+        let topFiles = Array(report.largestFiles.prefix(5))
+        lines.append("")
+        lines.append("Top 5 Largest Files")
+        if topFiles.isEmpty {
+            lines.append("  (none)")
+        } else {
+            let fileRows = topFiles.enumerated().map { idx, file in
+                let sizeText = file.byteSize.formatted(.byteCount(style: .file))
+                return (
+                    label: "\(idx + 1). \(file.name)",
+                    size: sizeText,
+                    detail: "[\(file.category.title)]"
+                )
+            }
+            appendAlignedRows(fileRows, to: &lines)
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    private static func sharePercent(part: Int64, total: Int64) -> Double {
+        guard total > 0 else { return 0 }
+        return ((Double(part) / Double(total)) * 1000).rounded() / 10
+    }
+
+    private static func formatPercent(_ value: Double) -> String {
+        let tenths = Int((value * 10).rounded())
+        let whole = tenths / 10
+        let frac = abs(tenths % 10)
+        return padLeft("\(whole).\(frac)%", to: 6)
+    }
+
+    private static func appendAlignedRows(
+        _ rows: [(label: String, size: String, detail: String)],
+        to lines: inout [String]
+    ) {
+        let labelWidth = rows.map(\.label.count).max() ?? 0
+        let sizeWidth = rows.map(\.size.count).max() ?? 0
+        for row in rows {
+            let paddedLabel = padRight(row.label, to: labelWidth)
+            let paddedSize = padLeft(row.size, to: sizeWidth)
+            lines.append("  \(paddedLabel)  \(paddedSize)  \(row.detail)")
+        }
+    }
+
+    private static func padRight(_ text: String, to width: Int) -> String {
+        guard text.count < width else { return text }
+        return text + String(repeating: " ", count: width - text.count)
+    }
+
+    private static func padLeft(_ text: String, to width: Int) -> String {
+        guard text.count < width else { return text }
+        return String(repeating: " ", count: width - text.count) + text
     }
 }

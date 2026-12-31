@@ -13,6 +13,7 @@ let package = Package(
         .package(path: "../../Packages/Tools/Audio"),
         .package(path: "../../Packages/Tools/Metadata"),
         .package(path: "../../Packages/Tools/FileLab"),
+        .package(path: "../../Packages/Tools/Cleaner"),
     ],
     targets: [
         .target(
@@ -24,6 +25,7 @@ let package = Package(
                 .product(name: "AudioTool", package: "Audio"),
                 .product(name: "MetadataTool", package: "Metadata"),
                 .product(name: "FileLabTool", package: "FileLab"),
+                .product(name: "CleanerTool", package: "Cleaner"),
             ]),
         .executableTarget(
             name: "StudioCLI",
@@ -33,6 +35,7 @@ let package = Package(
             dependencies: [
                 "StudioCLIKit",
                 .product(name: "PDFTool", package: "PDF"),
+                .product(name: "FileLabTool", package: "FileLab"),
             ]),
     ]
 )
