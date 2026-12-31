@@ -470,6 +470,7 @@ public struct PhotoCollageView: View {
     @Bindable private var model: PhotoCollageModel
     private let accentColor: Color
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImportingPhotos = false
     @State private var isTargeted = false
     #if os(macOS)
@@ -551,6 +552,11 @@ public struct PhotoCollageView: View {
                 }
             }
         #endif
+        .onChange(of: model.copiedRecently) { _, isCopied in
+            if isCopied {
+                studioToast?.show("Copied to clipboard")
+            }
+        }
     }
 
     private var emptyDropStage: some View {
@@ -784,7 +790,8 @@ public struct PhotoCollageView: View {
         return StudioResultBar(
             title: exportedURL.lastPathComponent,
             subtitle: subtitleParts.joined(separator: " • "),
-            tint: .green
+            tint: .green,
+            outputURLs: [exportedURL]
         ) {
             #if os(macOS)
                 Button("Reveal in Finder", systemImage: "folder") {

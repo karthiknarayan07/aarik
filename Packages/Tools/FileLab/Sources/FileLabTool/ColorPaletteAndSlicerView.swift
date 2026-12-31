@@ -369,6 +369,7 @@ public final class ColorPaletteAndSlicerModel {
 public struct ColorPaletteAndSlicerView: View {
     @Bindable private var model: ColorPaletteAndSlicerModel
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImportingImage = false
     @State private var isTargeted = false
     @State private var copiedKey: String?
@@ -970,7 +971,8 @@ public struct ColorPaletteAndSlicerView: View {
         StudioResultBar(
             title: "Created \(result.producedURLs.count) PNG assets",
             subtitle: result.outputDirectory.lastPathComponent,
-            tint: .green
+            tint: .green,
+            outputURLs: result.producedURLs
         ) {
             #if os(macOS)
                 Button("Reveal in Finder", systemImage: "folder") {
@@ -1163,5 +1165,6 @@ public struct ColorPaletteAndSlicerView: View {
         #elseif canImport(UIKit)
             UIPasteboard.general.string = text
         #endif
+        studioToast?.show("Copied to clipboard")
     }
 }

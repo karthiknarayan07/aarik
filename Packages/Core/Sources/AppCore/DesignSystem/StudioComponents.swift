@@ -1,4 +1,6 @@
 import CoreGraphics
+import Foundation
+import QuickLook
 import SwiftUI
 
 #if os(macOS)
@@ -608,25 +610,95 @@ public struct StudioResultBar<Actions: View>: View {
     public let title: String
     public let subtitle: String?
     public let tint: Color
+    public let outputURLs: [URL]
     private let actions: Actions
 
     @Environment(\.studioDensity) private var density
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.studioChainOutput) private var chainOutput
+    @Environment(\.studioToast) private var toast
+    #if !os(macOS)
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+    @State private var quickLookURL: URL?
 
     public init(
         title: String,
         subtitle: String? = nil,
         tint: Color = .green,
+        outputURLs: [URL] = [],
         @ViewBuilder actions: () -> Actions
     ) {
         self.title = title
         self.subtitle = subtitle
         self.tint = tint
+        self.outputURLs = outputURLs
         self.actions = actions()
     }
 
+    private var usesStackedLayout: Bool {
+        #if os(macOS)
+            false
+        #else
+            horizontalSizeClass == .compact && !outputURLs.isEmpty
+        #endif
+    }
+
     public var body: some View {
-        HStack(spacing: 12) {
+        Group {
+            if let firstURL = outputURLs.first {
+                resultBarSurface(firstURL: firstURL)
+                    .draggable(firstURL) {
+                        dragPreviewPill(for: firstURL)
+                    }
+            } else {
+                resultBarSurface(firstURL: nil)
+            }
+        }
+        .quickLookPreview($quickLookURL, in: outputURLs)
+    }
+
+    @ViewBuilder
+    private func resultBarSurface(firstURL: URL?) -> some View {
+        Group {
+            if usesStackedLayout {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        statusHeader
+                        Spacer(minLength: 8)
+                        if firstURL != nil {
+                            dragHandle
+                        }
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        actionStrip(firstURL: firstURL)
+                    }
+                }
+            } else {
+                HStack(spacing: 12) {
+                    if firstURL != nil {
+                        dragHandle
+                    }
+
+                    statusHeader
+
+                    Spacer(minLength: 8)
+
+                    actionStrip(firstURL: firstURL)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 4)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
+        .shadow(color: .black.opacity(reduceTransparency ? 0.06 : 0.12), radius: 12, y: 4)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var statusHeader: some View {
+        HStack(spacing: 10) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.title3)
                 .foregroundStyle(tint)
@@ -637,6 +709,7 @@ public struct StudioResultBar<Actions: View>: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -645,17 +718,87 @@ public struct StudioResultBar<Actions: View>: View {
                         .lineLimit(1)
                 }
             }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 8) {
-                actions
-            }
         }
-        .padding(.horizontal, density.cardPadding)
-        .padding(.vertical, density.rowVerticalPadding + 4)
-        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
-        .shadow(color: .black.opacity(reduceTransparency ? 0.06 : 0.12), radius: 12, y: 4)
-        .accessibilityElement(children: .contain)
+    }
+
+    private func actionStrip(firstURL: URL?) -> some View {
+        HStack(spacing: 8) {
+            if let firstURL {
+                Button {
+                    StudioHaptics.selection()
+                    quickLookURL = firstURL
+                } label: {
+                    Label("Quick Look", systemImage: "eye")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Quick Look")
+                .accessibilityLabel("Quick Look")
+
+                if let chainOutput {
+                    continueInMenu(chainOutput)
+                }
+            }
+
+            actions
+        }
+    }
+
+    private func continueInMenu(_ chainOutput: StudioOutputChainAction) -> some View {
+        Menu {
+            ForEach(StudioOutputChainTarget.availableTargets) { target in
+                Button {
+                    StudioHaptics.selection()
+                    chainOutput(outputURLs, target: target)
+                    toast?.show(
+                        "Sent to \(target.title)",
+                        systemImage: target.systemImage,
+                        tint: target.tint
+                    )
+                } label: {
+                    Label(target.title, systemImage: target.systemImage)
+                }
+            }
+        } label: {
+            Label("Continue in…", systemImage: "arrow.triangle.branch")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help("Continue with this output in another studio tool")
+    }
+
+    private var dragHandle: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "line.3.horizontal")
+                .font(.caption2.weight(.semibold))
+            Text("Drag")
+                .font(.caption2.weight(.medium))
+            Image(systemName: "arrow.up.forward.square")
+                .font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+        }
+        .help("Drag output to Finder, Mail, or another app")
+        .accessibilityHidden(true)
+    }
+
+    private func dragPreviewPill(for url: URL) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.up.forward.square")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
+            Text(url.lastPathComponent)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: Capsule())
     }
 }

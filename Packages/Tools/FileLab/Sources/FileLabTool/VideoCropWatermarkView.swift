@@ -707,7 +707,8 @@ public struct VideoCropWatermarkView: View {
         return StudioResultBar(
             title: result.outputURL.lastPathComponent,
             subtitle: "\(result.outputWidth) × \(result.outputHeight) px • \(sizeString)",
-            tint: .green
+            tint: .green,
+            outputURLs: [result.outputURL]
         ) {
             #if os(macOS)
                 Button("Reveal in Finder", systemImage: "folder") {

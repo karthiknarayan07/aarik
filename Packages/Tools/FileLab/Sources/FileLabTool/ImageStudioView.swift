@@ -406,6 +406,7 @@ public struct ImageStudioActionView: View {
 
     @Bindable private var model: ImageStudioModel
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isPickingImage = false
     @State private var isPickingSaveFolder = false
     @State private var isDropTargeted = false
@@ -483,6 +484,11 @@ public struct ImageStudioActionView: View {
         ) { result in
             if case .success(let folder) = result {
                 model.savePNG(to: folder)
+            }
+        }
+        .onChange(of: model.copiedRecently) { _, isCopied in
+            if isCopied {
+                studioToast?.show("Copied to clipboard")
             }
         }
     }
@@ -736,7 +742,8 @@ public struct ImageStudioActionView: View {
         return StudioResultBar(
             title: savedURL.lastPathComponent,
             subtitle: subtitle,
-            tint: .green
+            tint: .green,
+            outputURLs: [savedURL]
         ) {
             #if os(macOS)
                 Button("Reveal in Finder", systemImage: "folder") {

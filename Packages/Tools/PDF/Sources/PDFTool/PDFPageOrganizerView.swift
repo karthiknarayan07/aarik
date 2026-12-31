@@ -2,7 +2,6 @@ import AppCore
 import CoreGraphics
 import Foundation
 import Observation
-import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -440,7 +439,6 @@ public struct PDFPageOrganizerView: View {
     @State private var isImporting = false
     @State private var isExportingCopy = false
     @State private var isTargeted = false
-    @State private var previewURL: URL?
 
     #if os(macOS)
         @State private var isInspectorPresented = true
@@ -529,7 +527,6 @@ public struct PDFPageOrganizerView: View {
                 model.errorMessage = "The copy could not be saved: \(error.localizedDescription)"
             }
         }
-        .quickLookPreview($previewURL)
         .onAppear {
             if model.sourceURL == nil, let existing = workspace.preferredDocumentURL {
                 model.loadPDF(existing)
@@ -915,7 +912,8 @@ public struct PDFPageOrganizerView: View {
         return StudioResultBar(
             title: result.url.lastPathComponent,
             subtitle: "\(result.kind.summarySentence) · \(infoText)",
-            tint: .green
+            tint: .green,
+            outputURLs: [result.url]
         ) {
             #if os(macOS)
                 Button("Reveal in Finder", systemImage: "folder") {
@@ -926,12 +924,6 @@ public struct PDFPageOrganizerView: View {
 
                 ShareLink(item: result.url) {
                     Label("Share", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("Quick Look", systemImage: "eye") {
-                    previewURL = result.url
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -953,13 +945,6 @@ public struct PDFPageOrganizerView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-
-                Button("Quick Look", systemImage: "eye") {
-                    previewURL = result.url
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .labelStyle(.iconOnly)
 
                 Button("Done") {
                     model.dismissResult()

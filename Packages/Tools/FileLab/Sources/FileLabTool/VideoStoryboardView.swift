@@ -453,6 +453,7 @@ public struct VideoStoryboardView: View {
 
     @Bindable private var model: VideoStoryboardModel
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isPickingVideo = false
     @State private var isDropTargeted = false
     #if os(macOS)
@@ -534,6 +535,11 @@ public struct VideoStoryboardView: View {
                 }
             }
         #endif
+        .onChange(of: model.copiedRecently) { _, isCopied in
+            if isCopied {
+                studioToast?.show("Copied to clipboard")
+            }
+        }
     }
 
     private var emptyDropStage: some View {
@@ -781,7 +787,8 @@ public struct VideoStoryboardView: View {
         StudioResultBar(
             title: result.outputURL.lastPathComponent,
             subtitle: "\(result.canvasWidth) × \(result.canvasHeight) px • \(result.frameCount) frames",
-            tint: .green
+            tint: .green,
+            outputURLs: [result.outputURL]
         ) {
             #if os(macOS)
                 Button("Reveal in Finder", systemImage: "folder") {
