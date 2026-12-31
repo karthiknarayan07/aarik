@@ -447,7 +447,7 @@ struct MacHomeHeaderView: View {
                     ("QR & Barcodes", FileLabAction.qrStudio.id),
                 ]
             ),
-        ].filter { tile in shell.tools.contains { $0.id == tile.toolID } }
+        ].filter { tile in shell.visibleTools.contains { $0.id == tile.toolID } }
 
         let byID = Dictionary(uniqueKeysWithValues: base.map { ($0.toolID, $0) })
         return shell.toolUsage.orderedToolIDs(from: base.map(\.toolID)).compactMap { byID[$0] }

@@ -83,6 +83,7 @@ private func installQuickLauncherEventHandler() -> EventHandlerRef? {
 @Observable
 final class GlobalHotkeyManager {
     static let presetDefaultsKey = "quickLauncher.hotkeyPreset"
+    static let customShortcutDefaultsKey = "quickLauncher.customShortcut"
 
     private static weak var activeManager: GlobalHotkeyManager?
 
@@ -102,6 +103,33 @@ final class GlobalHotkeyManager {
         }
     }
 
+    var customShortcut: CustomGlobalShortcut? {
+        didSet {
+            guard customShortcut != oldValue else { return }
+            if let customShortcut, let data = try? JSONEncoder().encode(customShortcut) {
+                defaults.set(data, forKey: Self.customShortcutDefaultsKey)
+            } else {
+                defaults.removeObject(forKey: Self.customShortcutDefaultsKey)
+            }
+            if isStarted {
+                reregisterHotKey()
+            }
+        }
+    }
+
+    /// Display title of the currently active shortcut (custom shortcut overrides preset).
+    var activeShortcutTitle: String {
+        if let customShortcut {
+            return customShortcut.displayString
+        }
+        return preset.title
+    }
+
+    /// Whether any shortcut (custom or preset) is currently enabled.
+    var isEnabled: Bool {
+        customShortcut != nil || preset != .off
+    }
+
     private(set) var isRegistered = false
 
     init(defaults: UserDefaults = .standard) {
@@ -113,6 +141,64 @@ final class GlobalHotkeyManager {
         } else {
             self.preset = .optionSpace
         }
+        if let data = defaults.data(forKey: Self.customShortcutDefaultsKey),
+            let decoded = try? JSONDecoder().decode(CustomGlobalShortcut.self, from: data),
+            decoded.isValid
+        {
+            self.customShortcut = decoded
+        } else {
+            self.customShortcut = nil
+        }
+    }
+
+    /// Reloads preset and custom shortcut from `UserDefaults` after a backup import or reset.
+    func reloadFromDefaults() {
+        let restoredPreset: QuickLauncherHotkeyPreset
+        if let raw = defaults.string(forKey: Self.presetDefaultsKey),
+            let stored = QuickLauncherHotkeyPreset(rawValue: raw)
+        {
+            restoredPreset = stored
+        } else {
+            restoredPreset = .optionSpace
+        }
+        let restoredCustom: CustomGlobalShortcut?
+        if let data = defaults.data(forKey: Self.customShortcutDefaultsKey),
+            let decoded = try? JSONDecoder().decode(CustomGlobalShortcut.self, from: data),
+            decoded.isValid
+        {
+            restoredCustom = decoded
+        } else {
+            restoredCustom = nil
+        }
+        preset = restoredPreset
+        customShortcut = restoredCustom
+        if isStarted {
+            reregisterHotKey()
+        }
+    }
+
+    /// Warns when a custom shortcut collides with reserved app window shortcuts.
+    func conflictWarning(for shortcut: CustomGlobalShortcut) -> String? {
+        let cmdOnly = UInt32(cmdKey)
+        let cmdShift = UInt32(cmdKey | shiftKey)
+        if shortcut.carbonModifiers == cmdOnly {
+            switch Int(shortcut.keyCode) {
+            case kVK_ANSI_Q: return "Conflicts with Quit (⌘Q)."
+            case kVK_ANSI_W: return "Conflicts with Close Window (⌘W)."
+            case kVK_ANSI_H: return "Conflicts with Hide App (⌘H)."
+            case kVK_ANSI_Comma: return "Conflicts with Settings (⌘,)."
+            default: break
+            }
+        }
+        if shortcut.carbonModifiers == cmdShift {
+            switch Int(shortcut.keyCode) {
+            case kVK_ANSI_D: return "Conflicts with Floating Drop Shelf (⇧⌘D)."
+            case kVK_ANSI_E: return "Conflicts with Instant Action HUD (⇧⌘E)."
+            case kVK_ANSI_R: return "Conflicts with Workflow Recipes (⇧⌘R)."
+            default: break
+            }
+        }
+        return nil
     }
 
     isolated deinit {
@@ -156,7 +242,17 @@ final class GlobalHotkeyManager {
 
     private func reregisterHotKey() {
         unregisterHotKey()
-        guard preset != .off else { return }
+        let keyCode: UInt32
+        let modifiers: UInt32
+        if let customShortcut, customShortcut.isValid {
+            keyCode = customShortcut.keyCode
+            modifiers = customShortcut.carbonModifiers
+        } else if preset != .off {
+            keyCode = preset.keyCode
+            modifiers = preset.carbonModifiers
+        } else {
+            return
+        }
         installHandlerIfNeeded()
         guard eventHandlerRef != nil else { return }
         let hotKeyID = EventHotKeyID(
@@ -165,8 +261,8 @@ final class GlobalHotkeyManager {
         )
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
-            preset.keyCode,
-            preset.carbonModifiers,
+            keyCode,
+            modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,

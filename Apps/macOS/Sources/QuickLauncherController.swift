@@ -1,3 +1,4 @@
+import AppCore
 import AppKit
 import SwiftUI
 
@@ -7,7 +8,7 @@ final class QuickLauncherController: NSObject, NSWindowDelegate {
     private static let panelSize = NSSize(width: 560, height: 440)
 
     private let shell: MacShell
-    private var panel: KeyableHUDPanel?
+    private var panel: OverlayPanel?
 
     init(shell: MacShell) {
         self.shell = shell
@@ -48,25 +49,11 @@ final class QuickLauncherController: NSObject, NSWindowDelegate {
         panel?.contentView = nil
     }
 
-    private func makeOrReusePanel() -> KeyableHUDPanel {
+    private func makeOrReusePanel() -> OverlayPanel {
         if let panel {
             return panel
         }
-        let newPanel = KeyableHUDPanel(
-            contentRect: NSRect(origin: .zero, size: Self.panelSize),
-            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        newPanel.isFloatingPanel = true
-        newPanel.level = .floating
-        newPanel.isMovableByWindowBackground = true
-        newPanel.backgroundColor = .clear
-        newPanel.isOpaque = false
-        newPanel.hasShadow = true
-        newPanel.hidesOnDeactivate = false
-        newPanel.isReleasedWhenClosed = false
-        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        let newPanel = OverlayPanel.makeHUDPanel(size: Self.panelSize)
         newPanel.delegate = self
         newPanel.onCancel = { [weak self] in self?.hide() }
         panel = newPanel
@@ -104,20 +91,15 @@ final class QuickLauncherController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class KeyableHUDPanel: NSPanel {
-    var onCancel: (@MainActor () -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
-    }
-}
-
 private struct QuickLauncherHostView: View {
     let shell: MacShell
     let onDismiss: @MainActor () -> Void
+    @AppStorage(LiquidGlassPreference.defaultsKey) private var liquidGlassEnabled = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var usesTranslucentBackdrop: Bool {
+        liquidGlassEnabled && !reduceTransparency
+    }
 
     var body: some View {
         let isPresented = Binding<Bool>(
@@ -128,13 +110,20 @@ private struct QuickLauncherHostView: View {
                 }
             }
         )
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: AppDesignTokens.panelCornerRadius, style: .continuous)
         CommandPaletteView(shell: shell, isPresented: isPresented)
-            .background(.regularMaterial, in: shape)
+            .background {
+                if usesTranslucentBackdrop {
+                    shape.fill(.regularMaterial)
+                } else {
+                    shape.fill(Color(nsColor: .windowBackgroundColor))
+                }
+            }
             .clipShape(shape)
             .overlay(
-                shape.strokeBorder(.primary.opacity(0.14), lineWidth: 1)
+                shape.strokeBorder(.primary.opacity(AppDesignTokens.hairlineOpacity), lineWidth: 1)
             )
+            .preferredColorScheme(shell.appearance.preferredColorScheme)
             .onExitCommand { onDismiss() }
     }
 }

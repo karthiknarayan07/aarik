@@ -16,7 +16,7 @@ private struct MainWindowContent: View {
 
     private var extraTools: [MacExtraTool] {
         var entries: [MacExtraTool] = []
-        if let pdfTool = shell.tools.first(where: { $0.id == DocumentTool().id }) {
+        if let pdfTool = shell.visibleTools.first(where: { $0.id == DocumentTool().id }) {
             entries.append(
                 MacExtraTool(
                     tool: pdfTool, tint: .orange, pages: PDFAction.allCases.map(\.sidebarPage)
@@ -24,7 +24,7 @@ private struct MainWindowContent: View {
                     AnyView(PDFMacPage(workspace: pdf, page: page, open: open))
                 })
         }
-        if let audioTool = shell.tools.first(where: { $0.id == AudioTool().id }) {
+        if let audioTool = shell.visibleTools.first(where: { $0.id == AudioTool().id }) {
             entries.append(
                 MacExtraTool(
                     tool: audioTool, tint: .teal, pages: AudioAction.allCases.map(\.sidebarPage)
@@ -32,7 +32,7 @@ private struct MainWindowContent: View {
                     AnyView(AudioMacPage(workspace: audio, page: page, open: open))
                 })
         }
-        if let metadataTool = shell.tools.first(where: { $0.id == MetadataTool().id }) {
+        if let metadataTool = shell.visibleTools.first(where: { $0.id == MetadataTool().id }) {
             entries.append(
                 MacExtraTool(
                     tool: metadataTool, tint: .green, pages: MetadataAction.allCases.map(\.sidebarPage)
@@ -40,7 +40,7 @@ private struct MainWindowContent: View {
                     AnyView(MetadataMacPage(workspace: metadata, page: page, open: open))
                 })
         }
-        if let cleanerTool = shell.tools.first(where: { $0.id == CleanerTool().id }) {
+        if let cleanerTool = shell.visibleTools.first(where: { $0.id == CleanerTool().id }) {
             entries.append(
                 MacExtraTool(
                     tool: cleanerTool, tint: .pink, pages: CleanerAction.allCases.map(\.sidebarPage)
@@ -48,7 +48,7 @@ private struct MainWindowContent: View {
                     AnyView(CleanerMacPage(workspace: cleaner, page: page, open: open))
                 })
         }
-        if let fileLabTool = shell.tools.first(where: { $0.id == FileLabTool().id }) {
+        if let fileLabTool = shell.visibleTools.first(where: { $0.id == FileLabTool().id }) {
             entries.append(
                 MacExtraTool(
                     tool: fileLabTool, tint: .indigo, pages: FileLabAction.allCases.map(\.sidebarPage)
@@ -67,6 +67,7 @@ private struct MainWindowContent: View {
             onOpenCommandPalette: { shell.openCommandPalette() },
             homeHeader: { AnyView(MacHomeHeaderView(shell: shell)) }
         )
+        .preferredColorScheme(shell.appearance.preferredColorScheme)
         .sheet(isPresented: $shell.isShowingCommandPalette) {
             CommandPaletteView(shell: shell, isPresented: $shell.isShowingCommandPalette)
         }
@@ -78,6 +79,11 @@ private struct MainWindowContent: View {
         .sheet(isPresented: $shell.isShowingShortcutsSheet) {
             KeyboardShortcutsView(shell: shell) {
                 shell.isShowingShortcutsSheet = false
+            }
+        }
+        .sheet(isPresented: $shell.isShowingWhatsNew) {
+            WhatsNewView {
+                shell.isShowingWhatsNew = false
             }
         }
     }

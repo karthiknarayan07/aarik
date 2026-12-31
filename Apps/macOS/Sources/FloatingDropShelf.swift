@@ -18,7 +18,7 @@ final class FloatingDropShelfController: NSObject, NSWindowDelegate {
     private static let minSize = NSSize(width: 288, height: 340)
     private static let maxSize = NSSize(width: 440, height: 640)
 
-    private var panel: NSPanel?
+    private var panel: OverlayPanel?
     private let shell: MacShell
     private let state = FloatingDropShelfState()
 
@@ -45,7 +45,7 @@ final class FloatingDropShelfController: NSObject, NSWindowDelegate {
 
     func show() {
         if panel == nil {
-            let newPanel = NSPanel(
+            let newPanel = OverlayPanel(
                 contentRect: NSRect(origin: .zero, size: Self.defaultSize),
                 styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow, .resizable],
                 backing: .buffered,
@@ -54,7 +54,7 @@ final class FloatingDropShelfController: NSObject, NSWindowDelegate {
             newPanel.title = "\(AppInfo.displayName) Shelf"
             newPanel.isFloatingPanel = true
             newPanel.level = .floating
-            newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             newPanel.isMovableByWindowBackground = true
             newPanel.hidesOnDeactivate = false
             newPanel.minSize = Self.minSize

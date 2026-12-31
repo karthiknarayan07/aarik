@@ -157,55 +157,68 @@ struct CommandPaletteView: View {
                 })
         }
 
-        for action in PDFAction.allCases {
-            list.append(
-                CommandPaletteItem(
-                    id: "pdf.\(action.id)", category: "PDF", title: action.title, subtitle: action.summary,
-                    systemImage: action.systemImage, tint: .orange
-                ) {
-                    isPresented = false
-                    shell.openTool(id: DocumentTool().id, page: action.id)
-                })
+        if shell.toolAvailability.isEnabled(DocumentTool().id) {
+            for action in PDFAction.allCases {
+                list.append(
+                    CommandPaletteItem(
+                        id: "pdf.\(action.id)", category: "PDF", title: action.title, subtitle: action.summary,
+                        systemImage: action.systemImage, tint: .orange
+                    ) {
+                        isPresented = false
+                        shell.openTool(id: DocumentTool().id, page: action.id)
+                    })
+            }
         }
-        for action in AudioAction.allCases {
-            list.append(
-                CommandPaletteItem(
-                    id: "audio.\(action.id)", category: "Audio", title: action.title, subtitle: action.summary,
-                    systemImage: action.systemImage, tint: .teal
-                ) {
-                    isPresented = false
-                    shell.openTool(id: AudioTool().id, page: action.id)
-                })
+        if shell.toolAvailability.isEnabled(AudioTool().id) {
+            for action in AudioAction.allCases {
+                list.append(
+                    CommandPaletteItem(
+                        id: "audio.\(action.id)", category: "Audio", title: action.title, subtitle: action.summary,
+                        systemImage: action.systemImage, tint: .teal
+                    ) {
+                        isPresented = false
+                        shell.openTool(id: AudioTool().id, page: action.id)
+                    })
+            }
         }
-        for action in MetadataAction.allCases {
-            list.append(
-                CommandPaletteItem(
-                    id: "metadata.\(action.id)", category: "Privacy", title: action.title, subtitle: action.summary,
-                    systemImage: action.systemImage, tint: .green
-                ) {
-                    isPresented = false
-                    shell.openTool(id: MetadataTool().id, page: action.id)
-                })
+        if shell.toolAvailability.isEnabled(MetadataTool().id) {
+            for action in MetadataAction.allCases {
+                list.append(
+                    CommandPaletteItem(
+                        id: "metadata.\(action.id)", category: "Privacy", title: action.title,
+                        subtitle: action.summary,
+                        systemImage: action.systemImage, tint: .green
+                    ) {
+                        isPresented = false
+                        shell.openTool(id: MetadataTool().id, page: action.id)
+                    })
+            }
         }
-        for action in CleanerAction.allCases {
-            list.append(
-                CommandPaletteItem(
-                    id: "cleaner.\(action.id)", category: "Cleaner", title: action.title, subtitle: action.summary,
-                    systemImage: action.systemImage, tint: .pink
-                ) {
-                    isPresented = false
-                    shell.openTool(id: CleanerTool().id, page: action.id)
-                })
+        if shell.toolAvailability.isEnabled(CleanerTool().id) {
+            for action in CleanerAction.allCases {
+                list.append(
+                    CommandPaletteItem(
+                        id: "cleaner.\(action.id)", category: "Cleaner", title: action.title,
+                        subtitle: action.summary,
+                        systemImage: action.systemImage, tint: .pink
+                    ) {
+                        isPresented = false
+                        shell.openTool(id: CleanerTool().id, page: action.id)
+                    })
+            }
         }
-        for action in FileLabAction.allCases {
-            list.append(
-                CommandPaletteItem(
-                    id: "filelab.\(action.id)", category: "File Lab", title: action.title, subtitle: action.summary,
-                    systemImage: action.systemImage, tint: .indigo
-                ) {
-                    isPresented = false
-                    shell.openTool(id: FileLabTool().id, page: action.id)
-                })
+        if shell.toolAvailability.isEnabled(FileLabTool().id) {
+            for action in FileLabAction.allCases {
+                list.append(
+                    CommandPaletteItem(
+                        id: "filelab.\(action.id)", category: "File Lab", title: action.title,
+                        subtitle: action.summary,
+                        systemImage: action.systemImage, tint: .indigo
+                    ) {
+                        isPresented = false
+                        shell.openTool(id: FileLabTool().id, page: action.id)
+                    })
+            }
         }
         return list
     }
@@ -213,11 +226,21 @@ struct CommandPaletteView: View {
     private var filtered: [CommandPaletteItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return entries }
-        return entries.filter {
+        let matched = entries.filter {
             $0.title.localizedCaseInsensitiveContains(trimmed)
                 || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
                 || $0.category.localizedCaseInsensitiveContains(trimmed)
         }
+        let normalized = CommandBarQueryMemory.normalized(trimmed)
+        guard !normalized.isEmpty else { return matched }
+        return matched.enumerated().sorted { lhs, rhs in
+            let leftBoost = shell.queryMemory.boost(normalizedQuery: normalized, id: lhs.element.id)
+            let rightBoost = shell.queryMemory.boost(normalizedQuery: normalized, id: rhs.element.id)
+            if leftBoost != rightBoost {
+                return leftBoost > rightBoost
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
     }
 
     var body: some View {
@@ -259,7 +282,7 @@ struct CommandPaletteView: View {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 let isSelected = index == selectedIndex
                                 Button {
-                                    item.run()
+                                    execute(item)
                                 } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: item.systemImage)
@@ -321,6 +344,14 @@ struct CommandPaletteView: View {
     private func runSelected(in items: [CommandPaletteItem]) {
         guard !items.isEmpty else { return }
         let idx = min(max(0, selectedIndex), items.count - 1)
-        items[idx].run()
+        execute(items[idx])
+    }
+
+    private func execute(_ item: CommandPaletteItem) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            shell.queryMemory.record(query: trimmed, id: item.id)
+        }
+        item.run()
     }
 }

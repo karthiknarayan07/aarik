@@ -36,12 +36,26 @@ final class MacShell {
     let clipboardGuard: ClipboardGuard
     let folderWatcher: FolderWatcher
     let toolUsage: ToolUsageStore
+    let toolAvailability: ToolAvailabilityStore
     let recentOutputs: RecentOutputsStore
     let globalHotkey: GlobalHotkeyManager
+    let launchAtLogin: LaunchAtLoginManager
+    let permissions: PermissionsManager
+    let storageInspector: AppStorageInspector
+    let queryMemory = CommandBarQueryMemoryStore()
+    let highlightsTracker: ReleaseHighlightsTracker
+    let declarativeConfigURL: URL
     @ObservationIgnored lazy var dropShelf = FloatingDropShelfController(shell: self)
     @ObservationIgnored lazy var quickLauncher = QuickLauncherController(shell: self)
     @ObservationIgnored lazy var instantHUD = InstantActionHUDController(shell: self)
 
+    /// User-selected app appearance (`System`, `Light`, or `Dark`).
+    var appearance: AppAppearance {
+        didSet {
+            guard appearance != oldValue else { return }
+            services.defaults.set(appearance.rawValue, forKey: AppAppearance.defaultsKey)
+        }
+    }
     /// The sidebar column; the View menu and the toolbar button both change it.
     var sidebarVisibility = NavigationSplitViewVisibility.automatic
     /// Whether the ⌘K Command Palette sheet is presented in the main window.
@@ -50,6 +64,8 @@ final class MacShell {
     var isShowingRecipesStudio = false
     /// Whether the keyboard shortcuts cheat sheet (`⌘/`) is presented in the main window.
     var isShowingShortcutsSheet = false
+    /// Whether the What’s New release highlights sheet is presented in the main window.
+    var isShowingWhatsNew = false
     /// Whether the floating always-on-top drop shelf is currently visible.
     var isDropShelfVisible = false
     /// A tool page the window should show next (set by a Finder service; the window clears it once it has).
@@ -61,6 +77,11 @@ final class MacShell {
     /// The main window, owned by `AppDelegate` (see `MainWindowController`).
     @ObservationIgnored weak var mainWindow: NSWindow?
     @ObservationIgnored var openMenuBarPopover: (@MainActor () -> Void)?
+
+    /// Tools currently enabled by `toolAvailability`, preserving registration order.
+    var visibleTools: [any Tool] {
+        tools.filter { toolAvailability.isEnabled($0.id) }
+    }
 
     /// The quick runs started from the menu bar (several can overlap), shown in its popover.
     var menuBarRuns = MenuBarRunBoard()
@@ -83,6 +104,10 @@ final class MacShell {
         directory: URL = MacShell.supportDirectory(), defaults: UserDefaults = .standard,
         photoStore: any PhotoStore = PhotoKitStore()
     ) {
+        let declarativeURL = SettingsBackupService.defaultDeclarativeConfigURL()
+        _ = SettingsBackupService.applyDeclarativeConfigIfPresent(at: declarativeURL, to: defaults)
+        self.declarativeConfigURL = declarativeURL
+
         let services = AppServices(directory: directory, defaults: defaults, photoStore: photoStore)
         let convert = ConvertModel(services: services)
         self.services = services
@@ -104,7 +129,14 @@ final class MacShell {
         self.clipboardGuard = ClipboardGuard(pasteboard: SystemClipboardPasteboard(), defaults: defaults)
         self.folderWatcher = FolderWatcher(defaults: defaults)
         self.toolUsage = ToolUsageStore(defaults: defaults)
+        self.toolAvailability = ToolAvailabilityStore(
+            defaults: defaults, protectedToolIDs: [convert.tool.id])
         self.globalHotkey = GlobalHotkeyManager(defaults: defaults)
+        self.launchAtLogin = LaunchAtLoginManager(defaults: defaults)
+        self.permissions = PermissionsManager()
+        self.storageInspector = AppStorageInspector(appDataURL: directory)
+        self.highlightsTracker = ReleaseHighlightsTracker(defaults: defaults)
+        self.appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
         self.quickRunStore = QuickRunStore(directory: directory)
         // Quick runs announce themselves; the generic "Queue finished" is for the window's jobs.
         services.jobsExcludedFromRunSummary = { [quickRunStore] in quickRunStore.jobIDs }
@@ -147,6 +179,14 @@ final class MacShell {
         startAutopilot()
         globalHotkey.start { [weak self] in
             self?.toggleQuickLauncher()
+        }
+        launchAtLogin.repairAtStartup()
+        permissions.refresh(watchedFolderCount: folderWatcher.rules.count)
+        storageInspector.refresh()
+        let isUITesting = ProcessInfo.processInfo.arguments.contains("-uiTesting")
+        if !isUITesting, highlightsTracker.shouldPresentOnLaunch(currentVersion: AppInfo.version) {
+            highlightsTracker.markSeen(version: AppInfo.version)
+            isShowingWhatsNew = true
         }
     }
 
@@ -204,6 +244,23 @@ final class MacShell {
     func openKeyboardShortcuts() {
         showMainWindow()
         isShowingShortcutsSheet = true
+    }
+
+    func openWhatsNew() {
+        highlightsTracker.markSeen(version: AppInfo.version)
+        showMainWindow()
+        isShowingWhatsNew = true
+    }
+
+    /// Re-reads in-memory stores after importing a settings backup or resetting portable preferences.
+    func reloadPreferencesAfterBackupChange() {
+        let defaults = services.defaults
+        appearance = AppAppearance.sanitized(defaults.string(forKey: AppAppearance.defaultsKey))
+        toolAvailability.reloadFromDefaults()
+        globalHotkey.reloadFromDefaults()
+        services.speed = services.settings.speed
+        convert.applyDefaultAdvancedOptions()
+        convert.applyDefaultSaveLocation()
     }
 
     private func recordCompletedJobs(_ jobs: [Job]) {

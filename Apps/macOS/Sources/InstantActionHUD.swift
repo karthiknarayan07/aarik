@@ -18,7 +18,7 @@ final class InstantActionHUDController: NSObject, NSWindowDelegate {
     private static let panelSize = NSSize(width: 396, height: 336)
 
     private let model: InstantActionHUDModel
-    private var panel: KeyableInstantHUDPanel?
+    private var panel: OverlayPanel?
 
     init(shell: MacShell) {
         self.model = InstantActionHUDModel(shell: shell)
@@ -78,25 +78,11 @@ final class InstantActionHUDController: NSObject, NSWindowDelegate {
         panel?.contentView = nil
     }
 
-    private func makeOrReusePanel() -> KeyableInstantHUDPanel {
+    private func makeOrReusePanel() -> OverlayPanel {
         if let panel {
             return panel
         }
-        let newPanel = KeyableInstantHUDPanel(
-            contentRect: NSRect(origin: .zero, size: Self.panelSize),
-            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        newPanel.isFloatingPanel = true
-        newPanel.level = .floating
-        newPanel.isMovableByWindowBackground = true
-        newPanel.backgroundColor = .clear
-        newPanel.isOpaque = false
-        newPanel.hasShadow = true
-        newPanel.hidesOnDeactivate = false
-        newPanel.isReleasedWhenClosed = false
-        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        let newPanel = OverlayPanel.makeHUDPanel(size: Self.panelSize)
         newPanel.delegate = self
         newPanel.onCancel = { [weak self] in
             guard let self else { return }
@@ -164,17 +150,6 @@ final class InstantActionHUDController: NSObject, NSWindowDelegate {
         let clampedX = min(max(idealX, minX), maxX)
         let clampedY = min(max(idealY, minY), maxY)
         panel.setFrameOrigin(NSPoint(x: clampedX.rounded(), y: clampedY.rounded()))
-    }
-}
-
-private final class KeyableInstantHUDPanel: NSPanel {
-    var onCancel: (@MainActor () -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
     }
 }
 

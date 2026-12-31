@@ -59,6 +59,7 @@ struct MenuBarPanel: View {
         }
         .padding(12)
         .frame(width: 344, alignment: .leading)
+        .preferredColorScheme(shell.appearance.preferredColorScheme)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(AppInfo.displayName) control hub")
         .onDrop(of: [.fileURL], delegate: PopoverDropDelegate(shell: shell, isTargeted: $isDropTargeted))
@@ -188,7 +189,7 @@ struct MenuBarPanel: View {
                 tint: .blue
             )
         ]
-        if shell.tools.contains(where: { $0.id == DocumentTool().id }) {
+        if shell.visibleTools.contains(where: { $0.id == DocumentTool().id }) {
             tiles.append(
                 MenuBarToolTile(
                     toolID: DocumentTool().id,
@@ -198,7 +199,7 @@ struct MenuBarPanel: View {
                     tint: .orange
                 ))
         }
-        if shell.tools.contains(where: { $0.id == AudioTool().id }) {
+        if shell.visibleTools.contains(where: { $0.id == AudioTool().id }) {
             tiles.append(
                 MenuBarToolTile(
                     toolID: AudioTool().id,
@@ -208,7 +209,7 @@ struct MenuBarPanel: View {
                     tint: .teal
                 ))
         }
-        if shell.tools.contains(where: { $0.id == MetadataTool().id }) {
+        if shell.visibleTools.contains(where: { $0.id == MetadataTool().id }) {
             tiles.append(
                 MenuBarToolTile(
                     toolID: MetadataTool().id,
@@ -218,7 +219,7 @@ struct MenuBarPanel: View {
                     tint: .green
                 ))
         }
-        if shell.tools.contains(where: { $0.id == CleanerTool().id }) {
+        if shell.visibleTools.contains(where: { $0.id == CleanerTool().id }) {
             tiles.append(
                 MenuBarToolTile(
                     toolID: CleanerTool().id,
@@ -228,7 +229,7 @@ struct MenuBarPanel: View {
                     tint: .pink
                 ))
         }
-        if shell.tools.contains(where: { $0.id == FileLabTool().id }) {
+        if shell.visibleTools.contains(where: { $0.id == FileLabTool().id }) {
             tiles.append(
                 MenuBarToolTile(
                     toolID: FileLabTool().id,

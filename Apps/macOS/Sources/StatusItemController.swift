@@ -11,12 +11,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let shell: MacShell
     private var item: NSStatusItem?
     private let popover = NSPopover()
-    private var defaultsObserver: (any NSObjectProtocol)?
+    private var defaultsToken: DefaultsChangeToken?
+    private let recoveryMonitor: StatusItemRecoveryMonitor
     private var appliedIcon: StatusIconState?
     private var isTrackingModel = false
 
     init(shell: MacShell) {
         self.shell = shell
+        self.recoveryMonitor = StatusItemRecoveryMonitor(defaults: shell.services.defaults)
         super.init()
         popover.behavior = .transient
         popover.delegate = self
@@ -29,16 +31,32 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func start() {
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: shell.services.defaults, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconcile() }
+        defaultsToken = DefaultsChangeObserver.observe(defaults: shell.services.defaults) { [weak self] in
+            self?.reconcile()
+        }
+        recoveryMonitor.start { [weak self] in
+            self?.recoverStatusItem()
         }
         reconcile()
     }
 
     func popoverWillShow(_ notification: Notification) { shell.menuBarPopoverWillOpen() }
     func popoverDidClose(_ notification: Notification) { shell.isStatusPopoverVisible = false }
+
+    /// Re-attaches the status item after display changes or wake if macOS left it orphaned or hidden.
+    private func recoverStatusItem() {
+        guard MenuBarPreference.isShown(shell.services.defaults) else { return }
+        if item?.button == nil {
+            if let existing = item {
+                popover.close()
+                NSStatusBar.system.removeStatusItem(existing)
+                item = nil
+            }
+            install()
+        } else {
+            applyIcon()
+        }
+    }
 
     /// Adds or removes the item to match the setting.
     private func reconcile() {
@@ -57,7 +75,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func install() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         // A stable identity keeps the item's place in the menu bar and its "Allow in the Menu Bar" choice.
-        item.autosaveName = "status"
+        item.autosaveName = recoveryMonitor.autosaveName(base: "status")
         guard let button = item.button else {
             NSStatusBar.system.removeStatusItem(item)
             return
@@ -138,7 +156,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         guard let button = item?.button else { return }
         let menu = NSMenu()
         menu.addItem(menuItem("Open Main Window", action: #selector(menuOpenWindow)))
-        let launcherHint = shell.globalHotkey.preset == .off ? "" : " (\(shell.globalHotkey.preset.title))"
+        let launcherHint = shell.globalHotkey.isEnabled ? " (\(shell.globalHotkey.activeShortcutTitle))" : ""
         menu.addItem(menuItem("Quick Launcher…\(launcherHint)", action: #selector(menuCommandPalette), key: "k"))
         menu.addItem(menuItem("Instant Action HUD…", action: #selector(menuInstantHUD)))
         let shelfItem = menuItem("Floating Drop Shelf", action: #selector(menuToggleShelf))

@@ -16,7 +16,7 @@ struct MainApp: App {
             ViewCommands(shell: delegate.shell)
             ToolsCommands(shell: delegate.shell)
             delegate.shell.scene.commands
-            HelpCommands()
+            HelpCommands(shell: delegate.shell)
         }
     }
 }
@@ -71,13 +71,13 @@ private struct ViewCommands: Commands {
     }
 }
 
-/// Tools menu for jumping directly to any studio tool.
+/// Tools menu for jumping directly to any enabled studio tool.
 private struct ToolsCommands: Commands {
     let shell: MacShell
 
     var body: some Commands {
         CommandMenu("Tools") {
-            ForEach(shell.tools, id: \.id) { tool in
+            ForEach(shell.visibleTools, id: \.id) { tool in
                 Button(tool.title) {
                     shell.openTool(id: tool.id)
                 }
@@ -91,15 +91,19 @@ private struct ToolsCommands: Commands {
     }
 }
 
-/// Help → links to the project's README, privacy notes, release notes and issues. Without a web address (the
-/// Info.plist value is missing) the one item is off, so nothing is a dead end.
+/// Help → What’s New plus links to the project's README, privacy notes, release notes and issues.
 private struct HelpCommands: Commands {
+    let shell: MacShell
     private let links = HelpMenu.links(
         appName: AppInfo.displayName,
         homepage: Bundle.main.object(forInfoDictionaryKey: HelpMenu.infoKey) as? String)
 
     var body: some Commands {
         CommandGroup(replacing: .help) {
+            Button("What’s New…") {
+                shell.openWhatsNew()
+            }
+            Divider()
             if links.isEmpty {
                 Button("\(AppInfo.displayName) Help") {}.disabled(true)
             } else {
