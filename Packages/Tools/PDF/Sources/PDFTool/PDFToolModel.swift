@@ -58,6 +58,7 @@ public final class PDFWorkspace {
     let thumbnails = PDFThumbnailCache()
     @ObservationIgnored let coordinator: PDFWorkCoordinator
     @ObservationIgnored let organizerModel: PDFPageOrganizerViewModel
+    @ObservationIgnored let compareModel: PDFCompareViewModel
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [PDFAction: PDFToolModel] = [:]
 
@@ -71,6 +72,7 @@ public final class PDFWorkspace {
         self.coordinator = coordinator
         self.recentOutputs = recentOutputs
         self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
+        self.compareModel = PDFCompareViewModel(coordinator: coordinator)
         self.session = PDFOutputSession.shared
         build()
     }
@@ -85,6 +87,7 @@ public final class PDFWorkspace {
         self.coordinator = coordinator
         self.recentOutputs = recentOutputs
         self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
+        self.compareModel = PDFCompareViewModel(coordinator: coordinator)
         self.session = session
         build()
     }
@@ -113,6 +116,10 @@ public final class PDFWorkspace {
     /// Starts a Finder Services request: the PDFs go to the action's screen. A screen that is busy or showing a
     /// finished copy keeps what it has and says so, so files are never dropped silently.
     public func receive(_ request: PDFServiceRequest) {
+        if request.action == .compare {
+            compareModel.loadPair(request.urls)
+            return
+        }
         let model = model(for: request.action)
         guard model.canTakeFiles else {
             model.error = "Start over or wait for this PDF to finish, then choose the files again."
@@ -133,6 +140,7 @@ public final class PDFWorkspace {
     public func cancelAllAndWait() async {
         for model in models.values { model.stopReading() }
         organizerModel.cancelAndCleanUp()
+        compareModel.cancelAndCleanUp()
         await coordinator.cancelAllAndWait()
         for model in models.values { await model.removeResult() }
     }
@@ -359,6 +367,7 @@ final class PDFToolModel {
             return splitEveryPagesMode
                 ? splitEveryNPages >= 1 : !splitRangesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .imagesToPDF, .docToPDF: return true
+        case .compare: return documents.count >= 2
         }
     }
 
@@ -803,7 +812,7 @@ final class PDFToolModel {
             operation = .sign(signOptions)
         case .redact:
             operation = .redact(redactionOptions)
-        case .split, .imagesToPDF, .pdfToImages, .docToPDF:
+        case .split, .imagesToPDF, .pdfToImages, .docToPDF, .compare:
             preconditionFailure("Handled above")
         }
         let inputs = documents.map(\.url)

@@ -5,7 +5,7 @@ import SwiftUI
 /// on the iPhone.
 public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     case lock, unlock, merge, extract, rotate, compress, ocr, organize
-    case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact
+    case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact, compare
 
     public var id: String { rawValue }
 
@@ -27,6 +27,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .pageNumbers: "Page Numbers"
         case .sign: "Sign & Stamp"
         case .redact: "Redact Text"
+        case .compare: "Compare PDFs"
         }
     }
 
@@ -48,6 +49,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .pageNumbers: "number.square.fill"
         case .sign: "signature"
         case .redact: "eye.slash.fill"
+        case .compare: "doc.on.doc.fill"
         }
     }
 
@@ -69,6 +71,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .pageNumbers: .blue
         case .sign: .green
         case .redact: .red
+        case .compare: .indigo
         }
     }
 
@@ -90,6 +93,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .pageNumbers: "Add page numbers or Bates stamps across every page"
         case .sign: "Sign, initial or date-stamp a PDF locally and flatten it"
         case .redact: "Permanently black out matching text so nothing hidden can be copied"
+        case .compare: "Spot text and page changes between two PDFs offline"
         }
     }
 
@@ -99,14 +103,14 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     }
 
     var usesPages: Bool { self == .extract || self == .rotate }
-    public var takesSeveralFiles: Bool { self == .merge || self == .imagesToPDF }
+    public var takesSeveralFiles: Bool { self == .merge || self == .imagesToPDF || self == .compare }
 
     /// "Choose a PDF" or "Choose PDFs".
     var emptyTitle: String {
         switch self {
         case .imagesToPDF: "Choose Images"
         case .docToPDF: "Choose a Document"
-        case .merge: "Choose PDFs"
+        case .merge, .compare: "Choose PDFs"
         default: "Choose a PDF"
         }
     }
@@ -129,6 +133,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .pageNumbers: "Pick a PDF and configure page numbering or Bates stamp formatting."
         case .sign: "Pick a PDF, draw or type your signature, and place it on the pages you want."
         case .redact: "Pick a PDF and list words or patterns to permanently erase."
+        case .compare: "Pick two PDFs to compare their pages and text changes side by side."
         }
     }
 
@@ -151,6 +156,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .pageNumbers: "Add Page Numbers"
         case .sign: "Apply Signature"
         case .redact: "Redact PDF"
+        case .compare: "Compare PDFs"
         }
     }
 
@@ -173,6 +179,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .pageNumbers: "Numbered copy ready. The original is unchanged."
         case .sign: "Signed copy ready. The original is unchanged."
         case .redact: "Redacted copy verified. Hidden text in redacted areas cannot be recovered."
+        case .compare: "Comparison complete. Neither PDF was modified."
         }
     }
 }

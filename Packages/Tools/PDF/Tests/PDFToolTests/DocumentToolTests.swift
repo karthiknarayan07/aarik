@@ -35,6 +35,7 @@ struct DocumentToolTests {
             PDFAction.allCases.map(\.id) == [
                 "lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize",
                 "split", "imagesToPDF", "pdfToImages", "docToPDF", "watermark", "pageNumbers", "sign", "redact",
+                "compare",
             ])
         #expect(
             PDFAction.allCases.map(\.systemImage) == [
@@ -42,18 +43,21 @@ struct DocumentToolTests {
                 "arrow.down.circle.fill", "doc.text.viewfinder", "rectangle.grid.2x2",
                 "rectangle.split.2x1.fill", "photo.on.rectangle.angled", "photo.stack.fill",
                 "doc.richtext.fill", "drop.triangle.fill", "number.square.fill", "signature", "eye.slash.fill",
+                "doc.on.doc.fill",
             ])
         #expect(
             PDFAction.allCases.map(\.title) == [
                 "Lock", "Unlock", "Merge", "Extract Pages", "Rotate Pages", "Compress", "OCR & Text", "Organize Pages",
                 "Split PDF", "Images to PDF", "PDF to Images", "Docs to PDF", "Watermark", "Page Numbers",
-                "Sign & Stamp", "Redact Text",
+                "Sign & Stamp", "Redact Text", "Compare PDFs",
             ])
         #expect(PDFAction.extract.sidebarPage.id == "extract")
+        #expect(PDFAction.compare.sidebarPage.id == "compare")
         #expect(PDFAction.extract.primaryTitle(documents: 1, pages: 1) == "Extract 1 Page")
         #expect(PDFAction.merge.primaryTitle(documents: 3, pages: 0) == "Merge 3 PDFs")
         #expect(PDFAction.compress.primaryTitle(documents: 1, pages: 0) == "Compress PDF")
         #expect(PDFAction.ocr.primaryTitle(documents: 1, pages: 0) == "Run OCR")
         #expect(PDFAction.organize.primaryTitle(documents: 1, pages: 2) == "Save 2 Pages")
+        #expect(PDFAction.compare.primaryTitle(documents: 2, pages: 0) == "Compare PDFs")
     }
 }

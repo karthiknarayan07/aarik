@@ -17,6 +17,8 @@ public struct PDFActionView: View {
     public var body: some View {
         if action == .organize {
             PDFPageOrganizerView(workspace: workspace)
+        } else if action == .compare {
+            PDFCompareView(workspace: workspace)
         } else {
             PDFActionContent(model: workspace.model(for: action))
         }
@@ -181,6 +183,7 @@ struct PDFActionContent: View {
         case .pageNumbers: pageNumbersForm
         case .sign: signForm
         case .redact: redactForm
+        case .compare: EmptyView()
         }
     }
 
