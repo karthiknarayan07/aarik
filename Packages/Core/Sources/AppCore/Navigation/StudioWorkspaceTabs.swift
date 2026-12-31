@@ -73,37 +73,68 @@ public struct StudioWorkspaceTab: Identifiable, Equatable, Hashable, Codable, Se
     }
 }
 
-/// Manages open multi-tool workbench tabs, active selection, pinning, and persistence.
+/// Manages open multi-tool workbench tabs, active selection, pinning, closed-tab history, and persistence.
 @MainActor
 @Observable
 public final class StudioWorkspaceTabStore {
     public static let maxTabs = 12
-    public static let defaultsKey = "workbench.openTabs.v1"
+    public static let maxRecentlyClosedTabs = 10
+    public static let defaultsKey = "studio.workspace.tabs.v1"
+    private static let legacyDefaultsKey = "workbench.openTabs.v1"
 
-    private struct PersistedState: Codable {
+    private struct EncodedPersistedState: Encodable {
         let tabs: [StudioWorkspaceTab]
         let activeTabID: UUID
     }
 
+    private struct DecodedPersistedState: Decodable {
+        let tabs: LossyCodableArray<StudioWorkspaceTab>
+        let activeTabID: UUID?
+
+        private enum CodingKeys: String, CodingKey {
+            case tabs
+            case activeTabID
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.tabs = try container.decode(LossyCodableArray<StudioWorkspaceTab>.self, forKey: .tabs)
+            self.activeTabID = try? container.decodeIfPresent(UUID.self, forKey: .activeTabID)
+        }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored public let storageKey: String
 
     public private(set) var tabs: [StudioWorkspaceTab]
     public private(set) var activeTabID: UUID
+    public private(set) var recentlyClosedTabs: [StudioWorkspaceTab] = []
 
-    public init(defaults: UserDefaults? = nil) {
+    public init(
+        defaults: UserDefaults? = nil,
+        storageKey: String = StudioWorkspaceTabStore.defaultsKey
+    ) {
         self.defaults = defaults
-        if let defaults,
-            let data = defaults.data(forKey: Self.defaultsKey),
-            let decoded = try? JSONDecoder().decode(PersistedState.self, from: data),
-            !decoded.tabs.isEmpty
-        {
-            var sanitized = Self.sanitizeLoadedTabs(decoded.tabs)
+        self.storageKey = storageKey
+
+        let persistedData: Data? =
+            if let defaults {
+                defaults.data(forKey: storageKey)
+                    ?? (storageKey == Self.defaultsKey ? defaults.data(forKey: Self.legacyDefaultsKey) : nil)
+            } else {
+                nil
+            }
+
+        if let data = persistedData, let restored = Self.decodePersistedTabs(from: data), !restored.tabs.isEmpty {
+            var sanitized = Self.sanitizeLoadedTabs(restored.tabs)
             if sanitized.isEmpty {
                 sanitized = [Self.makeHomeTab()]
             }
             self.tabs = sanitized
-            if sanitized.contains(where: { $0.id == decoded.activeTabID }) {
-                self.activeTabID = decoded.activeTabID
+            if let restoredActiveID = restored.activeTabID,
+                sanitized.contains(where: { $0.id == restoredActiveID })
+            {
+                self.activeTabID = restoredActiveID
             } else {
                 self.activeTabID = sanitized[0].id
             }
@@ -119,6 +150,11 @@ public final class StudioWorkspaceTabStore {
         tabs.first(where: { $0.id == activeTabID }) ?? tabs.first ?? Self.makeHomeTab()
     }
 
+    /// Whether there is at least one recently closed tab that can be reopened.
+    public var canReopenClosedTab: Bool {
+        !recentlyClosedTabs.isEmpty
+    }
+
     /// Activates the tab matching `id`, if present.
     public func selectTab(id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
@@ -130,6 +166,18 @@ public final class StudioWorkspaceTabStore {
     public func selectTab(at index: Int) {
         guard index >= 0, index < tabs.count else { return }
         activeTabID = tabs[index].id
+        persist()
+    }
+
+    /// Activates the tab at a 0-based index (safely ignoring out-of-bounds indices).
+    public func selectTab(atIndex index: Int) {
+        selectTab(at: index)
+    }
+
+    /// Activates the last tab in the strip (such as ⌘9 last-tab jumping).
+    public func selectLastTab() {
+        guard let lastTab = tabs.last else { return }
+        activeTabID = lastTab.id
         persist()
     }
 
@@ -238,6 +286,9 @@ public final class StudioWorkspaceTabStore {
 
         let wasActive = target.id == activeTabID
         tabs.remove(at: index)
+        if !target.isPinned {
+            pushRecentlyClosed(target)
+        }
 
         if wasActive {
             let neighborIndex = min(index, tabs.count - 1)
@@ -251,14 +302,42 @@ public final class StudioWorkspaceTabStore {
         closeTab(id: activeTabID)
     }
 
+    /// Reopens the most recently closed tab, activating and persisting it while respecting `maxTabs`.
+    @discardableResult
+    public func reopenLastClosedTab() -> StudioWorkspaceTab? {
+        guard let closedTab = recentlyClosedTabs.popLast() else { return nil }
+        if let existing = tabs.first(where: { $0.id == closedTab.id }) {
+            activeTabID = existing.id
+            persist()
+            return existing
+        }
+
+        evictIfNeededForNewTab()
+        var restored = closedTab
+        restored.isPinned = false
+        tabs.append(restored)
+        activeTabID = restored.id
+        persist()
+        return restored
+    }
+
     /// Closes all unpinned tabs except the tab matching `id` (and always preserves pinned tabs).
     public func closeOtherTabs(keeping id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
-        let filtered = tabs.filter { tab in
-            tab.id == id || tab.isPinned || tab.destination == .home
+        var kept: [StudioWorkspaceTab] = []
+        var closed: [StudioWorkspaceTab] = []
+        for tab in tabs {
+            if tab.id == id || tab.isPinned || tab.destination == .home {
+                kept.append(tab)
+            } else {
+                closed.append(tab)
+            }
         }
-        guard !filtered.isEmpty, filtered.count != tabs.count else { return }
-        tabs = filtered
+        guard !kept.isEmpty, !closed.isEmpty else { return }
+        for tab in closed {
+            pushRecentlyClosed(tab)
+        }
+        tabs = kept
         if !tabs.contains(where: { $0.id == activeTabID }) {
             activeTabID = id
         }
@@ -276,16 +355,56 @@ public final class StudioWorkspaceTabStore {
         persist()
     }
 
+    /// Moves the tab matching `id` to `destinationIndex`, keeping a pinned Home tab anchored at index 0.
+    public func moveTab(id: UUID, toIndex destinationIndex: Int) {
+        guard let sourceIndex = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let tab = tabs[sourceIndex]
+        if tab.destination == .home && tab.isPinned {
+            return
+        }
+
+        let hasPinnedHomeAtZero = tabs.first.map { $0.destination == .home && $0.isPinned } ?? false
+        let minimumIndex = hasPinnedHomeAtZero ? 1 : 0
+        let maximumIndex = max(minimumIndex, tabs.count - 1)
+        let clampedDestination = min(max(destinationIndex, minimumIndex), maximumIndex)
+        guard clampedDestination != sourceIndex else { return }
+
+        tabs.remove(at: sourceIndex)
+        tabs.insert(tab, at: clampedDestination)
+        persist()
+    }
+
     /// Saves the current tab strip and active selection to `UserDefaults`, if configured.
     public func persist() {
         guard let defaults else { return }
-        let state = PersistedState(tabs: tabs, activeTabID: activeTabID)
+        let state = EncodedPersistedState(tabs: tabs, activeTabID: activeTabID)
         if let data = try? JSONEncoder().encode(state) {
-            defaults.set(data, forKey: Self.defaultsKey)
+            defaults.set(data, forKey: storageKey)
         }
     }
 
     // MARK: - Private Helpers
+
+    private static func decodePersistedTabs(from data: Data) -> (tabs: [StudioWorkspaceTab], activeTabID: UUID?)? {
+        let decoder = JSONDecoder()
+        if let decoded = try? decoder.decode(DecodedPersistedState.self, from: data) {
+            return (decoded.tabs.elements, decoded.activeTabID)
+        }
+        if let lossyArray = try? decoder.decode(LossyCodableArray<StudioWorkspaceTab>.self, from: data) {
+            return (lossyArray.elements, nil)
+        }
+        return nil
+    }
+
+    private func pushRecentlyClosed(_ tab: StudioWorkspaceTab) {
+        var closedTab = tab
+        closedTab.isPinned = false
+        recentlyClosedTabs.removeAll(where: { $0.id == closedTab.id })
+        recentlyClosedTabs.append(closedTab)
+        if recentlyClosedTabs.count > Self.maxRecentlyClosedTabs {
+            recentlyClosedTabs.removeFirst(recentlyClosedTabs.count - Self.maxRecentlyClosedTabs)
+        }
+    }
 
     private static func makeHomeTab() -> StudioWorkspaceTab {
         StudioWorkspaceTab(

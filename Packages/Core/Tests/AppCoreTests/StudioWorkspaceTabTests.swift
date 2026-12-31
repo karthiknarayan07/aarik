@@ -342,4 +342,252 @@ struct StudioWorkspaceTabTests {
         #expect(recovered.tabs[0].destination == .home)
         #expect(recovered.tabs[0].isPinned == true)
     }
+
+    @Test @MainActor func customStorageKeyPersistsAutomaticallyAcrossInstances() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let key = "custom.workspace.tabs.test"
+        let first = StudioWorkspaceTabStore(defaults: defaults, storageKey: key)
+        let pdfTab = first.openInNewTab(
+            destination: .suite(toolID: "pdf", page: "extractTables"),
+            title: "Extract Tables",
+            systemImage: "tablecells",
+            tint: .orange
+        )
+        let fileLabTab = first.openInNewTab(
+            destination: .suite(toolID: "filelab", page: "archive-peek"),
+            title: "Archive Peek",
+            systemImage: "archivebox",
+            tint: .purple
+        )
+        first.moveTab(id: fileLabTab.id, toIndex: 1)
+        first.selectTab(id: pdfTab.id)
+
+        // Second store restores exact order and active selection without a manual persist() call.
+        let second = StudioWorkspaceTabStore(defaults: defaults, storageKey: key)
+        #expect(second.storageKey == key)
+        #expect(second.tabs.map(\.id) == first.tabs.map(\.id))
+        #expect(second.tabs[1].id == fileLabTab.id)
+        #expect(second.activeTabID == pdfTab.id)
+
+        // Default storage key remains untouched.
+        let defaultKeyStore = StudioWorkspaceTabStore(defaults: defaults)
+        #expect(defaultKeyStore.tabs.count == 1)
+        #expect(defaultKeyStore.tabs[0].destination == .home)
+    }
+
+    @Test @MainActor func partialCorruptTabEntryPreservesValidTabs() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let homeTab = StudioWorkspaceTab(
+            destination: .home,
+            title: "Studio",
+            systemImage: "sparkles.rectangle.stack.fill",
+            tint: .blue,
+            isPinned: true
+        )
+        let pdfTab = StudioWorkspaceTab(
+            destination: .suite(toolID: "pdf", page: "merge"),
+            title: "Merge PDF",
+            systemImage: "doc.on.doc",
+            tint: .orange,
+            isPinned: false
+        )
+
+        let encoder = JSONEncoder()
+        let homeJSON = String(decoding: try encoder.encode(homeTab), as: UTF8.self)
+        let pdfJSON = String(decoding: try encoder.encode(pdfTab), as: UTF8.self)
+        let payload = """
+            {
+              "tabs": [
+                \(homeJSON),
+                {"id": "not-a-valid-uuid", "title": 42},
+                null,
+                \(pdfJSON)
+              ],
+              "activeTabID": "\(pdfTab.id.uuidString)"
+            }
+            """
+        defaults.set(Data(payload.utf8), forKey: StudioWorkspaceTabStore.defaultsKey)
+
+        let restored = StudioWorkspaceTabStore(defaults: defaults)
+        #expect(restored.tabs.count == 2)
+        #expect(restored.tabs[0].id == homeTab.id)
+        #expect(restored.tabs[1].id == pdfTab.id)
+        #expect(restored.activeTabID == pdfTab.id)
+    }
+
+    @Test @MainActor func reopenLastClosedTabRestoresLIFOAndRespectsBounds() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = StudioWorkspaceTabStore(defaults: defaults)
+        #expect(store.canReopenClosedTab == false)
+        #expect(store.reopenLastClosedTab() == nil)
+
+        let tabA = store.openInNewTab(
+            destination: .suite(toolID: "pdf", page: "ocr"),
+            title: "OCR",
+            systemImage: "doc.text.viewfinder",
+            tint: .orange
+        )
+        let tabB = store.openInNewTab(
+            destination: .suite(toolID: "cleaner", page: "duplicates"),
+            title: "Duplicates",
+            systemImage: "doc.on.doc",
+            tint: .teal
+        )
+        let tabC = store.openInNewTab(
+            destination: .suite(toolID: "metadata", page: "scrub"),
+            title: "Metadata",
+            systemImage: "shield.checkered",
+            tint: .green
+        )
+
+        store.closeTab(id: tabA.id)
+        store.closeTab(id: tabB.id)
+        store.closeTab(id: tabC.id)
+
+        #expect(store.canReopenClosedTab == true)
+        #expect(store.recentlyClosedTabs.map(\.id) == [tabA.id, tabB.id, tabC.id])
+
+        // Reopening pops in strict LIFO order, activates the restored tab, and persists.
+        let firstReopened = store.reopenLastClosedTab()
+        #expect(firstReopened?.id == tabC.id)
+        #expect(store.activeTabID == tabC.id)
+        #expect(store.tabs.contains(where: { $0.id == tabC.id }))
+
+        let persistedAfterReopen = StudioWorkspaceTabStore(defaults: defaults)
+        #expect(persistedAfterReopen.activeTabID == tabC.id)
+        #expect(persistedAfterReopen.tabs.contains(where: { $0.id == tabC.id }))
+
+        let secondReopened = store.reopenLastClosedTab()
+        #expect(secondReopened?.id == tabB.id)
+        #expect(store.activeTabID == tabB.id)
+
+        let thirdReopened = store.reopenLastClosedTab()
+        #expect(thirdReopened?.id == tabA.id)
+        #expect(store.activeTabID == tabA.id)
+        #expect(store.canReopenClosedTab == false)
+        #expect(store.reopenLastClosedTab() == nil)
+    }
+
+    @Test @MainActor func recentlyClosedTabsStackCapsAtMaxAndReopenRespectsMaxTabs() {
+        let store = StudioWorkspaceTabStore()
+        var closedIDs: [UUID] = []
+
+        for index in 1...14 {
+            let tab = store.openInNewTab(
+                destination: .suite(toolID: "tool-\(index)", page: nil),
+                title: "Tool \(index)",
+                systemImage: "wrench",
+                tint: .blue
+            )
+            store.closeTab(id: tab.id)
+            closedIDs.append(tab.id)
+        }
+
+        let maxHistory = StudioWorkspaceTabStore.maxRecentlyClosedTabs
+        #expect(store.recentlyClosedTabs.count == maxHistory)
+        #expect(store.recentlyClosedTabs.map(\.id) == Array(closedIDs.suffix(maxHistory)))
+
+        // Fill the strip to maxTabs, then reopen a closed tab and verify maxTabs is respected.
+        for index in 1..<StudioWorkspaceTabStore.maxTabs {
+            store.openInNewTab(
+                destination: .suite(toolID: "active-\(index)", page: nil),
+                title: "Active \(index)",
+                systemImage: "square",
+                tint: .indigo
+            )
+        }
+        #expect(store.tabs.count == StudioWorkspaceTabStore.maxTabs)
+
+        let reopened = store.reopenLastClosedTab()
+        #expect(reopened?.id == closedIDs.last)
+        #expect(store.tabs.count == StudioWorkspaceTabStore.maxTabs)
+        #expect(store.activeTabID == closedIDs.last)
+    }
+
+    @Test @MainActor func closeOtherTabsPushesClosedUnpinnedTabsToHistoryAndPreservesPinned() {
+        let store = StudioWorkspaceTabStore()
+        let homeID = store.tabs[0].id
+
+        let pinnedTab = store.openInNewTab(
+            destination: .suite(toolID: "pdf", page: nil),
+            title: "PDF",
+            systemImage: "doc.richtext",
+            tint: .orange
+        )
+        store.togglePin(id: pinnedTab.id)
+
+        let keptTab = store.openInNewTab(
+            destination: .media(page: nil),
+            title: "Media",
+            systemImage: "film",
+            tint: .blue
+        )
+        let closedOne = store.openInNewTab(
+            destination: .suite(toolID: "filelab", page: nil),
+            title: "File Lab",
+            systemImage: "archivebox",
+            tint: .purple
+        )
+        let closedTwo = store.openInNewTab(
+            destination: .ask,
+            title: "Ask",
+            systemImage: "sparkles",
+            tint: .indigo
+        )
+
+        store.closeOtherTabs(keeping: keptTab.id)
+
+        #expect(store.tabs.map(\.id) == [homeID, pinnedTab.id, keptTab.id])
+        #expect(store.activeTabID == keptTab.id)
+        #expect(store.canReopenClosedTab == true)
+        #expect(store.recentlyClosedTabs.map(\.id) == [closedOne.id, closedTwo.id])
+
+        let reopened = store.reopenLastClosedTab()
+        #expect(reopened?.id == closedTwo.id)
+    }
+
+    @Test @MainActor func selectTabAtIndexAndSelectLastTabHandleBounds() {
+        let store = StudioWorkspaceTabStore()
+        let homeID = store.tabs[0].id
+
+        let tabA = store.openInNewTab(
+            destination: .suite(toolID: "pdf", page: nil),
+            title: "PDF",
+            systemImage: "doc.richtext",
+            tint: .orange
+        )
+        let tabB = store.openInNewTab(
+            destination: .suite(toolID: "filelab", page: nil),
+            title: "File Lab",
+            systemImage: "archivebox",
+            tint: .purple
+        )
+
+        store.selectTab(atIndex: 0)
+        #expect(store.activeTabID == homeID)
+
+        store.selectTab(atIndex: 1)
+        #expect(store.activeTabID == tabA.id)
+
+        store.selectTab(atIndex: 2)
+        #expect(store.activeTabID == tabB.id)
+
+        // Out-of-bounds indices are safely ignored.
+        store.selectTab(atIndex: -1)
+        store.selectTab(atIndex: 8)
+        store.selectTab(atIndex: 99)
+        #expect(store.activeTabID == tabB.id)
+
+        // selectLastTab always jumps to the final tab.
+        store.selectTab(atIndex: 0)
+        #expect(store.activeTabID == homeID)
+        store.selectLastTab()
+        #expect(store.activeTabID == tabB.id)
+    }
 }
