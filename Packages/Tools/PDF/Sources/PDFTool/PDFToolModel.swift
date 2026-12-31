@@ -56,12 +56,15 @@ enum PDFPasswordCheck: Equatable {
 public final class PDFWorkspace {
     public let consent: PDFConsent
     let thumbnails = PDFThumbnailCache()
-    @ObservationIgnored private let coordinator: PDFWorkCoordinator
+    @ObservationIgnored let coordinator: PDFWorkCoordinator
+    @ObservationIgnored let organizerModel: PDFPageOrganizerViewModel
     @ObservationIgnored private var models: [PDFAction: PDFToolModel] = [:]
 
     public init(relaunchGate: RelaunchGate? = nil, defaults: UserDefaults = .standard) {
         self.consent = PDFConsent(defaults: defaults)
-        self.coordinator = PDFWorkCoordinator(relaunchGate: relaunchGate)
+        let coordinator = PDFWorkCoordinator(relaunchGate: relaunchGate)
+        self.coordinator = coordinator
+        self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator)
         self.session = PDFOutputSession.shared
         build()
     }
@@ -69,6 +72,7 @@ public final class PDFWorkspace {
     init(coordinator: PDFWorkCoordinator, session: PDFOutputSession, consent: PDFConsent) {
         self.consent = consent
         self.coordinator = coordinator
+        self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator)
         self.session = session
         build()
     }
@@ -84,6 +88,15 @@ public final class PDFWorkspace {
 
     public var hasWork: Bool { coordinator.hasWork }
 
+    /// A PDF already selected in this workspace, preferring the organize screen first.
+    var preferredDocumentURL: URL? {
+        if let own = models[.organize]?.documents.first?.url { return own }
+        for action in PDFAction.allCases where action != .organize {
+            if let url = models[action]?.documents.first?.url { return url }
+        }
+        return nil
+    }
+
     /// Starts a Finder Services request: the PDFs go to the action's screen. A screen that is busy or showing a
     /// finished copy keeps what it has and says so, so files are never dropped silently.
     public func receive(_ request: PDFServiceRequest) {
@@ -93,6 +106,9 @@ public final class PDFWorkspace {
             return
         }
         model.add(request.urls)
+        if request.action == .organize, let firstPDF = request.urls.first, !organizerModel.isExporting {
+            organizerModel.loadPDF(firstPDF)
+        }
     }
 
     func model(for action: PDFAction) -> PDFToolModel {
@@ -103,6 +119,7 @@ public final class PDFWorkspace {
     /// Quit and relaunch: stop accepting work, wait for running work to clean up, and remove finished copies.
     public func cancelAllAndWait() async {
         for model in models.values { model.stopReading() }
+        organizerModel.cancelAndCleanUp()
         await coordinator.cancelAllAndWait()
         for model in models.values { await model.removeResult() }
     }

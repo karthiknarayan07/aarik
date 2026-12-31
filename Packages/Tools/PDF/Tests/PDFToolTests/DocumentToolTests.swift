@@ -39,7 +39,7 @@ struct DocumentToolTests {
         #expect(
             PDFAction.allCases.map(\.systemImage) == [
                 "lock.fill", "lock.open.fill", "doc.on.doc.fill", "doc.badge.plus", "rotate.right.fill",
-                "arrow.down.circle.fill", "doc.text.viewfinder", "square.grid.2x2.fill",
+                "arrow.down.circle.fill", "doc.text.viewfinder", "rectangle.grid.2x2",
                 "rectangle.split.2x1.fill", "photo.on.rectangle.angled", "photo.stack.fill",
                 "doc.richtext.fill", "drop.triangle.fill", "number.square.fill", "signature", "eye.slash.fill",
             ])

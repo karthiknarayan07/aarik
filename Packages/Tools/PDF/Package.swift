@@ -7,7 +7,12 @@ let package = Package(
     products: [.library(name: "PDFTool", targets: ["PDFTool"])],
     dependencies: [.package(path: "../../Core")],
     targets: [
-        .target(name: "PDFTool", dependencies: [.product(name: "AppCore", package: "Core")]),
+        .target(
+            name: "PDFTool",
+            dependencies: [
+                .product(name: "AppCore", package: "Core"),
+                .product(name: "MediaEngine", package: "Core"),
+            ]),
         .testTarget(name: "PDFToolTests", dependencies: ["PDFTool"]),
     ]
 )

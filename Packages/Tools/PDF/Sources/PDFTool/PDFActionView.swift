@@ -15,7 +15,11 @@ public struct PDFActionView: View {
     }
 
     public var body: some View {
-        PDFActionContent(model: workspace.model(for: action))
+        if action == .organize {
+            PDFPageOrganizerView(workspace: workspace)
+        } else {
+            PDFActionContent(model: workspace.model(for: action))
+        }
     }
 }
 
