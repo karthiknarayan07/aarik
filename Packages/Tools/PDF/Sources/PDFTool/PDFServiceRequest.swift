@@ -39,6 +39,16 @@ public struct PDFServiceRequest: Equatable, Sendable {
             guard !docs.isEmpty else { return .failure(.noPDFs) }
             return .success(PDFServiceRequest(action: action, urls: [docs[0]]))
         }
+        if action == .batchOCR {
+            let supported = urls.filter { url in
+                guard url.isFileURL else { return false }
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+                if values?.isDirectory == true || values?.isPackage == true { return false }
+                return BatchVisionOCRService.isSupportedInput(url)
+            }
+            guard !supported.isEmpty else { return .failure(.noPDFs) }
+            return .success(PDFServiceRequest(action: action, urls: supported))
+        }
         let pdfs = pdfs(in: urls)
         guard !pdfs.isEmpty else { return .failure(.noPDFs) }
         return .success(PDFServiceRequest(action: action, urls: action.takesSeveralFiles ? pdfs : [pdfs[0]]))
@@ -98,6 +108,7 @@ extension PDFAction {
         case .redact: "Redact PDF"
         case .compare: "Compare PDFs"
         case .fillForm: "Fill PDF Form"
+        case .batchOCR: "Batch Vision OCR"
         }
     }
 }

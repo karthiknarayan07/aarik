@@ -90,6 +90,7 @@ struct PDFServiceRequestTests {
                     switch action {
                     case .imagesToPDF: ["public.image"]
                     case .docToPDF: ["public.plain-text", "public.rtf", "public.html"]
+                    case .batchOCR: ["com.adobe.pdf", "public.image"]
                     default: ["com.adobe.pdf"]
                     }
                 #expect(entry["NSSendFileTypes"] as? [String] == expectedTypes)

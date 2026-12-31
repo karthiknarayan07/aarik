@@ -15,7 +15,7 @@ public struct PDFOverviewView: View {
     }
 
     private static let sections: [(title: String, actions: [PDFAction])] = [
-        ("Inspect & Organize", [.compare, .organize, .compress, .ocr, .extract]),
+        ("Inspect & Organize", [.compare, .organize, .compress, .ocr, .batchOCR, .extract]),
         ("Combine & Split", [.merge, .split, .rotate]),
         ("Convert", [.imagesToPDF, .pdfToImages, .docToPDF]),
         ("Protect & Mark", [.lock, .unlock, .fillForm, .sign, .watermark, .pageNumbers, .redact]),

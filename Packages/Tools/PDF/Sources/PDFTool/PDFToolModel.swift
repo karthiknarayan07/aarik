@@ -60,6 +60,7 @@ public final class PDFWorkspace {
     @ObservationIgnored let organizerModel: PDFPageOrganizerViewModel
     @ObservationIgnored let compareModel: PDFCompareViewModel
     @ObservationIgnored let formFillerModel: PDFFormFillerViewModel
+    @ObservationIgnored let batchOCRModel: BatchVisionOCRViewModel
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [PDFAction: PDFToolModel] = [:]
 
@@ -75,6 +76,7 @@ public final class PDFWorkspace {
         self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.compareModel = PDFCompareViewModel(coordinator: coordinator)
         self.formFillerModel = PDFFormFillerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
+        self.batchOCRModel = BatchVisionOCRViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = PDFOutputSession.shared
         build()
     }
@@ -91,6 +93,7 @@ public final class PDFWorkspace {
         self.organizerModel = PDFPageOrganizerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.compareModel = PDFCompareViewModel(coordinator: coordinator)
         self.formFillerModel = PDFFormFillerViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
+        self.batchOCRModel = BatchVisionOCRViewModel(coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = session
         build()
     }
@@ -129,6 +132,10 @@ public final class PDFWorkspace {
             }
             return
         }
+        if request.action == .batchOCR {
+            batchOCRModel.addInputs(request.urls)
+            return
+        }
         let model = model(for: request.action)
         guard model.canTakeFiles else {
             model.error = "Start over or wait for this PDF to finish, then choose the files again."
@@ -151,6 +158,7 @@ public final class PDFWorkspace {
         organizerModel.cancelAndCleanUp()
         compareModel.cancelAndCleanUp()
         formFillerModel.cancelAndCleanUp()
+        batchOCRModel.cancelAndCleanUp()
         await coordinator.cancelAllAndWait()
         for model in models.values { await model.removeResult() }
     }
@@ -378,7 +386,7 @@ final class PDFToolModel {
                 ? splitEveryNPages >= 1 : !splitRangesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .imagesToPDF, .docToPDF: return true
         case .compare: return documents.count >= 2
-        case .fillForm: return !documents.isEmpty
+        case .fillForm, .batchOCR: return !documents.isEmpty
         }
     }
 
@@ -823,7 +831,7 @@ final class PDFToolModel {
             operation = .sign(signOptions)
         case .redact:
             operation = .redact(redactionOptions)
-        case .split, .imagesToPDF, .pdfToImages, .docToPDF, .compare, .fillForm:
+        case .split, .imagesToPDF, .pdfToImages, .docToPDF, .compare, .fillForm, .batchOCR:
             preconditionFailure("Handled above")
         }
         let inputs = documents.map(\.url)

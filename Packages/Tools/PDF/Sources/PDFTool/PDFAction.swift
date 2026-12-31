@@ -5,7 +5,7 @@ import SwiftUI
 /// on the iPhone.
 public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     case lock, unlock, merge, extract, rotate, compress, ocr, organize
-    case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact, compare, fillForm
+    case split, imagesToPDF, pdfToImages, docToPDF, watermark, pageNumbers, sign, redact, compare, fillForm, batchOCR
 
     public var id: String { rawValue }
 
@@ -29,6 +29,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .redact: "Redact Text"
         case .compare: "Compare PDFs"
         case .fillForm: "Fill Form"
+        case .batchOCR: "Batch Vision OCR"
         }
     }
 
@@ -52,6 +53,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .redact: "eye.slash.fill"
         case .compare: "doc.on.doc.fill"
         case .fillForm: "list.bullet.clipboard.fill"
+        case .batchOCR: "text.viewfinder"
         }
     }
 
@@ -75,6 +77,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .redact: .red
         case .compare: .indigo
         case .fillForm: .teal
+        case .batchOCR: .indigo
         }
     }
 
@@ -98,6 +101,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .redact: "Permanently black out matching text so nothing hidden can be copied"
         case .compare: "Spot text and page changes between two PDFs offline"
         case .fillForm: "Fill interactive PDF form fields and optionally flatten offline"
+        case .batchOCR: "Batch-OCR up to 50 images & PDFs with entity extraction and export"
         }
     }
 
@@ -107,13 +111,16 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
     }
 
     var usesPages: Bool { self == .extract || self == .rotate }
-    public var takesSeveralFiles: Bool { self == .merge || self == .imagesToPDF || self == .compare }
+    public var takesSeveralFiles: Bool {
+        self == .merge || self == .imagesToPDF || self == .compare || self == .batchOCR
+    }
 
     /// "Choose a PDF" or "Choose PDFs".
     var emptyTitle: String {
         switch self {
         case .imagesToPDF: "Choose Images"
         case .docToPDF: "Choose a Document"
+        case .batchOCR: "Choose Images or PDFs"
         case .merge, .compare: "Choose PDFs"
         default: "Choose a PDF"
         }
@@ -139,6 +146,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .redact: "Pick a PDF and list words or patterns to permanently erase."
         case .compare: "Pick two PDFs to compare their pages and text changes side by side."
         case .fillForm: "Pick a PDF with interactive form fields to fill out locally and save a new copy."
+        case .batchOCR: "Pick up to 50 images or PDFs to recognize text, extract entities, and export offline."
         }
     }
 
@@ -163,6 +171,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .redact: "Redact PDF"
         case .compare: "Compare PDFs"
         case .fillForm: "Fill Form"
+        case .batchOCR: "Run Batch OCR"
         }
     }
 
@@ -187,6 +196,7 @@ public enum PDFAction: String, CaseIterable, Identifiable, Sendable {
         case .redact: "Redacted copy verified. Hidden text in redacted areas cannot be recovered."
         case .compare: "Comparison complete. Neither PDF was modified."
         case .fillForm: "Filled copy ready. The original is unchanged."
+        case .batchOCR: "Batch OCR vault ready. The originals are unchanged."
         }
     }
 }
