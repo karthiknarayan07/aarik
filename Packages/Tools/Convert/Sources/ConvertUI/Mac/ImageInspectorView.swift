@@ -16,6 +16,12 @@
         var items: [VideoItem] = []
 
         @State private var showsMoreOptions = false
+        @State private var showsCompareSheet = false
+
+        private var compareSourceURL: URL? {
+            guard let item = singleItem, item.isImage, item.isAvailable else { return nil }
+            return item.fileURL
+        }
 
         private var sourceUTI: String {
             singleItem?.imageSourceUTI ?? items.first?.imageSourceUTI ?? UTType.heic.identifier
@@ -59,6 +65,24 @@
         var body: some View {
             Section("Format & Quality") {
                 QuickImageFormatBar(options: $options, sourceUTI: sourceUTI)
+                if let compareSourceURL {
+                    Button {
+                        showsCompareSheet = true
+                    } label: {
+                        Label("Compare Before & After…", systemImage: "rectangle.split.2x1")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("imageInspector.compareBeforeAfter")
+                    .sheet(isPresented: $showsCompareSheet) {
+                        ImageBeforeAfterCompareView(
+                            sourceURL: compareSourceURL,
+                            sourceUTI: sourceUTI,
+                            options: $options,
+                            onDismiss: { showsCompareSheet = false }
+                        )
+                    }
+                }
             }
 
             Section("Image Resolution") {

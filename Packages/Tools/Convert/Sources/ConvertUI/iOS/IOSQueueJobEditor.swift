@@ -135,7 +135,8 @@
                             options: $imageOptions,
                             estimates: imageResolutionEstimates,
                             sourceUTI: activeItem?.imageSourceUTI ?? "public.heic",
-                            showsLivePhotoOption: activeItem?.badges.contains(.livePhoto) ?? true)
+                            showsLivePhotoOption: activeItem?.badges.contains(.livePhoto) ?? true,
+                            previewImageURL: activeItem?.isAvailable == true ? activeItem?.fileURL : nil)
                     } else if let action = existing.videoAction {
                         Section("Video Action") {
                             Text(action.title)

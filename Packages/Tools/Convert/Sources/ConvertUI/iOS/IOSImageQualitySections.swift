@@ -15,8 +15,10 @@
         var sourceUTI: String = UTType.heic.identifier
         var showsLivePhotoOption: Bool = true
         var sectionTitle = "Resolution"
+        var previewImageURL: URL? = nil
 
         @State private var showsMoreOptions = false
+        @State private var showsCompareSheet = false
 
         private var effectiveFormat: ImageOutputFormat {
             options.format.resolvedFormat(sourceUTI: sourceUTI)
@@ -62,6 +64,24 @@
         var body: some View {
             Section("Format & Quality") {
                 QuickImageFormatBar(options: $options, sourceUTI: sourceUTI, showsQualityDetails: true)
+                if let previewImageURL {
+                    Button {
+                        showsCompareSheet = true
+                    } label: {
+                        Label("Compare Before & After…", systemImage: "rectangle.split.2x1")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("iosImageInspector.compareBeforeAfter")
+                    .sheet(isPresented: $showsCompareSheet) {
+                        ImageBeforeAfterCompareView(
+                            sourceURL: previewImageURL,
+                            sourceUTI: sourceUTI,
+                            options: $options,
+                            onDismiss: { showsCompareSheet = false }
+                        )
+                    }
+                }
             }
 
             Section(sectionTitle) {

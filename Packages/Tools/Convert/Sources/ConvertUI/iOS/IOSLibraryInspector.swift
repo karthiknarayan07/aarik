@@ -195,7 +195,8 @@
                             estimates: estimates,
                             sourceUTI: singleImage?.imageSourceUTI ?? images[0].imageSourceUTI,
                             showsLivePhotoOption: images.contains { $0.badges.contains(.livePhoto) },
-                            sectionTitle: isMixed ? "Image Resolution" : "Resolution")
+                            sectionTitle: isMixed ? "Image Resolution" : "Resolution",
+                            previewImageURL: singleImage?.isAvailable == true ? singleImage?.fileURL : nil)
                     }
 
                     if !videos.isEmpty || model.videoActionOptions.mode != .convert {
