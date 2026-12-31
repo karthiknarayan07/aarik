@@ -13,6 +13,7 @@ public final class CleanerWorkspace {
     @ObservationIgnored private var models: [CleanerAction: CleanerToolModel] = [:]
     public let folderDiffModel: FolderDiffViewModel
     public let organizerModel: SmartFolderOrganizerViewModel
+    public let photosDeepHygieneModel: PhotosDeepHygieneViewModel
 
     public init(
         relaunchGate: RelaunchGate? = nil,
@@ -24,6 +25,7 @@ public final class CleanerWorkspace {
         self.photoStore = photoStore
         self.folderDiffModel = FolderDiffViewModel(relaunchGate: relaunchGate, trasher: trasher)
         self.organizerModel = SmartFolderOrganizerViewModel(relaunchGate: relaunchGate)
+        self.photosDeepHygieneModel = PhotosDeepHygieneViewModel(photoStore: photoStore, relaunchGate: relaunchGate)
         build()
     }
 
@@ -35,7 +37,10 @@ public final class CleanerWorkspace {
     }
 
     public var hasWork: Bool {
-        folderDiffModel.isWorking || organizerModel.isWorking || models.values.contains(where: \.isWorking)
+        folderDiffModel.isWorking
+            || organizerModel.isWorking
+            || photosDeepHygieneModel.isWorking
+            || models.values.contains(where: \.isWorking)
     }
 
     public func receive(urls: [URL], action: CleanerAction = .duplicates) {
@@ -45,6 +50,9 @@ public final class CleanerWorkspace {
         }
         if action == .organizeFolder {
             organizerModel.receiveFolders(urls)
+            return
+        }
+        if action == .photosDeepHygiene {
             return
         }
         model(for: action).addLocations(urls)
@@ -58,6 +66,7 @@ public final class CleanerWorkspace {
     public func cancelAllAndWait() async {
         await folderDiffModel.cancelAndWait()
         await organizerModel.cancelAndWait()
+        await photosDeepHygieneModel.cancelAndWait()
         for model in models.values {
             await model.cancelAndWait()
         }
@@ -175,7 +184,7 @@ final class CleanerToolModel {
             startPhotosAudit()
             return
         }
-        guard action != .folderDiff && action != .organizeFolder else { return }
+        guard action != .folderDiff && action != .organizeFolder && action != .photosDeepHygiene else { return }
         guard !isWorking, !targetURLs.isEmpty else { return }
         error = nil
         lastTrashSummary = nil
@@ -408,7 +417,7 @@ final class CleanerToolModel {
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.map(\.url)
         case .clutter:
             markedClutterAndBreakdownEntries.map(\.url)
-        case .photosAudit, .folderDiff, .organizeFolder:
+        case .photosAudit, .photosDeepHygiene, .folderDiff, .organizeFolder:
             []
         }
     }
@@ -419,7 +428,7 @@ final class CleanerToolModel {
             clusters.flatMap(\.items).filter { markedForTrashIDs.contains($0.id) }.reduce(0) { $0 + $1.fileSize }
         case .clutter:
             markedClutterAndBreakdownEntries.reduce(0) { $0 + $1.byteSize }
-        case .photosAudit, .folderDiff, .organizeFolder:
+        case .photosAudit, .photosDeepHygiene, .folderDiff, .organizeFolder:
             0
         }
     }

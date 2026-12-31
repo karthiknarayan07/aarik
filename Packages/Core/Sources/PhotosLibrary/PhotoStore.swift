@@ -35,6 +35,7 @@ public struct PhotoSubtypes: OptionSet, Sendable, Hashable {
     public static let depthEffect = PhotoSubtypes(rawValue: 1 << 6)
     public static let hdrPhoto = PhotoSubtypes(rawValue: 1 << 7)
     public static let rawPhoto = PhotoSubtypes(rawValue: 1 << 8)
+    public static let screenshot = PhotoSubtypes(rawValue: 1 << 9)
 }
 
 /// One video or image in the Photos library, read from its metadata only (nothing is downloaded).

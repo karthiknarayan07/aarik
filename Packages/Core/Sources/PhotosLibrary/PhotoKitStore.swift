@@ -189,6 +189,7 @@ public final class PhotoKitStore: PhotoStore {
         if subtypes.contains(.photoLive) { result.insert(.livePhoto) }
         if subtypes.contains(.photoDepthEffect) { result.insert(.depthEffect) }
         if subtypes.contains(.photoHDR) { result.insert(.hdrPhoto) }
+        if subtypes.contains(.photoScreenshot) { result.insert(.screenshot) }
         return result
     }
 
