@@ -24,6 +24,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
     case duplicates
     case clutter
     case photosAudit
+    case folderDiff
 
     /// Alias for `.clutter` (Storage Audit) used by launchpad and storage-audit callers.
     public static var storageAudit: CleanerAction { .clutter }
@@ -46,6 +47,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         case .duplicates: "Duplicates & Bursts"
         case .clutter: "Storage Audit"
         case .photosAudit: "Photos Library Audit"
+        case .folderDiff: "Compare Folders"
         }
     }
 
@@ -54,6 +56,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         case .duplicates: "square.on.square.fill"
         case .clutter: "externaldrive.badge.minus"
         case .photosAudit: "photo.stack.fill"
+        case .folderDiff: "folder.badge.questionmark"
         }
     }
 
@@ -62,6 +65,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         case .duplicates: .pink
         case .clutter: .orange
         case .photosAudit: .blue
+        case .folderDiff: .teal
         }
     }
 
@@ -85,6 +89,7 @@ public enum CleanerAction: String, CaseIterable, Identifiable, Sendable {
         case .duplicates: "Find exact copies and visually similar burst shots, keeping the sharpest high-res pick"
         case .clutter: "Visualize folder space by file type, spot biggest subfolders, and clear large clutter"
         case .photosAudit: "Audit 4K videos, Live Photo video bloat, and RAW photos without downloading from iCloud"
+        case .folderDiff: "Spot missing, changed, and identical files across two folders"
         }
     }
 

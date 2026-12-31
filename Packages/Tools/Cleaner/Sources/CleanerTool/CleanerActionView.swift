@@ -7,7 +7,7 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Main workspace view for Duplicates & Bursts, Storage Audit & Clutter, and Photos Audit.
+/// Main workspace view for Duplicates & Bursts, Storage Audit & Clutter, Photos Audit, and Folder Diff.
 public struct CleanerActionView: View {
     private let workspace: CleanerWorkspace
     private let action: CleanerAction
@@ -18,7 +18,12 @@ public struct CleanerActionView: View {
     }
 
     public var body: some View {
-        CleanerActionContent(model: workspace.model(for: action))
+        switch action {
+        case .folderDiff:
+            FolderDiffView(model: workspace.folderDiffModel)
+        case .duplicates, .clutter, .photosAudit:
+            CleanerActionContent(model: workspace.model(for: action))
+        }
     }
 }
 
@@ -122,6 +127,8 @@ private struct CleanerActionContent: View {
                 clutterResultsSection
             case .photosAudit:
                 photosAuditSection
+            case .folderDiff:
+                EmptyView()
             }
         }
         .formStyle(.grouped)

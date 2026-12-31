@@ -93,11 +93,12 @@ private func makePhotoScene(at url: URL, width: Int, height: Int, format: UTType
 }
 
 @Suite struct CleanerToolTests {
-    @Test func catalogIncludesBothActionsWithDistinctIDs() {
+    @Test func catalogIncludesAllActionsWithDistinctIDs() {
         let tool = CleanerTool()
         #expect(tool.id == "cleaner")
-        #expect(CleanerAction.allCases.count == 3)
-        #expect(Set(CleanerAction.allCases.map(\.id)).count == 3)
+        #expect(CleanerAction.allCases.count == 4)
+        #expect(Set(CleanerAction.allCases.map(\.id)).count == 4)
+        #expect(CleanerAction.from(page: "folderDiff") == .folderDiff)
     }
 
     @Test func exactDuplicateFinderGroupsIdenticalCopiesAndIgnoresUniqueFiles() async throws {
