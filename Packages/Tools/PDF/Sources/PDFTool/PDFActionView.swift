@@ -22,6 +22,8 @@ public struct PDFActionView: View {
             PDFFormFillerView(workspace: workspace)
         } else if action == .batchOCR {
             BatchVisionOCRView(workspace: workspace)
+        } else if action == .extractTables {
+            PDFTableExtractorView(workspace: workspace)
         } else {
             PDFActionContent(model: workspace.model(for: action))
         }
@@ -217,7 +219,7 @@ struct PDFActionContent: View {
         case .pageNumbers: pageNumbersForm
         case .sign: signForm
         case .redact: redactForm
-        case .compare, .fillForm, .batchOCR: EmptyView()
+        case .compare, .fillForm, .batchOCR, .extractTables: EmptyView()
         }
     }
 
