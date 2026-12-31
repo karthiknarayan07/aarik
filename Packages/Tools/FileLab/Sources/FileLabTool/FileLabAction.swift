@@ -28,12 +28,14 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case colorPalette = "color-palette"
     case photoCollage = "photo-collage"
     case watermarkFrame = "watermark-frame"
+    case archivePeek = "archive-peek"
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .archive: "Clean Archive & Vault"
+        case .archivePeek: "Archive Peek & Extract"
         case .qrStudio: "QR & Barcode Studio"
         case .checksum: "Checksum & Verify"
         case .devUtils: "Text & Dev Utils"
@@ -50,6 +52,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     public var systemImage: String {
         switch self {
         case .archive: "archivebox.fill"
+        case .archivePeek: "doc.zipper"
         case .qrStudio: "qrcode.viewfinder"
         case .checksum: "checkmark.shield.fill"
         case .devUtils: "chevron.left.forwardslash.chevron.right"
@@ -66,6 +69,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     public var tint: SidebarTint {
         switch self {
         case .archive: .indigo
+        case .archivePeek: .indigo
         case .qrStudio: .teal
         case .checksum: .green
         case .devUtils: .orange
@@ -98,6 +102,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     public var summary: String {
         switch self {
         case .archive: "Create clean .zip archives without .DS_Store clutter or password-encrypted .aar vaults"
+        case .archivePeek: "Inspect .zip contents without extracting and selectively unpack files safely"
         case .qrStudio: "Generate crisp QR codes offline or decode QR and barcodes from images"
         case .checksum: "Compute streaming SHA-256 and SHA-512 checksums and verify against expected hashes"
         case .devUtils: "Offline JSON, Base64, URL, JWT & Timestamp tools"

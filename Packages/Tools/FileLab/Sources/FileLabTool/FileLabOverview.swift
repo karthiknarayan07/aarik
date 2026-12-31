@@ -43,7 +43,7 @@ public struct FileLabOverviewView: View {
                     .photoCollage, .videoStoryboard, .videoCrop,
                 ]
             case .fileUtilities:
-                [.archive, .qrStudio, .checksum]
+                [.archive, .archivePeek, .qrStudio, .checksum]
             case .developerUtilities:
                 [.devUtils]
             }
@@ -57,7 +57,8 @@ public struct FileLabOverviewView: View {
                 "Remove backgrounds, batch resize, add camera EXIF frames & watermarks, extract palettes & icons, "
                     + "compose collages, build video storyboards, or crop & watermark videos offline."
             case .fileUtilities:
-                "Clean archives, QR tools, and streaming SHA-256/512 verification run offline on your device."
+                "Create clean archives, peek inside ZIPs and extract files selectively, generate/scan QR codes, "
+                    + "and verify streaming SHA-256/512 checksums offline."
             case .developerUtilities:
                 "Format JSON, encode Base64 or URLs, inspect JWTs without signature verification, "
                     + "convert timestamps, and generate UUIDs offline."

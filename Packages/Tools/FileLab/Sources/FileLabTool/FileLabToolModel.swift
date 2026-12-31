@@ -18,6 +18,7 @@ public final class FileLabWorkspace {
     public let colorPalette: ColorPaletteAndSlicerModel
     public let photoCollage: PhotoCollageModel
     public let watermarkFrame: BatchImageWatermarkFrameModel
+    public let archiveInspector: ArchiveInspectorModel
 
     public init(relaunchGate: RelaunchGate? = nil, recentOutputs: RecentOutputsStore? = nil) {
         self.relaunchGate = relaunchGate
@@ -29,6 +30,7 @@ public final class FileLabWorkspace {
         self.colorPalette = ColorPaletteAndSlicerModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.photoCollage = PhotoCollageModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.watermarkFrame = BatchImageWatermarkFrameModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
+        self.archiveInspector = ArchiveInspectorModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         Self.sweepStaleWorkDirs()
         build()
     }
@@ -52,6 +54,7 @@ public final class FileLabWorkspace {
             || colorPalette.isWorking
             || photoCollage.isWorking
             || watermarkFrame.isWorking
+            || archiveInspector.isWorking
             || models.values.contains(where: \.isWorking)
     }
 
@@ -92,6 +95,12 @@ public final class FileLabWorkspace {
             watermarkFrame.addFiles(urls)
             return
         }
+        if action == .archivePeek {
+            if let first = urls.first {
+                archiveInspector.loadArchive(from: first)
+            }
+            return
+        }
         model(for: action).addFiles(urls)
     }
 
@@ -109,6 +118,7 @@ public final class FileLabWorkspace {
         await colorPalette.cancelAndWait()
         await photoCollage.cancelAndWait()
         await watermarkFrame.cancelAndWait()
+        await archiveInspector.cancelAndWait()
         for model in models.values {
             await model.cancelAndWait()
         }
@@ -173,7 +183,7 @@ final class FileLabToolModel {
             !isWorking,
             action != .devUtils, action != .imageStudio, action != .batchResize,
             action != .videoStoryboard, action != .videoCrop, action != .colorPalette,
-            action != .photoCollage, action != .watermarkFrame
+            action != .photoCollage, action != .watermarkFrame, action != .archivePeek
         else { return }
         error = nil
         if action == .checksum || action == .qrStudio {
