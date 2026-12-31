@@ -5,6 +5,7 @@ import WidgetKit
 struct WidgetsBundle: WidgetBundle {
     var body: some Widget {
         QueueSummaryWidget()
+        StudioQuickLaunchWidget()
         QueuePauseControl()
         ScanDocumentControl()
         QuickLaunchControl()

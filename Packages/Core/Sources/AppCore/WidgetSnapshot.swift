@@ -32,11 +32,106 @@ public enum AppGroup {
 /// Stable WidgetKit and ControlWidget kind identifiers shared between the iOS app and the Widgets extension.
 public enum WidgetKinds {
     public static let summary = "QueueSummaryWidget"
+    public static let studioQuickLaunchWidget = "StudioQuickLaunchWidget"
     public static let pauseControl = "QueuePauseControl"
     public static let quickLaunchControl = "QuickLaunchControl"
     public static let scanDocumentControl = "ScanDocumentControl"
     public static let imageStudioControl = "ImageStudioControl"
     public static let privacyScrubControl = "PrivacyScrubControl"
+}
+
+/// Studio quick-launch destinations exposed by Home Screen and Lock Screen widgets.
+public enum StudioQuickLaunchTarget: String, CaseIterable, Identifiable, Codable, Sendable {
+    case scanDocument
+    case continuityDrop
+    case photosHygiene
+    case videoCrop
+    case recipes
+    case pdfOCR
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .scanDocument: "Scan"
+        case .continuityDrop: "Nearby"
+        case .photosHygiene: "Photos"
+        case .videoCrop: "Crop"
+        case .recipes: "Recipes"
+        case .pdfOCR: "OCR"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .scanDocument: "doc.viewfinder"
+        case .continuityDrop: "antenna.radiowaves.left.and.right"
+        case .photosHygiene: "camera.metering.spot"
+        case .videoCrop: "crop"
+        case .recipes: "flowchart"
+        case .pdfOCR: "text.viewfinder"
+        }
+    }
+
+    public var toolID: String {
+        switch self {
+        case .scanDocument: "pdf"
+        case .continuityDrop: "continuity"
+        case .photosHygiene: "cleaner"
+        case .videoCrop: "filelab"
+        case .recipes: "recipes"
+        case .pdfOCR: "pdf"
+        }
+    }
+
+    public var page: String? {
+        switch self {
+        case .scanDocument: "scan"
+        case .continuityDrop: nil
+        case .photosHygiene: "photosDeepHygiene"
+        case .videoCrop: "video-crop"
+        case .recipes: nil
+        case .pdfOCR: "batchOCR"
+        }
+    }
+
+    public var route: SharedQuickLaunchRoute {
+        SharedQuickLaunchRoute(toolID: toolID, page: page)
+    }
+
+    public var url: URL {
+        StudioQuickLaunchLink.url(for: self)
+    }
+}
+
+/// Builds and strictly validates deep-link URLs for Studio quick-launch widgets.
+public enum StudioQuickLaunchLink: Sendable {
+    public static let scheme = "studio-launch"
+    public static let host = "open"
+    public static let targetQueryName = "target"
+
+    public static func url(for target: StudioQuickLaunchTarget) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = host
+        components.queryItems = [URLQueryItem(name: targetQueryName, value: target.rawValue)]
+        if let built = components.url {
+            return built
+        }
+        return URL(string: "\(scheme)://\(host)?\(targetQueryName)=\(target.rawValue)")!
+    }
+
+    public static func target(from url: URL) -> StudioQuickLaunchTarget? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            components.scheme == scheme,
+            components.host == host,
+            components.path.isEmpty,
+            let rawTarget = components.queryItems?.first(where: { $0.name == targetQueryName })?.value
+        else {
+            return nil
+        }
+        return StudioQuickLaunchTarget(rawValue: rawTarget)
+    }
 }
 
 /// Destination stored by a Control Center button so the app lands directly in the requested tool.
