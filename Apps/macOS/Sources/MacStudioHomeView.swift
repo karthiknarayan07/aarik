@@ -94,6 +94,7 @@ struct MacStudioHomeView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text("Jump to any tool, action, or workflow…")
                         .font(density == .compact ? .callout : .body)
                         .foregroundStyle(.secondary)
@@ -105,6 +106,7 @@ struct MacStudioHomeView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(.quaternary.opacity(0.75), in: .rect(cornerRadius: 5))
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, density == .compact ? 7 : 9)
@@ -113,6 +115,7 @@ struct MacStudioHomeView: View {
             }
             .buttonStyle(.plain)
             .help("Open Quick Launcher (⌘K)")
+            .accessibilityLabel("Open Quick Launcher")
 
             commandPill(
                 title: "Paste",
@@ -157,6 +160,7 @@ struct MacStudioHomeView: View {
                 shell.openContinuityDrop()
             }
             .help("Open Offline Continuity Drop to send or receive files with nearby devices")
+            .accessibilityLabel(peerCount > 0 ? "Nearby, \(peerCount) available" : "Nearby")
         }
     }
 
@@ -173,6 +177,7 @@ struct MacStudioHomeView: View {
                 Image(systemName: systemImage)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(tint)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.primary)
@@ -211,8 +216,10 @@ struct MacStudioHomeView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 .buttonStyle(.plain)
+                .help("Dismiss dropped files")
                 .accessibilityLabel("Dismiss dropped files")
             }
 
@@ -280,8 +287,10 @@ struct MacStudioHomeView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 .buttonStyle(.plain)
+                .help("Dismiss pasted clipboard item")
                 .accessibilityLabel("Dismiss pasted clipboard item")
             }
 
@@ -403,18 +412,21 @@ struct MacStudioHomeView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(density == .compact ? .small : .regular)
+                .help("Open Media suite")
 
                 Button("Open Queue") {
                     shell.showQueue()
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(density == .compact ? .small : .regular)
+                .help("Open Queue")
             }
         }
         .padding(.horizontal, density.cardPadding)
         .padding(.vertical, density == .compact ? 10 : 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+        .accessibilityElement(children: .contain)
     }
 
     private func pulseMetric(label: String, value: String, tint: Color) -> some View {
@@ -429,6 +441,7 @@ struct MacStudioHomeView: View {
                 .foregroundStyle(tint)
                 .lineLimit(1)
         }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Studio Suites Bento Grid
@@ -440,6 +453,7 @@ struct MacStudioHomeView: View {
                 Text("Studio Suites")
                     .font(.headline)
                     .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("Right-click a suite to pin")
                     .font(.caption)
@@ -465,6 +479,7 @@ struct MacStudioHomeView: View {
                     .contentShape(
                         RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
                     )
+                    .help("Open \(suite.title)")
                     .contextMenu {
                         Button("Open \(suite.title)") {
                             shell.openTool(id: suite.toolID)
@@ -494,6 +509,7 @@ struct MacStudioHomeView: View {
                 Text("Recent Quick Jumps")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Clear") {
                     shell.toolUsage.clearRecents()
@@ -501,6 +517,8 @@ struct MacStudioHomeView: View {
                 .font(.caption)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .help("Clear recent quick jumps")
+                .accessibilityLabel("Clear recent quick jumps")
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -513,6 +531,7 @@ struct MacStudioHomeView: View {
                                 Image(systemName: pill.systemImage)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(pill.tint)
+                                    .accessibilityHidden(true)
                                 Text(pill.title)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.primary)
@@ -523,6 +542,7 @@ struct MacStudioHomeView: View {
                             .studioGlassSurface(cornerRadius: 16, interactive: true)
                         }
                         .buttonStyle(.plain)
+                        .help("Open \(pill.title)")
                     }
                 }
                 .padding(.vertical, 1)
@@ -539,6 +559,7 @@ struct MacStudioHomeView: View {
                 Text("Recent Outputs")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Clear") {
                     shell.recentOutputs.clear()
@@ -546,6 +567,8 @@ struct MacStudioHomeView: View {
                 .font(.caption)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .help("Clear recent outputs")
+                .accessibilityLabel("Clear recent outputs")
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -562,6 +585,10 @@ struct MacStudioHomeView: View {
 
     @ViewBuilder
     private func recentOutputRow(record: RecentOutputRecord, existing: [URL]) -> some View {
+        let accessibilityText =
+            existing.isEmpty
+            ? "\(record.actionTitle), output moved or deleted"
+            : "Reveal \(record.actionTitle) in Finder"
         let chip = Button {
             if !existing.isEmpty {
                 NSWorkspace.shared.activateFileViewerSelecting(existing)
@@ -571,6 +598,7 @@ struct MacStudioHomeView: View {
                 Image(systemName: existing.isEmpty ? "doc.questionmark" : "folder.fill")
                     .font(.caption)
                     .foregroundStyle(existing.isEmpty ? Color.secondary : Color.accentColor)
+                    .accessibilityHidden(true)
                 Text(record.actionTitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
@@ -588,6 +616,7 @@ struct MacStudioHomeView: View {
         .buttonStyle(.plain)
         .disabled(existing.isEmpty)
         .help(existing.isEmpty ? "Output moved or deleted" : "Reveal in Finder or drag to another app")
+        .accessibilityLabel(accessibilityText)
 
         if let firstURL = existing.first {
             chip.draggable(firstURL)

@@ -273,6 +273,8 @@ public struct PhotosDeepHygieneView: View {
     @Bindable private var model: PhotosDeepHygieneViewModel
     private let tint: Color
     @Environment(\.openURL) private var openURL
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isConfirmingDelete = false
 
     public init(model: PhotosDeepHygieneViewModel, tint: Color = .purple) {
@@ -350,6 +352,16 @@ public struct PhotosDeepHygieneView: View {
             Text(
                 "Photos will ask you to confirm moving \(count) \(itemWord) (\(size)) to Recently Deleted, "
                     + "where they remain recoverable for 30 days."
+            )
+        }
+        .onChange(of: model.lastDeletedCount) { _, newCount in
+            guard let newCount, newCount > 0 else { return }
+            let photoWord = newCount == 1 ? "photo" : "photos"
+            StudioHaptics.success()
+            studioToast?.show(
+                "Moved \(newCount) \(photoWord) to Recently Deleted",
+                systemImage: "trash",
+                tint: .orange
             )
         }
     }
@@ -430,7 +442,7 @@ public struct PhotosDeepHygieneView: View {
 
     private func summarySection(_ report: PhotosDeepHygieneReport) -> some View {
         Section("Summary & Categories") {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: density == .compact ? 8 : 12) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ByteCountFormatter.string(fromByteCount: report.totalReclaimableBytes, countStyle: .file))
@@ -462,6 +474,7 @@ public struct PhotosDeepHygieneView: View {
                             tint: tint,
                             isSelected: model.selectedFilter == nil
                         ) {
+                            StudioHaptics.selection()
                             model.selectedFilter = nil
                         }
 
@@ -474,6 +487,7 @@ public struct PhotosDeepHygieneView: View {
                                 tint: kind.tint,
                                 isSelected: model.selectedFilter == kind
                             ) {
+                                StudioHaptics.selection()
                                 model.selectedFilter = (model.selectedFilter == kind) ? nil : kind
                             }
                         }
@@ -481,7 +495,10 @@ public struct PhotosDeepHygieneView: View {
                     .padding(.vertical, 2)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
         }
     }
 
@@ -611,6 +628,7 @@ private struct CategoryFilterPill: View {
                 Image(systemName: systemImage)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isSelected ? Color.white : tint)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(title) (\(count))")
                         .font(.caption.weight(.semibold))
@@ -629,6 +647,7 @@ private struct CategoryFilterPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -640,10 +659,14 @@ private struct FindingRow: View {
     let onAppearThumbnail: () -> Void
 
     var body: some View {
-        Button(action: onToggle) {
+        Button {
+            StudioHaptics.selection()
+            onToggle()
+        } label: {
             HStack(spacing: 10) {
                 Image(systemName: isMarked ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isMarked ? finding.kind.tint : Color.secondary)
+                    .accessibilityHidden(true)
 
                 thumbnailView
                     .frame(width: 44, height: 44)
@@ -680,6 +703,7 @@ private struct FindingRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isMarked ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -693,6 +717,7 @@ private struct FindingRow: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.quaternary.opacity(0.5))
+                .accessibilityHidden(true)
         }
     }
 

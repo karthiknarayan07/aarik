@@ -111,6 +111,30 @@ final class PDFCompareViewModel {
         didCopyMarkdown = false
     }
 
+    func clear(_ side: PDFCompareSide) {
+        guard !isComparing else {
+            errorMessage = "Wait for the current comparison to finish or cancel it before changing PDFs."
+            return
+        }
+        switch side {
+        case .left:
+            leftURL = nil
+            leftThumbnails = [:]
+        case .right:
+            rightURL = nil
+            rightThumbnails = [:]
+        }
+        report = nil
+        errorMessage = nil
+        didCopyMarkdown = false
+    }
+
+    var markdownExportFilename: String {
+        let leftStem = leftURL?.deletingPathExtension().lastPathComponent ?? "original"
+        let rightStem = rightURL?.deletingPathExtension().lastPathComponent ?? "revised"
+        return "\(leftStem)-vs-\(rightStem)-diff.md"
+    }
+
     func compare() {
         guard let left = leftURL, let right = rightURL, !isComparing else { return }
         report = nil
@@ -224,15 +248,50 @@ final class PDFCompareViewModel {
     }
 }
 
+/// Markdown file wrapper for exporting offline PDF comparison reports.
+private struct PDFCompareMarkdownDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [
+        UTType(filenameExtension: "md") ?? .plainText,
+        .plainText,
+    ]
+
+    let text: String
+
+    init(text: String) {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        if let data = configuration.file.regularFileContents,
+            let decoded = String(data: data, encoding: .utf8)
+        {
+            self.text = decoded
+        } else {
+            self.text = ""
+        }
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
 /// Interactive offline PDF comparison screen with dual pick/drop cards, thumbnails, and unified line-level text diff.
 public struct PDFCompareView: View {
     private let model: PDFCompareViewModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var importTarget: PDFCompareSide?
     @State private var isImportingPDF = false
+    @State private var isExportingMarkdown = false
     @State private var isDropTargeted = false
 
     public init(workspace: PDFWorkspace) {
         self.model = workspace.compareModel
+    }
+
+    private var showsHeroEmptyState: Bool {
+        model.leftURL == nil && model.rightURL == nil && model.report == nil && !model.isComparing
     }
 
     private var subtitleText: String {
@@ -249,21 +308,27 @@ public struct PDFCompareView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                headerCards
-                actionControls
-                if let errorMessage = model.errorMessage {
-                    PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
-                }
-                if let report = model.report {
-                    summaryBar(report: report)
-                    comparisonBody(report: report)
-                } else if !model.isComparing {
-                    emptyHintCard
+        Group {
+            if showsHeroEmptyState {
+                emptyState
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                        headerCards
+                        actionControls
+                        if let errorMessage = model.errorMessage {
+                            PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
+                        }
+                        if let report = model.report {
+                            summaryBar(report: report)
+                            comparisonBody(report: report)
+                        } else if !model.isComparing {
+                            emptyHintCard
+                        }
+                    }
+                    .padding(density.cardPadding)
                 }
             }
-            .padding()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(PDFAction.compare.color)
@@ -298,13 +363,68 @@ public struct PDFCompareView: View {
                 model.errorMessage = failure.localizedDescription
             }
         }
+        .fileExporter(
+            isPresented: $isExportingMarkdown,
+            document: PDFCompareMarkdownDocument(text: model.report?.markdownSummary() ?? ""),
+            contentType: UTType(filenameExtension: "md") ?? .plainText,
+            defaultFilename: model.markdownExportFilename
+        ) { result in
+            switch result {
+            case .success:
+                StudioHaptics.selection()
+                studioToast?.show("Exported Markdown diff", systemImage: "checkmark.circle.fill", tint: .green)
+            case .failure(let failure):
+                if (failure as? CocoaError)?.code != .userCancelled {
+                    model.errorMessage = failure.localizedDescription
+                }
+            }
+        }
+    }
+
+    // MARK: Empty State
+
+    private var emptyState: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Compare Two PDFs Side-by-Side",
+                    subtitle:
+                        "Extracts page text locally and highlights added lines, removed lines, "
+                        + "and visual page changes completely offline.",
+                    systemImage: PDFAction.compare.systemImage,
+                    tint: PDFAction.compare.color,
+                    badges: ["Text Diff", "Side-by-Side", "Markdown Export", "Offline"],
+                    primaryButtonTitle: "Choose Original PDF…",
+                    secondaryButtonTitle: "Choose Revised PDF…",
+                    isTargeted: isDropTargeted,
+                    onPrimaryAction: {
+                        importTarget = .left
+                        isImportingPDF = true
+                    },
+                    onSecondaryAction: {
+                        importTarget = .right
+                        isImportingPDF = true
+                    }
+                )
+                .frame(maxWidth: 640)
+
+                if let errorMessage = model.errorMessage {
+                    PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
+                        .frame(maxWidth: 640)
+                }
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: Header Cards & Controls
 
     @ViewBuilder private var headerCards: some View {
         #if os(macOS)
-            HStack(spacing: 12) {
+            HStack(spacing: density.gridSpacing) {
                 PDFCompareDropCard(
                     label: "Original (v1)",
                     badgeColor: .secondary,
@@ -315,6 +435,7 @@ public struct PDFCompareView: View {
                         importTarget = .left
                         isImportingPDF = true
                     },
+                    onClear: { model.clear(.left) },
                     onDropPDF: { model.setLeft($0) }
                 )
                 PDFCompareDropCard(
@@ -327,11 +448,12 @@ public struct PDFCompareView: View {
                         importTarget = .right
                         isImportingPDF = true
                     },
+                    onClear: { model.clear(.right) },
                     onDropPDF: { model.setRight($0) }
                 )
             }
         #else
-            VStack(spacing: 10) {
+            VStack(spacing: density.gridSpacing) {
                 PDFCompareDropCard(
                     label: "Original (v1)",
                     badgeColor: .secondary,
@@ -342,6 +464,7 @@ public struct PDFCompareView: View {
                         importTarget = .left
                         isImportingPDF = true
                     },
+                    onClear: { model.clear(.left) },
                     onDropPDF: { model.setLeft($0) }
                 )
                 PDFCompareDropCard(
@@ -354,6 +477,7 @@ public struct PDFCompareView: View {
                         importTarget = .right
                         isImportingPDF = true
                     },
+                    onClear: { model.clear(.right) },
                     onDropPDF: { model.setRight($0) }
                 )
             }
@@ -380,22 +504,30 @@ public struct PDFCompareView: View {
                     .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
-            .padding(12)
-            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 12))
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
             .accessibilityIdentifier("pdf.compare.progress")
         } else {
             HStack(spacing: 10) {
-                Button("Swap", systemImage: "arrow.left.arrow.right") {
+                Button {
+                    StudioHaptics.selection()
                     model.swapDocuments()
+                } label: {
+                    Label("Swap", systemImage: "arrow.left.arrow.right")
                 }
                 .buttonStyle(.bordered)
                 .disabled(!model.canSwap)
+                .help("Swap Original and Revised PDFs")
+                .accessibilityLabel("Swap Original and Revised PDFs")
                 .accessibilityIdentifier("pdf.compare.swap")
 
                 Spacer()
 
-                Button("Compare", systemImage: "doc.on.doc.fill") {
+                Button {
+                    StudioHaptics.lightImpact()
                     model.compare()
+                } label: {
+                    Label("Compare", systemImage: "doc.on.doc.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -410,7 +542,7 @@ public struct PDFCompareView: View {
 
     private func summaryBar(report: PDFComparisonReport) -> some View {
         @Bindable var bindableModel = model
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: density == .compact ? 8 : 12) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     PDFCompareMetricPill(
@@ -436,25 +568,34 @@ public struct PDFCompareView: View {
                     Toggle("Only Changed Pages", isOn: $bindableModel.onlyChangedPages)
                     Toggle("Show Thumbnails", isOn: $bindableModel.showThumbnails)
                     Spacer()
-                    copyMarkdownButton
+                    reportActionButtons
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle("Only Changed Pages", isOn: $bindableModel.onlyChangedPages)
                     Toggle("Show Thumbnails", isOn: $bindableModel.showThumbnails)
-                    copyMarkdownButton
+                    reportActionButtons
                 }
             }
             .toggleStyle(.switch)
             .controlSize(.small)
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
         .accessibilityIdentifier("pdf.compare.summary")
+    }
+
+    private var reportActionButtons: some View {
+        HStack(spacing: 8) {
+            copyMarkdownButton
+            exportMarkdownButton
+        }
     }
 
     private var copyMarkdownButton: some View {
         Button {
             model.copyMarkdownReport()
+            StudioHaptics.selection()
+            studioToast?.show("Copied Markdown diff", systemImage: "doc.on.clipboard", tint: .green)
         } label: {
             Label(
                 model.didCopyMarkdown ? "Copied Report" : "Copy Markdown Report",
@@ -462,7 +603,20 @@ public struct PDFCompareView: View {
             )
         }
         .buttonStyle(.bordered)
+        .help("Copy the Markdown diff report to the clipboard")
         .accessibilityIdentifier("pdf.compare.copyMarkdown")
+    }
+
+    private var exportMarkdownButton: some View {
+        Button {
+            StudioHaptics.selection()
+            isExportingMarkdown = true
+        } label: {
+            Label("Export Markdown…", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.bordered)
+        .help("Export the Markdown diff report to a file")
+        .accessibilityIdentifier("pdf.compare.exportMarkdown")
     }
 
     // MARK: Comparison Results
@@ -474,6 +628,7 @@ public struct PDFCompareView: View {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.largeTitle)
                     .foregroundStyle(.green)
+                    .accessibilityHidden(true)
                 Text(
                     report.changedPageCount == 0
                         ? "No differences found between these two PDFs."
@@ -486,9 +641,9 @@ public struct PDFCompareView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 36)
-            .background(.quaternary.opacity(0.25), in: .rect(cornerRadius: 12))
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
         } else {
-            LazyVStack(spacing: 14) {
+            LazyVStack(spacing: density.gridSpacing) {
                 ForEach(pages) { pageDiff in
                     PDFPageDiffCard(model: model, pageDiff: pageDiff)
                 }
@@ -503,7 +658,8 @@ public struct PDFCompareView: View {
                 .font(.largeTitle)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(PDFAction.compare.color)
-            Text("Choose or drop two PDFs to compare")
+                .accessibilityHidden(true)
+            Text("Choose or drop a second PDF to compare")
                 .font(.headline)
             Text("Extracts page text locally and highlights added lines, removed lines, and page changes.")
                 .font(.subheadline)
@@ -513,11 +669,11 @@ public struct PDFCompareView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 36)
         .padding(.horizontal)
-        .background(.quaternary.opacity(0.22), in: .rect(cornerRadius: 12))
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     @ViewBuilder private var dropHighlight: some View {
-        if isDropTargeted {
+        if isDropTargeted && !showsHeroEmptyState {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(PDFAction.compare.color, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
                 .background(PDFAction.compare.color.opacity(0.08), in: .rect(cornerRadius: 14))
@@ -536,8 +692,10 @@ private struct PDFCompareDropCard: View {
     let pageCount: Int?
     let isDisabled: Bool
     let onChoose: () -> Void
+    let onClear: () -> Void
     let onDropPDF: (URL) -> Void
 
+    @Environment(\.studioDensity) private var density
     @State private var isCardDropTargeted = false
 
     private var fileDetail: String? {
@@ -547,8 +705,8 @@ private struct PDFCompareDropCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+            HStack(spacing: 8) {
                 Text(label)
                     .font(.caption.bold())
                     .padding(.horizontal, 8)
@@ -556,6 +714,19 @@ private struct PDFCompareDropCard: View {
                     .background(badgeColor.opacity(0.16), in: .capsule)
                     .foregroundStyle(badgeColor == .secondary ? Color.primary : badgeColor)
                 Spacer()
+                if url != nil {
+                    Button {
+                        StudioHaptics.selection()
+                        onClear()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDisabled)
+                    .help("Clear \(label) PDF")
+                    .accessibilityLabel("Clear \(label) PDF")
+                }
                 Button(url == nil ? "Choose…" : "Replace…", action: onChoose)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -585,6 +756,7 @@ private struct PDFCompareDropCard: View {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down.doc")
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text("Drop a PDF here or choose a file")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -593,18 +765,15 @@ private struct PDFCompareDropCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(
-            isCardDropTargeted ? PDFAction.compare.color.opacity(0.12) : Color.secondary.opacity(0.07),
-            in: .rect(cornerRadius: 12)
+        .padding(density.cardPadding)
+        .studioGlassSurface(
+            cornerRadius: density.cardCornerRadius,
+            tint: isCardDropTargeted ? PDFAction.compare.color : nil
         )
         .overlay {
             if isCardDropTargeted {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
                     .strokeBorder(PDFAction.compare.color, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-            } else {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(.quaternary, lineWidth: 1)
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -786,6 +955,7 @@ private struct PDFPageDiffCard: View {
                     VStack(spacing: 4) {
                         Image(systemName: "doc.badge.ellipsis")
                             .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                         Text("No page")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)

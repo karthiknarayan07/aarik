@@ -19,6 +19,14 @@ extension FolderDiffStatus {
     }
 }
 
+/// Toast payload emitted after safe copy or Trash actions finish in `FolderDiffViewModel`.
+struct FolderDiffToast: Equatable, Sendable {
+    let id: UUID
+    let title: String
+    let systemImage: String
+    let isTrash: Bool
+}
+
 /// Observable `@MainActor` state for comparing two folders and executing safe, duplicate-free merge actions.
 @MainActor
 @Observable
@@ -37,6 +45,7 @@ public final class FolderDiffViewModel {
     public private(set) var workingLabel = "Comparing folders…"
     public private(set) var scannedFileCount = 0
     public private(set) var statusMessage: String?
+    private(set) var lastToast: FolderDiffToast?
     public var error: String?
 
     public init(
@@ -152,6 +161,7 @@ public final class FolderDiffViewModel {
         selectedFilter = nil
         scannedFileCount = 0
         statusMessage = nil
+        lastToast = nil
         error = nil
         isWorking = false
     }
@@ -260,11 +270,23 @@ public final class FolderDiffViewModel {
                 if copiedURLs.isEmpty {
                     self.statusMessage =
                         "All Left-only files already exist in Right — nothing was overwritten."
+                    self.lastToast = FolderDiffToast(
+                        id: UUID(),
+                        title: "No missing files to copy",
+                        systemImage: "checkmark.circle.fill",
+                        isTrash: false
+                    )
                 } else {
                     let count = copiedURLs.count
                     let fileWord = count == 1 ? "file" : "files"
                     self.statusMessage =
                         "Copied \(count) missing \(fileWord) to Right without overwriting existing files."
+                    self.lastToast = FolderDiffToast(
+                        id: UUID(),
+                        title: "Copied \(count) missing \(fileWord) to Right",
+                        systemImage: "checkmark.circle.fill",
+                        isTrash: false
+                    )
                 }
                 self.isWorking = false
             } catch is CancellationError {
@@ -307,9 +329,17 @@ public final class FolderDiffViewModel {
                 let summary = try await CleanerTrashService.moveToTrash(urls: targets, trasher: trasher)
                 try Task.checkCancellation()
                 let removedPaths = Set(targets.map { $0.standardizedFileURL.path })
+                let count = removedPaths.count
+                let copyWord = count == 1 ? "copy" : "copies"
                 guard let self else { return }
                 self.report = currentReport.removingTrashedRightCopies(standardizedPaths: removedPaths)
                 self.statusMessage = "\(summary.statusText) Left originals stayed untouched."
+                self.lastToast = FolderDiffToast(
+                    id: UUID(),
+                    title: "Moved \(count) identical \(copyWord) to Trash",
+                    systemImage: "trash",
+                    isTrash: true
+                )
                 self.isWorking = false
             } catch is CancellationError {
                 self?.isWorking = false
@@ -351,10 +381,13 @@ private enum FolderPickSide {
 /// Interactive folder diff and duplicate-free merge preview workspace for macOS and iOS.
 public struct FolderDiffView: View {
     @Bindable private var model: FolderDiffViewModel
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var pickingSide: FolderPickSide?
     @State private var isShowingFolderImporter = false
     @State private var isConfirmingCopy = false
     @State private var isConfirmingTrash = false
+    @State private var isHeroDropTargeted = false
     @State private var isLeftDropTargeted = false
     @State private var isRightDropTargeted = false
     @State private var previewURL: URL?
@@ -366,35 +399,24 @@ public struct FolderDiffView: View {
         self.model = model
     }
 
+    private var showsHeroEmptyState: Bool {
+        model.leftFolderURL == nil && model.rightFolderURL == nil && model.report == nil
+    }
+
     public var body: some View {
-        Form {
-            foldersSection
-            optionsSection
-
-            if let message = model.statusMessage {
-                Section {
-                    Label(message, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                }
-            }
-
-            if let error = model.error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                }
-            }
-
-            if let report = model.report {
-                summaryAndActionsSection(report)
-                resultsSection(report)
+        Group {
+            if showsHeroEmptyState {
+                emptyState
+            } else {
+                diffForm
             }
         }
-        .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(CleanerAction.folderDiff.color)
         .safeAreaBar(edge: .bottom) {
-            bottomBar.padding(.horizontal).padding(.vertical, 12)
+            if !showsHeroEmptyState {
+                bottomBar.padding(.horizontal).padding(.vertical, 12)
+            }
         }
         #if os(iOS)
             .navigationTitle(CleanerAction.folderDiff.title)
@@ -467,6 +489,92 @@ public struct FolderDiffView: View {
         .onChange(of: model.report) {
             showAllEntries = false
         }
+        .onChange(of: model.lastToast) { _, newToast in
+            guard let newToast else { return }
+            StudioHaptics.success()
+            studioToast?.show(
+                newToast.title,
+                systemImage: newToast.systemImage,
+                tint: newToast.isTrash ? .orange : .green
+            )
+        }
+    }
+
+    // MARK: - Empty State
+
+    private var emptyState: some View {
+        VStack {
+            Spacer(minLength: 16)
+            VStack(spacing: density.sectionSpacing) {
+                StudioHeroDropCanvas(
+                    title: "Compare Two Folders Safely",
+                    subtitle:
+                        "Spot missing, modified, and identical files with SHA-256 verification. "
+                        + "Copies never overwrite and cleanup only uses Trash.",
+                    systemImage: CleanerAction.folderDiff.systemImage,
+                    tint: CleanerAction.folderDiff.color,
+                    badges: ["SHA-256", "Non-Overwriting Copy", "Trash Only"],
+                    primaryButtonTitle: "Choose Left Folder…",
+                    secondaryButtonTitle: "Choose Right Folder…",
+                    isTargeted: isHeroDropTargeted,
+                    onPrimaryAction: {
+                        pickingSide = .left
+                        isShowingFolderImporter = true
+                    },
+                    onSecondaryAction: {
+                        pickingSide = .right
+                        isShowingFolderImporter = true
+                    }
+                )
+                .frame(maxWidth: 640)
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard !urls.isEmpty else { return false }
+                    model.receiveFolders(urls)
+                    return true
+                } isTargeted: { targeted in
+                    isHeroDropTargeted = targeted
+                }
+
+                if let error = model.error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(12)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .red)
+                }
+            }
+            .padding(density.cardPadding)
+            Spacer(minLength: 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var diffForm: some View {
+        Form {
+            foldersSection
+            optionsSection
+
+            if let message = model.statusMessage {
+                Section {
+                    Label(message, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
+            }
+
+            if let error = model.error {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if let report = model.report {
+                summaryAndActionsSection(report)
+                resultsSection(report)
+            }
+        }
+        .formStyle(.grouped)
     }
 
     // MARK: - Dual Folder Targets
@@ -546,6 +654,7 @@ public struct FolderDiffView: View {
                 Image(systemName: url == nil ? "folder.badge.plus" : "folder.fill")
                     .font(.title3)
                     .foregroundStyle(tint)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.headline)
@@ -743,11 +852,15 @@ public struct FolderDiffView: View {
         isSelected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        Button {
+            StudioHaptics.selection()
+            action()
+        } label: {
             HStack(spacing: 5) {
                 if let symbol {
                     Image(systemName: symbol)
                         .font(.caption2)
+                        .accessibilityHidden(true)
                 }
                 Text("\(title) (\(count))")
                     .font(.caption.weight(isSelected ? .semibold : .medium).monospacedDigit())
@@ -762,6 +875,7 @@ public struct FolderDiffView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Results List
@@ -813,6 +927,7 @@ public struct FolderDiffView: View {
             Image(systemName: entry.status.systemImage)
                 .foregroundStyle(entry.status.tintColor)
                 .frame(width: 20)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.relativePath)
@@ -924,25 +1039,34 @@ public struct FolderDiffView: View {
                 Button("Cancel", role: .cancel) { model.cancelWork() }
                     .keyboardShortcut(.cancelAction)
             } else {
-                Button("Compare Folders") { model.compareFolders() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.canCompare)
+                Button("Compare Folders") {
+                    StudioHaptics.lightImpact()
+                    model.compareFolders()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.canCompare)
 
                 Button {
+                    StudioHaptics.selection()
                     model.swapFolders()
                 } label: {
                     Label("Swap", systemImage: "arrow.left.arrow.right")
                 }
                 .buttonStyle(.bordered)
                 .disabled(!model.canSwap)
+                .help("Swap Left and Right folders")
+                .accessibilityLabel("Swap Left and Right folders")
 
                 Spacer()
 
                 if model.leftFolderURL != nil || model.rightFolderURL != nil {
                     Button("Clear", role: .destructive) {
+                        StudioHaptics.selection()
                         model.clearAll()
                     }
                     .buttonStyle(.borderless)
+                    .help("Clear selected folders and comparison results")
+                    .accessibilityLabel("Clear selected folders")
                 }
             }
         }

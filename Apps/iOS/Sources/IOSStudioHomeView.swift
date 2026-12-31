@@ -91,6 +91,7 @@ struct IOSStudioHomeView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.body)
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss smart paste")
@@ -174,6 +175,9 @@ struct IOSStudioHomeView: View {
                     StudioHaptics.selection()
                     shell.openContinuityDrop()
                 }
+                .accessibilityLabel(
+                    peerCount > 0 ? "Continuity Drop, \(peerCount) nearby" : "Continuity Drop"
+                )
                 .accessibilityIdentifier("home.quickContinuity")
 
                 quickActionPill(
@@ -365,6 +369,7 @@ struct IOSStudioHomeView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("\(orderedScenes.count)")
                     .font(.caption2.monospacedDigit().weight(.semibold))
@@ -372,6 +377,7 @@ struct IOSStudioHomeView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(.quaternary.opacity(0.65), in: Capsule())
+                    .accessibilityLabel("\(orderedScenes.count) suites")
             }
             .padding(.horizontal, 2)
 
@@ -426,6 +432,7 @@ struct IOSStudioHomeView: View {
         }
         .accessibilityIdentifier("home.tool.\(scene.id)")
         .accessibilityLabel(scene.tool.title)
+        .accessibilityHint(IOSTint.subtitle(for: scene.id))
     }
 
     // MARK: - Recent Outputs Horizontal Strip
@@ -438,6 +445,7 @@ struct IOSStudioHomeView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Clear") {
                     StudioHaptics.selection()
@@ -445,6 +453,7 @@ struct IOSStudioHomeView: View {
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .accessibilityLabel("Clear recent outputs")
             }
             .padding(.horizontal, 2)
 
@@ -507,6 +516,7 @@ struct IOSStudioHomeView: View {
                 ShareLink(items: existing) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.subheadline.weight(.semibold))
+                        .accessibilityHidden(true)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -524,5 +534,6 @@ struct IOSStudioHomeView: View {
             cornerRadius: density.cardCornerRadius,
             tint: existing.isEmpty ? nil : tint
         )
+        .accessibilityElement(children: .contain)
     }
 }
