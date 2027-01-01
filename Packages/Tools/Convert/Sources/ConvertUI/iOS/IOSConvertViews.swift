@@ -73,6 +73,14 @@
 
         var body: some View {
             List {
+                if model.isPreparingToQueue || !model.queuedJobs.isEmpty {
+                    Section {
+                        IOSActiveQueueBanner(model: model, showsOuterPadding: false)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                }
                 Section("Library") {
                     IOSPageRow(page: .photos, model: model)
                     IOSPageRow(page: .files, model: model)
@@ -242,9 +250,12 @@
             NavigationLink(
                 value: ToolRoute(toolID: model.tool.id, page: IOSVideoRoute.page(id: item.id, isPhoto: isPhoto))
             ) {
-                HStack {
+                HStack(spacing: 8) {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
                     Spacer()
+                    if let status = model.jobStatus(for: item) {
+                        IOSItemJobStatusBadge(status: status, compact: true)
+                    }
                     Text(ByteFormat.string(item.byteSize))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -256,7 +267,6 @@
                     Button("Queue", systemImage: "plus.circle") {
                         StudioHaptics.lightImpact()
                         model.addPhotosToQueue(clicked: item)
-                        toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
                     }
                     .tint(.green)
                 } else if item.isAvailable, let fileURL = item.fileURL {
@@ -267,7 +277,6 @@
                     Button("Queue", systemImage: "plus.circle") {
                         StudioHaptics.lightImpact()
                         model.addToQueue(clicked: item)
-                        toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
                     }
                     .tint(.green)
                     .disabled(!model.canAddToQueue(clicked: item))

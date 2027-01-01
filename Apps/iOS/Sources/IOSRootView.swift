@@ -101,8 +101,7 @@ struct IOSRootView: View {
         .modifier(
             IOSJobAccessoryModifier(
                 model: shell.convert,
-                isHidden: (tab == .browse && toolsPath.last?.page == IOSPage.queue.rawValue)
-                    || shell.convert.isSelecting
+                isHidden: isViewingQueue || shell.convert.isSelecting
             ) {
                 open(ToolRoute(toolID: shell.convert.tool.id, page: IOSPage.queue.rawValue))
             }
@@ -204,21 +203,24 @@ struct IOSRootView: View {
             }
             .preferredColorScheme(shell.appearance.preferredColorScheme)
         }
-        .overlay(alignment: .top) {
-            StudioActivityDrawerPill(
-                model: shell.globalActivity,
-                fallbackEntry: shell.services.activityLog.activeBannerEntry,
-                onTogglePause: { shell.services.toggleQueuePaused() },
-                onOpenQueue: {
-                    open(ToolRoute(toolID: shell.convert.tool.id, page: IOSPage.queue.rawValue))
-                },
-                onOpenDiagnostics: { shell.openDiagnostics() }
-            )
-            .padding(.top, 8)
-            .padding(.horizontal, 16)
+        .overlay(alignment: .bottom) {
+            if hasOnboarded && shouldShowActivityPill {
+                StudioActivityDrawerPill(
+                    model: shell.globalActivity,
+                    fallbackEntry: shell.services.activityLog.activeBannerEntry,
+                    onTogglePause: { shell.services.toggleQueuePaused() },
+                    onOpenQueue: {
+                        open(ToolRoute(toolID: shell.convert.tool.id, page: IOSPage.queue.rawValue))
+                    },
+                    onOpenDiagnostics: { shell.openDiagnostics() }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, activityPillBottomPadding)
+            }
         }
         .overlay(alignment: .top) {
             StudioToastOverlay(center: shell.toast)
+                .padding(.top, 4)
                 .allowsHitTesting(shell.toast.currentToast?.actionLabel != nil)
         }
         .environment(\.studioToast, shell.toast)
@@ -226,11 +228,14 @@ struct IOSRootView: View {
         .task {
             restore()
             routePending()
+            shell.syncWorkspaceActivity()
         }
         .onOpenURL { url in
             shell.handleQuickLaunchURL(url)
         }
         .onChange(of: shell.handoff) { routePending() }
+        .onChange(of: shell.routeRevision) { routePending() }
+        .onChange(of: shell.workspaceActivitySnapshot) { shell.syncWorkspaceActivity() }
         .onChange(of: hasOnboarded) { routePending() }
         .onChange(of: tab) { storedTab = tab.rawValue }
         .onChange(of: shell.convert.assistant.isAvailable) {
@@ -245,6 +250,30 @@ struct IOSRootView: View {
         }
     }
 
+    private var isViewingQueue: Bool {
+        tab == .browse && toolsPath.last?.page == IOSPage.queue.rawValue
+    }
+
+    private var isJobAccessoryVisible: Bool {
+        shell.convert.activity.queue > 0 && !isViewingQueue && !shell.convert.isSelecting
+    }
+
+    private var hasNonQueueActivity: Bool {
+        shell.globalActivity.activeTasks.contains { $0.source != StudioGlobalActivityModel.queueSource }
+            || shell.services.activityLog.activeBannerEntry != nil
+    }
+
+    private var shouldShowActivityPill: Bool {
+        if shell.globalActivity.isDrawerPresented || hasNonQueueActivity { return true }
+        // While media queue items are pending, IOSJobAccessory (or Queue itself) surfaces live queue progress.
+        if shell.convert.activity.queue > 0 { return false }
+        return shell.globalActivity.shouldShowPill
+    }
+
+    private var activityPillBottomPadding: CGFloat {
+        isJobAccessoryVisible ? 120 : 68
+    }
+
     private var outputChainAction: StudioOutputChainAction {
         let shell = self.shell
         return StudioOutputChainAction { [weak shell] urls, target in
@@ -255,8 +284,13 @@ struct IOSRootView: View {
     /// Shows a tool's home or page in the Tools tab, whichever tab asked.
     private func open(_ route: ToolRoute) {
         let home = ToolRoute(toolID: route.toolID)
-        toolsPath = route.page == nil ? [home] : [home, route]
-        tab = .browse
+        let targetPath = route.page == nil ? [home] : [home, route]
+        if toolsPath != targetPath {
+            toolsPath = targetPath
+        }
+        if tab != .browse {
+            tab = .browse
+        }
         shell.toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
     }
 

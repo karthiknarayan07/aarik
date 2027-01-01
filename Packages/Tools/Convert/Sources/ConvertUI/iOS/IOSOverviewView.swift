@@ -66,6 +66,14 @@
                         }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
+                        if model.isPreparingToQueue || !model.queuedJobs.isEmpty {
+                            Section {
+                                IOSActiveQueueBanner(model: model, showsOuterPadding: false)
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                        }
                         IOSContinueSection(model: model)
                         IOSReadySection(model: model)
                         IOSRecentSection(model: model)
@@ -259,7 +267,6 @@
 
     private struct IOSSmartPicksSection: View {
         @Environment(\.openToolRoute) private var openRoute
-        @Environment(\.studioToast) private var toast
         let model: ConvertModel
 
         private var store: SmartPicksStore { model.assistant.smartPicks }
@@ -291,11 +298,6 @@
                                             Button("Add These to the Queue…") {
                                                 StudioHaptics.lightImpact()
                                                 model.addToQueue(pick.bucket)
-                                                toast?.show(
-                                                    "Added \(pick.title) to Queue",
-                                                    systemImage: "plus.circle.fill",
-                                                    tint: .blue
-                                                )
                                             }
                                             .buttonStyle(.borderedProminent)
                                             .disabled(!model.canAddToQueue(pick.bucket))
@@ -310,11 +312,6 @@
                                             Button("Add These to the Queue…") {
                                                 StudioHaptics.lightImpact()
                                                 model.addToQueue(pick.bucket)
-                                                toast?.show(
-                                                    "Added \(pick.title) to Queue",
-                                                    systemImage: "plus.circle.fill",
-                                                    tint: .blue
-                                                )
                                             }
                                             .buttonStyle(.borderedProminent)
                                             .disabled(!model.canAddToQueue(pick.bucket))

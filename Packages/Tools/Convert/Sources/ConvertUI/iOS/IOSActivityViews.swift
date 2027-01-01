@@ -15,6 +15,7 @@
         let model: ConvertModel
         @Environment(\.studioDensity) private var density
         @Environment(\.studioToast) private var toast
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
         @State private var isConfirmingCancelAll = false
         @State private var editingJob: Job?
 
@@ -28,6 +29,13 @@
                     queueEmptyState
                 } else {
                     List {
+                        Section {
+                            queueStatusHeaderCard(jobs: jobs, waitsForStart: waitsForStart)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+
                         if model.services.wasPausedForBackgroundExpiration {
                             Section {
                                 Label(
@@ -155,6 +163,108 @@
     }
 
     extension IOSQueueView {
+        fileprivate func queueStatusHeaderCard(jobs: [Job], waitsForStart: Bool) -> some View {
+            let runningProgress = model.activeRunningProgress
+            let completedCount = model.activity.completed
+            let totalCount = jobs.count + completedCount
+            let overallProgress: Double =
+                totalCount > 0
+                ? min(1, max(0, (Double(completedCount) + (runningProgress ?? 0)) / Double(totalCount)))
+                : 0
+            let isPaused = model.queuePause.isPaused && !waitsForStart
+            let cardTint: Color =
+                if isPaused {
+                    .orange
+                } else if runningProgress != nil {
+                    .accentColor
+                } else {
+                    .blue
+                }
+            let summaryText =
+                model.activeQueueSummaryText
+                ?? (jobs.count == 1 ? "1 item in Queue" : "\(jobs.count) items in Queue")
+            let estimatedSaving = model.queuedSavingEstimate
+
+            return VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+                HStack(spacing: 8) {
+                    if let runningProgress {
+                        ProgressView(value: runningProgress)
+                            .progressViewStyle(.circular)
+                            .controlSize(.small)
+                            .tint(.accentColor)
+                            .accessibilityHidden(true)
+                    } else if isPaused {
+                        Image(systemName: "pause.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                    } else if waitsForStart {
+                        Image(systemName: "clock.fill")
+                            .font(.callout)
+                            .foregroundStyle(.blue)
+                            .accessibilityHidden(true)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                    }
+
+                    Text(summaryText)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Spacer(minLength: 6)
+
+                    if completedCount > 0 {
+                        Text("\(completedCount) completed")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Color.green.opacity(reduceTransparency ? 0.24 : 0.14),
+                                in: Capsule()
+                            )
+                    }
+                }
+
+                if runningProgress != nil || completedCount > 0 {
+                    ProgressView(value: overallProgress)
+                        .progressViewStyle(.linear)
+                        .tint(isPaused ? .orange : .accentColor)
+                        .accessibilityLabel("Overall queue progress")
+                }
+
+                if estimatedSaving > 0 || model.activity.savedBytes > 0 {
+                    HStack(spacing: 6) {
+                        if estimatedSaving > 0 {
+                            Text("Est. ~\(ByteFormat.string(estimatedSaving)) to save")
+                        }
+                        if estimatedSaving > 0 && model.activity.savedBytes > 0 {
+                            Text("·")
+                        }
+                        if model.activity.savedBytes > 0 {
+                            Text("Saved \(ByteFormat.string(model.activity.savedBytes))")
+                                .foregroundStyle(.green)
+                        }
+                    }
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+            }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: cardTint)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("queue.summaryCard")
+        }
+
         @ViewBuilder
         fileprivate func leadingSwipeActions(for job: Job) -> some View {
             if job.source.isFileURL {

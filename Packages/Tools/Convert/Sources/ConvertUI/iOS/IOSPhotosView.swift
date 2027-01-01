@@ -142,7 +142,6 @@
 
     private struct IOSPhotosGridView: View {
         @Bindable var model: ConvertModel
-        @Environment(\.studioToast) private var toast
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var opened: UUID?
         @State private var isSelecting = false
@@ -171,13 +170,29 @@
             .toolbar { IOSGridToolbar(browser: browser, shareURLs: nil, isSelecting: $isSelecting) }
             .sensoryFeedback(.selection, trigger: browser.selection)
             .safeAreaInset(edge: .bottom) {
-                IOSSelectionBar(
-                    model: model, count: model.selectedPhotoItems.count, isSelecting: $isSelecting,
-                    clear: { browser.selection = [] })
+                VStack(spacing: 8) {
+                    if (model.isPreparingToQueue || !model.queuedJobs.isEmpty)
+                        && (!isSelecting || model.selectedPhotoItems.isEmpty)
+                    {
+                        IOSActiveQueueBanner(model: model)
+                    }
+                    IOSSelectionBar(
+                        model: model, count: model.selectedPhotoItems.count, isSelecting: $isSelecting,
+                        clear: { browser.selection = [] })
+                }
             }
             .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: isSelecting)
+            .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: model.isPreparingToQueue)
+            .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: model.queuedJobs.isEmpty)
             .onChange(of: isSelecting) { _, newValue in
-                model.isSelecting = newValue
+                if model.isSelecting != newValue {
+                    model.isSelecting = newValue
+                }
+            }
+            .onChange(of: model.isSelecting) { _, active in
+                if !active && isSelecting {
+                    isSelecting = false
+                }
             }
             .onChange(of: opened) { _, newValue in
                 if newValue == nil, !isSelecting { browser.selection = [] }
@@ -232,28 +247,33 @@
                         }
                     }
                 } tile: { item, state in
-                    LibraryTile(item: item, state: state, thumbnails: model.thumbnailSource)
-                        .equatable()
-                        .matchedTransitionSource(id: item.id, in: zoom)
-                        .contextMenu {
-                            Button("Add to Queue", systemImage: "plus") {
-                                StudioHaptics.lightImpact()
-                                model.addPhotosToQueue(clicked: item)
-                                toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
-                            }
-                            Divider()
-                            Button("Show in Photos", systemImage: "photo.on.rectangle") {
-                                StudioHaptics.selection()
-                                model.showInPhotos(item)
-                            }
-                            Button("Quick Look", systemImage: "eye") {
-                                StudioHaptics.selection()
-                                model.quickLookPhotoPoster(of: item)
-                            }
-                        } preview: {
-                            LibraryTile(item: item, state: MediaTileState(), thumbnails: model.thumbnailSource)
-                                .frame(width: 280, height: 190)
+                    LibraryTile(
+                        item: item, state: state, thumbnails: model.thumbnailSource,
+                        jobStatus: model.jobStatus(for: item)
+                    )
+                    .equatable()
+                    .matchedTransitionSource(id: item.id, in: zoom)
+                    .contextMenu {
+                        Button("Add to Queue", systemImage: "plus") {
+                            StudioHaptics.lightImpact()
+                            model.addPhotosToQueue(clicked: item)
                         }
+                        Divider()
+                        Button("Show in Photos", systemImage: "photo.on.rectangle") {
+                            StudioHaptics.selection()
+                            model.showInPhotos(item)
+                        }
+                        Button("Quick Look", systemImage: "eye") {
+                            StudioHaptics.selection()
+                            model.quickLookPhotoPoster(of: item)
+                        }
+                    } preview: {
+                        LibraryTile(
+                            item: item, state: MediaTileState(), thumbnails: model.thumbnailSource,
+                            jobStatus: model.jobStatus(for: item)
+                        )
+                        .frame(width: 280, height: 190)
+                    }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Videos in Photos")

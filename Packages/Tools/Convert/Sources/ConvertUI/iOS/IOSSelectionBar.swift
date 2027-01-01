@@ -40,7 +40,7 @@
                         }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
-                        .disabled(!model.canAddSelectionToQueue)
+                        .disabled(!model.canAddSelectionToQueue || model.isPreparingToQueue)
                         .accessibilityIdentifier("selectionNext")
                     }
                     .padding(density.cardPadding)
@@ -49,6 +49,12 @@
                     .padding(.horizontal)
                     .padding(.bottom, 4)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .onChange(of: model.isSelecting) { _, active in
+                if !active && isSelecting {
+                    clear()
+                    isSelecting = false
                 }
             }
             .sheet(isPresented: $isShowingOptions) {

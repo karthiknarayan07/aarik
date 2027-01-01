@@ -70,13 +70,29 @@
             .quickLookPreview($model.quickLookURL, in: model.quickLookURLs)
             .sensoryFeedback(.selection, trigger: browser.selection)
             .safeAreaInset(edge: .bottom) {
-                IOSSelectionBar(
-                    model: model, count: model.selectedItems.count, isSelecting: $isSelecting,
-                    clear: { browser.selection = [] })
+                VStack(spacing: 8) {
+                    if (model.isPreparingToQueue || !model.queuedJobs.isEmpty)
+                        && (!isSelecting || model.selectedItems.isEmpty)
+                    {
+                        IOSActiveQueueBanner(model: model)
+                    }
+                    IOSSelectionBar(
+                        model: model, count: model.selectedItems.count, isSelecting: $isSelecting,
+                        clear: { browser.selection = [] })
+                }
             }
             .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: isSelecting)
+            .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: model.isPreparingToQueue)
+            .animation(Motion.animation(.smooth, reduceMotion: reduceMotion), value: model.queuedJobs.isEmpty)
             .onChange(of: isSelecting) { _, newValue in
-                model.isSelecting = newValue
+                if model.isSelecting != newValue {
+                    model.isSelecting = newValue
+                }
+            }
+            .onChange(of: model.isSelecting) { _, active in
+                if !active && isSelecting {
+                    isSelecting = false
+                }
             }
             .onChange(of: opened) { _, newValue in
                 if newValue == nil, !isSelecting { browser.selection = [] }
@@ -133,14 +149,18 @@
                 LibraryTile(
                     item: item, state: state, thumbnails: model.thumbnailSource,
                     presetOverride: model.presetOverrides.shownOverride(
-                        for: item.id, default: model.preset)?.displayName
+                        for: item.id, default: model.preset)?.displayName,
+                    jobStatus: model.jobStatus(for: item)
                 ).equatable()
                     .matchedTransitionSource(id: item.id, in: zoom)
                     .contextMenu {
                         IOSTileMenu(model: model, item: item)
                     } preview: {
-                        LibraryTile(item: item, state: MediaTileState(), thumbnails: model.thumbnailSource)
-                            .frame(width: 280, height: 190)
+                        LibraryTile(
+                            item: item, state: MediaTileState(), thumbnails: model.thumbnailSource,
+                            jobStatus: model.jobStatus(for: item)
+                        )
+                        .frame(width: 280, height: 190)
                     }
             }
         }
@@ -172,7 +192,6 @@
                                         Button("Queue", systemImage: "plus.circle") {
                                             StudioHaptics.lightImpact()
                                             model.addToQueue(clicked: item)
-                                            toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
                                         }
                                         .tint(.green)
                                         .disabled(!model.canAddToQueue(clicked: item))
@@ -243,6 +262,9 @@
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
+                    if let status = model.jobStatus(for: item) {
+                        IOSItemJobStatusBadge(status: status, compact: true)
+                    }
                     if !isSelecting {
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
@@ -400,7 +422,6 @@
             Button("Add to Queue", systemImage: "plus") {
                 StudioHaptics.lightImpact()
                 model.addToQueue(clicked: item)
-                toast?.show("Added to Queue", systemImage: "plus.circle.fill", tint: .blue)
             }
             .disabled(!model.canAddToQueue(clicked: item))
             Divider()

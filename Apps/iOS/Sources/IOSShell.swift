@@ -106,6 +106,8 @@ final class IOSShell {
     /// Where a hand-off should land (the Queue); the root view consumes it once it is showing the tabs, so a
     /// cold launch or the onboarding never loses or interrupts it.
     var handoff = HandoffGate()
+    /// Monotonic counter incremented whenever a programmatic route is staged, ensuring repeated routes still fire.
+    var routeRevision = 0
     private let backgroundRun: BackgroundRunCoordinator
     private let liveActivity: LiveActivityController
     /// Writes the widget snapshot and pause flag to the App Group when they change, and applies the control's toggle.
@@ -118,6 +120,7 @@ final class IOSShell {
     @ObservationIgnored private var jobFinishedDates: [UUID: Date] = [:]
     @ObservationIgnored private var hasSeededGlobalActivity = false
     @ObservationIgnored private var isSyncingWelcomePreset = false
+    @ObservationIgnored private var activeWorkspaceTaskIDs: Set<String> = []
 
     /// Scenes currently enabled by `toolAvailability`, preserving registration order.
     var visibleScenes: [AnyIOSToolScene] {
@@ -218,6 +221,12 @@ final class IOSShell {
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 UIApplication.shared.open(url)
             }
+        }
+        host.openQueue = { [weak self] in
+            self?.openQueue()
+        }
+        host.onEnqueued = { [weak self] feedback in
+            self?.handleEnqueueFeedback(feedback)
         }
         convert.host = host
     }
@@ -689,9 +698,41 @@ final class IOSShell {
         stageRoute(route(for: preset))
     }
 
+    /// Navigates straight to the Queue page in the Tools tab.
+    func openQueue() {
+        stageRoute(ToolRoute(toolID: convert.tool.id, page: IOSPage.queue.rawValue))
+    }
+
+    /// Shows an authoritative toast after an enqueue attempt completes, offering 1-tap Queue navigation when waiting.
+    private func handleEnqueueFeedback(_ feedback: ConvertEnqueueFeedback) {
+        let systemImage: String
+        let tint: Color
+        if feedback.addedCount > 0 {
+            systemImage = feedback.startedImmediately ? "bolt.circle.fill" : "plus.circle.fill"
+            tint = feedback.startedImmediately ? .green : .blue
+        } else if feedback.alreadyQueued > 0 {
+            systemImage = "clock.fill"
+            tint = .orange
+        } else {
+            systemImage = "exclamationmark.circle.fill"
+            tint = .orange
+        }
+
+        let showsAction = feedback.showsViewQueueAction && !feedback.startedImmediately
+        toast.show(
+            feedback.toastTitle,
+            systemImage: systemImage,
+            tint: tint,
+            duration: .seconds(3.5),
+            actionLabel: showsAction ? "View Queue" : nil,
+            onAction: showsAction ? { [weak self] in self?.openQueue() } : nil
+        )
+    }
+
     private func stageRoute(_ route: ToolRoute) {
         guard scenes.contains(where: { $0.id == route.toolID }) else { return }
         handoff.stage(route)
+        routeRevision &+= 1
         toolUsage.recordLaunch(toolID: route.toolID, page: route.page)
     }
 
@@ -886,6 +927,133 @@ final class IOSShell {
         }
 
         globalActivity.syncQueueTasks(mapped, isPaused: services.isQueuePaused)
+    }
+
+    /// Snapshot of active non-queue studio work across tool workspaces and Continuity Drop.
+    struct WorkspaceActivitySnapshot: Equatable {
+        let pdfWorking: Bool
+        let audioWorking: Bool
+        let fileLabWorking: Bool
+        let cleanerWorking: Bool
+        let metadataWorking: Bool
+        let continuityActiveCount: Int
+        let continuityProgressPercent: Int?
+    }
+
+    /// Observable snapshot read by `IOSRootView` to push non-queue tool progress into `globalActivity`.
+    var workspaceActivitySnapshot: WorkspaceActivitySnapshot {
+        let activeTransfers = continuityDrop.transfers.filter { !$0.isFinished }
+        let transferFractions = activeTransfers.compactMap { transfer -> Double? in
+            if case .transferring(let fraction) = transfer.status {
+                return fraction
+            }
+            return nil
+        }
+        let averagePercent: Int? =
+            if transferFractions.isEmpty {
+                nil
+            } else {
+                let average = transferFractions.reduce(0, +) / Double(transferFractions.count)
+                Int((average * 100).rounded())
+            }
+        return WorkspaceActivitySnapshot(
+            pdfWorking: pdfWorkspace.hasWork,
+            audioWorking: audioWorkspace.hasWork,
+            fileLabWorking: fileLabWorkspace.hasWork,
+            cleanerWorking: cleanerWorkspace.hasWork,
+            metadataWorking: metadataWorkspace.hasWork,
+            continuityActiveCount: activeTransfers.count,
+            continuityProgressPercent: averagePercent
+        )
+    }
+
+    /// Mirrors live work from PDF, Audio, File Lab, Clean & Dedupe, Privacy & Files, and Continuity Drop into
+    /// `globalActivity` so the floating Activity Pill surfaces every active offline operation.
+    func syncWorkspaceActivity() {
+        let snapshot = workspaceActivitySnapshot
+        syncWorkspaceTask(
+            id: "workspace.pdf",
+            source: "Documents",
+            title: "Processing PDF",
+            detail: "Working offline",
+            isActive: snapshot.pdfWorking
+        )
+        syncWorkspaceTask(
+            id: "workspace.audio",
+            source: "Audio",
+            title: "Processing Audio",
+            detail: "Working offline",
+            isActive: snapshot.audioWorking
+        )
+        syncWorkspaceTask(
+            id: "workspace.filelab",
+            source: "File Lab",
+            title: "Processing Files",
+            detail: "Working offline",
+            isActive: snapshot.fileLabWorking
+        )
+        syncWorkspaceTask(
+            id: "workspace.cleaner",
+            source: "Clean & Dedupe",
+            title: "Scanning Storage",
+            detail: "Working offline",
+            isActive: snapshot.cleanerWorking
+        )
+        syncWorkspaceTask(
+            id: "workspace.metadata",
+            source: "Privacy & Files",
+            title: "Updating Metadata",
+            detail: "Working offline",
+            isActive: snapshot.metadataWorking
+        )
+        let transferDetail =
+            snapshot.continuityActiveCount == 1
+            ? "1 nearby transfer"
+            : "\(snapshot.continuityActiveCount) nearby transfers"
+        let transferProgress = snapshot.continuityProgressPercent.map { Double($0) / 100.0 }
+        syncWorkspaceTask(
+            id: "workspace.continuity",
+            source: "Continuity Drop",
+            title: "Transferring Files",
+            detail: transferDetail,
+            progress: transferProgress,
+            isActive: snapshot.continuityActiveCount > 0
+        )
+    }
+
+    private func syncWorkspaceTask(
+        id: String,
+        source: String,
+        title: String,
+        detail: String,
+        progress: Double? = nil,
+        isActive: Bool
+    ) {
+        if isActive {
+            activeWorkspaceTaskIDs.insert(id)
+            globalActivity.upsertTask(
+                StudioGlobalTask(
+                    id: id,
+                    source: source,
+                    title: title,
+                    detail: detail,
+                    progress: progress,
+                    state: .running
+                )
+            )
+        } else if activeWorkspaceTaskIDs.remove(id) != nil {
+            globalActivity.upsertTask(
+                StudioGlobalTask(
+                    id: id,
+                    source: source,
+                    title: title,
+                    detail: "Completed",
+                    progress: 1.0,
+                    state: .completed,
+                    timestamp: .now
+                )
+            )
+        }
     }
 
     private func observeStagedHandoffs() {

@@ -18,7 +18,6 @@
         let dismiss: () -> Void
 
         @Environment(\.studioDensity) private var density
-        @Environment(\.studioToast) private var toast
         @State private var compareTarget: IOSCompareTarget?
 
         var body: some View {
@@ -42,7 +41,7 @@
                                     VStack(spacing: 8) { compactButtons }
                                 }
                                 .controlSize(.large)
-                                .disabled(!model.canAddSelectionToQueue)
+                                .disabled(!model.canAddSelectionToQueue || model.isPreparingToQueue)
                                 .padding(density.cardPadding)
                                 .studioGlassSurface(cornerRadius: density.cardCornerRadius)
                                 .padding(.horizontal)
@@ -65,7 +64,16 @@
                 StudioHaptics.lightImpact()
                 queue(startsQueue: false)
             } label: {
-                Text("Add to Queue").frame(maxWidth: .infinity)
+                if model.isPreparingToQueue {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Preparing…")
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    Text("Add to Queue").frame(maxWidth: .infinity)
+                }
             }
             .buttonStyle(.glass)
             .accessibilityIdentifier("addSelectionToQueue")
@@ -73,7 +81,16 @@
                 StudioHaptics.lightImpact()
                 queue(startsQueue: true)
             } label: {
-                Text("Convert Now").frame(maxWidth: .infinity)
+                if model.isPreparingToQueue {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Preparing…")
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    Text("Convert Now").frame(maxWidth: .infinity)
+                }
             }
             .buttonStyle(.glassProminent)
             .accessibilityIdentifier("convertSelection")
@@ -85,14 +102,6 @@
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(250))
                 model.requestAddSelectionToQueue(startsQueue: startsQueue)
-                if model.lossReview == nil && !model.isConfirmingReplace {
-                    toast?.show(
-                        startsQueue ? "Conversion Started" : "Added to Queue",
-                        systemImage: startsQueue ? "bolt.circle.fill" : "plus.circle.fill",
-                        tint: startsQueue ? .green : .blue
-                    )
-                    onQueued?()
-                }
             }
         }
 
@@ -101,9 +110,6 @@
                 queue(startsQueue: true)
             } else {
                 model.convertSelectionNow()
-                if model.lossReview == nil && !model.isConfirmingReplace {
-                    toast?.show("Conversion Started", systemImage: "bolt.circle.fill", tint: .green)
-                }
             }
         }
 
@@ -250,7 +256,8 @@
                             showsLivePhotoOption: images.contains { $0.badges.contains(.livePhoto) },
                             sectionTitle: isMixed ? "Image Resolution" : "Resolution",
                             previewImageURL: singleImage?.isAvailable == true ? singleImage?.fileURL : nil,
-                            onQuickStart: model.canAddSelectionToQueue ? quickStartNow : nil)
+                            onQuickStart: (model.canAddSelectionToQueue && !model.isPreparingToQueue)
+                                ? quickStartNow : nil)
                     }
 
                     if !videos.isEmpty || model.videoActionOptions.mode != .convert {
@@ -272,7 +279,8 @@
                         Section("Share-Ready Size") {
                             IOSVideoTargetSizePills(
                                 options: optionsBinding,
-                                onQuickStart: model.canAddSelectionToQueue ? quickStartNow : nil)
+                                onQuickStart: (model.canAddSelectionToQueue && !model.isPreparingToQueue)
+                                    ? quickStartNow : nil)
                         }
                         IOSQualitySections(
                             resolution: optionsBinding.resolution,
