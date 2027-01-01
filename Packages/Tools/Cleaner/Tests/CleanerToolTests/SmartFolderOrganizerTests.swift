@@ -213,7 +213,7 @@ private func writeSizedFile(byteCount: UInt64, to url: URL) throws {
 
         #expect(plan.items.count == 2)
         #expect(plan.collisionCount == 2)
-        #expect(plan.items.allSatisfy(\.hadCollisionResolved))
+        #expect(plan.items.allSatisfy { $0.hadCollisionResolved })
         #expect(plan.items.map(\.destinationFileName) == ["report-2.pdf", "report-3.pdf"])
 
         let receipt = try await SmartFolderOrganizer.execute(

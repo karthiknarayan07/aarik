@@ -54,8 +54,8 @@ struct StudioFluidityTests {
 
         center.show(
             "Archived",
-            actionLabel: "Undo",
-            duration: .seconds(10)
+            duration: .seconds(10),
+            actionLabel: "Undo"
         ) {
             invocations += 1
         }
@@ -73,7 +73,7 @@ struct StudioFluidityTests {
     @Test @MainActor func toastCenterTriggerActionPreservesFollowUpToast() {
         let center = StudioToastCenter()
 
-        center.show("Removed", actionLabel: "Undo", duration: .seconds(10)) {
+        center.show("Removed", duration: .seconds(10), actionLabel: "Undo") {
             center.show("Restored", duration: .seconds(10))
         }
 

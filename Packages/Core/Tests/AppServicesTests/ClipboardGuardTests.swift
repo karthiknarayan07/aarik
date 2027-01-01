@@ -173,7 +173,7 @@ private func makeGradientBitmapData(
                     pasteboard.setExternalImage(ClipboardImagePayload(data: newerPNG, format: .png))
                 }
                 return .optimized(
-                    ClipboardImagePayload(data: Data([1, 2, 3]), format: .jpeg),
+                    payload: ClipboardImagePayload(data: Data([1, 2, 3]), format: .jpeg),
                     originalBytes: Int64(payload.data.count))
             }
         )

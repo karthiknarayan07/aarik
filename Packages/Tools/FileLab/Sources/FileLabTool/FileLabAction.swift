@@ -93,7 +93,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
 
     public var color: Color {
         if self == .batchResize { return .cyan }
-        switch tint {
+        return switch tint {
         case .indigo: .indigo
         case .teal: .teal
         case .green: .green

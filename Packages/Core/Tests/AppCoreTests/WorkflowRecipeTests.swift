@@ -73,7 +73,7 @@ import Testing
     @Test func builtInRecipesIncludePhotoPackAndPodcastReadyAudio() throws {
         let builtIns = WorkflowRecipe.builtInRecipes
         #expect(Set(builtIns.map(\.id)).count == builtIns.count)
-        #expect(builtIns.allSatisfy(\.isBuiltIn))
+        #expect(builtIns.allSatisfy { $0.isBuiltIn })
 
         let photoPack = try #require(builtIns.first { $0.name == "Photo Pack to PDF" })
         #expect(photoPack.steps == [.imagesToPDF, .compressPDF(preset: "balanced"), .stripMetadata])
@@ -240,7 +240,7 @@ import Testing
         #expect(builtIns.count == 9)
         #expect(Set(builtIns.map(\.id)).count == 9)
         #expect(Set(builtIns.map(\.name)).count == 9)
-        #expect(builtIns.allSatisfy(\.isBuiltIn))
+        #expect(builtIns.allSatisfy { $0.isBuiltIn })
 
         let invoice = try #require(
             builtIns.first { $0.id == UUID(uuidString: "A1111111-1111-1111-1111-111111111106") }
