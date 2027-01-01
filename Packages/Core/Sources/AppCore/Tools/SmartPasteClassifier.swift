@@ -10,6 +10,8 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
     case extractTables
     case outlineEditor
     case archivePeek
+    case dataTable
+    case checksumManifest
     case cleanArchive
     case continuityDrop
     case dropShelf
@@ -24,6 +26,8 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
         case .extractTables: "Extract PDF Tables"
         case .outlineEditor: "Edit PDF Outline"
         case .archivePeek: "Archive Peek & Extract"
+        case .dataTable: "Data Table Studio"
+        case .checksumManifest: "Folder Checksum Manifest"
         case .cleanArchive: "Clean ZIP / Vault"
         case .continuityDrop: "Continuity Drop"
         case .dropShelf: "Add to Drop Shelf"
@@ -38,6 +42,8 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
         case .extractTables: "tablecells.fill"
         case .outlineEditor: "list.bullet.indent"
         case .archivePeek: "doc.zipper"
+        case .dataTable: "tablecells.badge.ellipsis"
+        case .checksumManifest: "checkmark.seal.fill"
         case .cleanArchive: "archivebox"
         case .continuityDrop: "antenna.radiowaves.left.and.right"
         case .dropShelf: "tray.and.arrow.down"
@@ -52,6 +58,8 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
         case .extractTables: .teal
         case .outlineEditor: .purple
         case .archivePeek: .indigo
+        case .dataTable: .teal
+        case .checksumManifest: .green
         case .cleanArchive: .indigo
         case .continuityDrop: .teal
         case .dropShelf: .purple
@@ -74,11 +82,14 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
 
     /// Returns platform-supported chain targets tailored to the file types present in `urls`.
     /// `.zip` outputs include `.archivePeek`, `.pdf` outputs include `.extractTables` and `.outlineEditor`,
-    /// and image outputs include `.watermarkFrame`.
+    /// image outputs include `.watermarkFrame`, tabular `.csv`/`.tsv`/`.json` outputs include `.dataTable`,
+    /// and folder or `.sha256`/`.sha512` manifest outputs include `.checksumManifest`.
     public static func targets(for urls: [URL]) -> [StudioOutputChainTarget] {
         let hasZIP = urls.contains(where: SmartPasteClassifier.isZIPArchive)
         let hasPDF = urls.contains(where: SmartPasteClassifier.isPDF)
         let hasImage = urls.contains(where: SmartPasteClassifier.isImage)
+        let hasTabularData = urls.contains(where: SmartPasteClassifier.isTabularData)
+        let hasManifestOrFolder = urls.contains(where: SmartPasteClassifier.isChecksumManifestOrFolder)
 
         return availableTargets.filter { target in
             switch target {
@@ -88,6 +99,10 @@ public enum StudioOutputChainTarget: String, CaseIterable, Identifiable, Sendabl
                 return hasPDF
             case .watermarkFrame:
                 return hasImage
+            case .dataTable:
+                return hasTabularData
+            case .checksumManifest:
+                return hasManifestOrFolder
             case .stripMetadata, .mediaStudio, .cleanArchive, .continuityDrop, .dropShelf:
                 return true
             }
@@ -119,6 +134,8 @@ public enum SmartPasteDirectDestination: Equatable, Sendable {
     case qrStudio(text: String)
     case fileLabVault(url: URL)
     case archivePeek(url: URL)
+    case dataTable(url: URL)
+    case checksumManifest(url: URL)
 }
 
 /// Quick-pick action chip offered when pasted content fits multiple studio tools.
@@ -279,6 +296,14 @@ public enum SmartPasteClassifier: Sendable {
             return .direct(.fileLabVault(url: urls[0]))
         }
 
+        if urls.count == 1, isCSVOrTSV(urls[0]) {
+            return .direct(.dataTable(url: urls[0]))
+        }
+
+        if urls.count == 1, isChecksumManifest(urls[0]) {
+            return .direct(.checksumManifest(url: urls[0]))
+        }
+
         if urls.allSatisfy(isZIPArchive) {
             if urls.count == 1 {
                 return .direct(.archivePeek(url: urls[0]))
@@ -355,7 +380,34 @@ public enum SmartPasteClassifier: Sendable {
     }
 
     private static func isVaultArchive(_ url: URL) -> Bool {
-        !url.hasDirectoryPath && url.pathExtension.lowercased() == "aar"
+        !isDirectory(url) && url.pathExtension.lowercased() == "aar"
+    }
+
+    static func isDirectory(_ url: URL) -> Bool {
+        if url.hasDirectoryPath { return true }
+        return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    }
+
+    static func isCSVOrTSV(_ url: URL) -> Bool {
+        guard !isDirectory(url) else { return false }
+        let ext = url.pathExtension.lowercased()
+        return ext == "csv" || ext == "tsv"
+    }
+
+    static func isTabularData(_ url: URL) -> Bool {
+        guard !isDirectory(url) else { return false }
+        let ext = url.pathExtension.lowercased()
+        return ext == "csv" || ext == "tsv" || ext == "json"
+    }
+
+    static func isChecksumManifest(_ url: URL) -> Bool {
+        guard !isDirectory(url) else { return false }
+        let ext = url.pathExtension.lowercased()
+        return ext == "sha256" || ext == "sha512"
+    }
+
+    static func isChecksumManifestOrFolder(_ url: URL) -> Bool {
+        isDirectory(url) || isChecksumManifest(url)
     }
 
     static func isZIPArchive(_ url: URL) -> Bool {

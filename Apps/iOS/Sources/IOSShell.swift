@@ -339,6 +339,16 @@ final class IOSShell {
                 fileLabWorkspace.receive(urls: [url], action: .archivePeek)
                 stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id))
                 toast.show("Opened in Archive Peek & Extract", systemImage: "doc.zipper", tint: .indigo)
+
+            case .dataTable(let url):
+                fileLabWorkspace.receive(urls: [url], action: .dataTable)
+                stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.dataTable.id))
+                toast.show("Opened in Data Table Studio", systemImage: "tablecells.badge.ellipsis", tint: .teal)
+
+            case .checksumManifest(let url):
+                receiveChecksumManifestURLs([url])
+                stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.checksumManifest.id))
+                toast.show("Opened in Folder Checksum Manifest", systemImage: "checkmark.seal.fill", tint: .green)
             }
 
         case .choose(let summary, let options, let payload):
@@ -528,6 +538,14 @@ final class IOSShell {
             fileLabWorkspace.receive(urls: validURLs, action: .archivePeek)
             stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id))
 
+        case .dataTable:
+            fileLabWorkspace.receive(urls: validURLs, action: .dataTable)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.dataTable.id))
+
+        case .checksumManifest:
+            receiveChecksumManifestURLs(validURLs)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.checksumManifest.id))
+
         case .cleanArchive:
             fileLabWorkspace.receive(urls: validURLs, action: .archive)
             stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archive.id))
@@ -660,9 +678,19 @@ final class IOSShell {
             stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id))
             toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
 
+        case .dataTable:
+            fileLabWorkspace.receive(urls: files, action: .dataTable)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.dataTable.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
         case .checksum:
             fileLabWorkspace.receive(urls: files, action: .checksum)
             stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.checksum.id))
+            toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
+
+        case .checksumManifest:
+            receiveChecksumManifestURLs(files)
+            stageRoute(ToolRoute(toolID: FileLabTool().id, page: FileLabAction.checksumManifest.id))
             toast.show("Opened in \(kind.title)", systemImage: kind.systemImage, tint: kind.tint)
 
         case .cleanArchive:
@@ -679,6 +707,24 @@ final class IOSShell {
             continuityDrop.addFiles(files)
             openContinuityDrop()
             toast.show("Sent to Continuity Drop", systemImage: "antenna.radiowaves.left.and.right", tint: .teal)
+        }
+    }
+
+    private func receiveChecksumManifestURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let manifestURL = urls.first { url in
+            let ext = url.pathExtension.lowercased()
+            return !url.hasDirectoryPath && (ext == "sha256" || ext == "sha512")
+        }
+        let folderURL = urls.first { url in
+            let ext = url.pathExtension.lowercased()
+            return url.hasDirectoryPath || (ext != "sha256" && ext != "sha512")
+        }
+        if let folderURL {
+            fileLabWorkspace.receive(urls: [folderURL], action: .checksumManifest)
+        }
+        if let manifestURL {
+            fileLabWorkspace.checksumManifest.selectManifest(manifestURL)
         }
     }
 
@@ -1243,6 +1289,10 @@ final class IOSShell {
             return ToolRoute(toolID: FileLabTool().id, page: FileLabAction.watermarkFrame.id)
         case "filelab/archive-peek", "archive-peek", "archivePeek":
             return ToolRoute(toolID: FileLabTool().id, page: FileLabAction.archivePeek.id)
+        case "filelab/data-table", "data-table", "dataTable":
+            return ToolRoute(toolID: FileLabTool().id, page: FileLabAction.dataTable.id)
+        case "filelab/checksum-manifest", "checksum-manifest", "checksumManifest":
+            return ToolRoute(toolID: FileLabTool().id, page: FileLabAction.checksumManifest.id)
         default:
             return nil
         }

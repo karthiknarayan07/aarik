@@ -393,6 +393,18 @@ struct StudioFluidityTests {
         #expect(SmartPasteClassifier.classify(urls: [], text: nil, hasImage: false) == .empty)
     }
 
+    @Test func smartPasteRoutesSingleCSVTSVAndManifestFilesDirectly() {
+        let csv = URL(filePath: "/tmp/table.csv")
+        let tsv = URL(filePath: "/tmp/table.tsv")
+        let sha256 = URL(filePath: "/tmp/folder.sha256")
+        let sha512 = URL(filePath: "/tmp/folder.sha512")
+
+        #expect(SmartPasteClassifier.classify(urls: [csv]) == .direct(.dataTable(url: csv)))
+        #expect(SmartPasteClassifier.classify(urls: [tsv]) == .direct(.dataTable(url: tsv)))
+        #expect(SmartPasteClassifier.classify(urls: [sha256]) == .direct(.checksumManifest(url: sha256)))
+        #expect(SmartPasteClassifier.classify(urls: [sha512]) == .direct(.checksumManifest(url: sha512)))
+    }
+
     @Test func smartPasteChoiceActionMetadataIsComplete() {
         let all = SmartPasteChoiceAction.allCases
         #expect(Set(all.map(\.id)).count == all.count)
@@ -406,11 +418,15 @@ struct StudioFluidityTests {
 
     @Test func outputChainTargetMetadataAndPlatformAvailability() {
         let all = StudioOutputChainTarget.allCases
-        #expect(all.count == 9)
+        #expect(all.count == 11)
         #expect(Set(all.map(\.id)).count == all.count)
 
         #expect(StudioOutputChainTarget.archivePeek.title == "Archive Peek & Extract")
         #expect(StudioOutputChainTarget.archivePeek.systemImage == "doc.zipper")
+        #expect(StudioOutputChainTarget.dataTable.title == "Data Table Studio")
+        #expect(StudioOutputChainTarget.dataTable.systemImage == "tablecells.badge.ellipsis")
+        #expect(StudioOutputChainTarget.checksumManifest.title == "Folder Checksum Manifest")
+        #expect(StudioOutputChainTarget.checksumManifest.systemImage == "checkmark.seal.fill")
         #expect(StudioOutputChainTarget.extractTables.title == "Extract PDF Tables")
         #expect(StudioOutputChainTarget.extractTables.systemImage == "tablecells.fill")
         #expect(StudioOutputChainTarget.outlineEditor.title == "Edit PDF Outline")
@@ -437,12 +453,16 @@ struct StudioFluidityTests {
     @Test func outputChainTargetsFilterSmartlyByOutputFileType() {
         let zipTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/bundle.zip")])
         #expect(zipTargets.contains(.archivePeek))
+        #expect(!zipTargets.contains(.dataTable))
+        #expect(!zipTargets.contains(.checksumManifest))
         #expect(!zipTargets.contains(.extractTables))
         #expect(!zipTargets.contains(.outlineEditor))
         #expect(!zipTargets.contains(.watermarkFrame))
 
         let vaultTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/backup.aar")])
         #expect(!vaultTargets.contains(.archivePeek))
+        #expect(!vaultTargets.contains(.dataTable))
+        #expect(!vaultTargets.contains(.checksumManifest))
         #expect(!vaultTargets.contains(.extractTables))
         #expect(!vaultTargets.contains(.outlineEditor))
         #expect(!vaultTargets.contains(.watermarkFrame))
@@ -451,16 +471,44 @@ struct StudioFluidityTests {
         #expect(pdfTargets.contains(.extractTables))
         #expect(pdfTargets.contains(.outlineEditor))
         #expect(!pdfTargets.contains(.archivePeek))
+        #expect(!pdfTargets.contains(.dataTable))
+        #expect(!pdfTargets.contains(.checksumManifest))
         #expect(!pdfTargets.contains(.watermarkFrame))
 
         let imageTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/frame.heic")])
         #expect(imageTargets.contains(.watermarkFrame))
         #expect(!imageTargets.contains(.archivePeek))
+        #expect(!imageTargets.contains(.dataTable))
+        #expect(!imageTargets.contains(.checksumManifest))
         #expect(!imageTargets.contains(.extractTables))
         #expect(!imageTargets.contains(.outlineEditor))
 
+        for tabularPath in ["/tmp/export.csv", "/tmp/export.tsv", "/tmp/export.json"] {
+            let targets = StudioOutputChainTarget.targets(for: [URL(filePath: tabularPath)])
+            #expect(targets.contains(.dataTable))
+            #expect(!targets.contains(.checksumManifest))
+            #expect(!targets.contains(.archivePeek))
+            #expect(!targets.contains(.extractTables))
+        }
+
+        let folderTargets = StudioOutputChainTarget.targets(
+            for: [URL(filePath: "/tmp/exported-folder", directoryHint: .isDirectory)]
+        )
+        #expect(folderTargets.contains(.checksumManifest))
+        #expect(!folderTargets.contains(.dataTable))
+        #expect(!folderTargets.contains(.archivePeek))
+
+        for manifestPath in ["/tmp/delivery.sha256", "/tmp/delivery.sha512"] {
+            let targets = StudioOutputChainTarget.targets(for: [URL(filePath: manifestPath)])
+            #expect(targets.contains(.checksumManifest))
+            #expect(!targets.contains(.dataTable))
+            #expect(!targets.contains(.archivePeek))
+        }
+
         let videoTargets = StudioOutputChainTarget.targets(for: [URL(filePath: "/tmp/clip.mov")])
         #expect(!videoTargets.contains(.archivePeek))
+        #expect(!videoTargets.contains(.dataTable))
+        #expect(!videoTargets.contains(.checksumManifest))
         #expect(!videoTargets.contains(.extractTables))
         #expect(!videoTargets.contains(.outlineEditor))
         #expect(!videoTargets.contains(.watermarkFrame))
@@ -477,6 +525,8 @@ struct StudioFluidityTests {
         #expect(mixedTargets.contains(.outlineEditor))
         #expect(mixedTargets.contains(.watermarkFrame))
         #expect(!mixedTargets.contains(.archivePeek))
+        #expect(!mixedTargets.contains(.dataTable))
+        #expect(!mixedTargets.contains(.checksumManifest))
 
         #if os(macOS)
             #expect(videoTargets.contains(.dropShelf))

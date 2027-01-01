@@ -274,6 +274,9 @@ private func makeTestJPEG(
         #expect(CLICommand.usageText.contains("zip peek"))
         #expect(CLICommand.usageText.contains("zip extract"))
         #expect(CLICommand.usageText.contains("image frame"))
+        #expect(CLICommand.usageText.contains("studiocli table"))
+        #expect(CLICommand.usageText.contains("manifest generate"))
+        #expect(CLICommand.usageText.contains("manifest verify"))
     }
 
     @Test func checksumExecutionVerifiesRealFile() async throws {
@@ -972,5 +975,376 @@ private func makeTestJPEG(
         #expect(width > 120)
         #expect(height > 80)
         #expect(props[kCGImagePropertyGPSDictionary as String] == nil)
+    }
+
+    @Test func parserHandlesTableAndManifestSubcommandsAndRejectsInvalidArgs() throws {
+        #expect(
+            try CLIParser.parse(["table", "sales.csv"])
+                == .table(
+                    input: "sales.csv",
+                    format: .csv,
+                    filter: nil,
+                    sortColumn: nil,
+                    descending: false,
+                    stats: false,
+                    outputDirectory: nil
+                )
+        )
+        #expect(
+            try CLIParser.parse([
+                "table", "sales.json", "--format", "md", "--filter", "north",
+                "--sort", "2", "--desc", "--stats", "--output", "out-dir",
+            ])
+                == .table(
+                    input: "sales.json",
+                    format: .markdown,
+                    filter: "north",
+                    sortColumn: 2,
+                    descending: true,
+                    stats: true,
+                    outputDirectory: "out-dir"
+                )
+        )
+        #expect(
+            try CLIParser.parse(["table", "--format", "tsv", "-o", "tables", "data.csv"])
+                == .table(
+                    input: "data.csv",
+                    format: .tsv,
+                    filter: nil,
+                    sortColumn: nil,
+                    descending: false,
+                    stats: false,
+                    outputDirectory: "tables"
+                )
+        )
+
+        #expect(
+            try CLIParser.parse(["manifest", "generate", "/tmp/release"])
+                == .manifestGenerate(
+                    folder: "/tmp/release",
+                    algorithm: .sha256,
+                    outputDirectory: nil,
+                    includeJunk: false
+                )
+        )
+        #expect(
+            try CLIParser.parse([
+                "manifest", "generate", "/tmp/release", "--algorithm", "sha512",
+                "--output", "/tmp/manifests", "--include-junk",
+            ])
+                == .manifestGenerate(
+                    folder: "/tmp/release",
+                    algorithm: .sha512,
+                    outputDirectory: "/tmp/manifests",
+                    includeJunk: true
+                )
+        )
+        #expect(
+            try CLIParser.parse(["manifest", "verify", "/tmp/release", "--manifest", "/tmp/release.sha256"])
+                == .manifestVerify(
+                    folder: "/tmp/release",
+                    manifest: "/tmp/release.sha256",
+                    format: .markdown,
+                    includeJunk: false
+                )
+        )
+        #expect(
+            try CLIParser.parse([
+                "manifest", "verify", "--format", "csv", "--include-junk",
+                "--manifest", "/tmp/release.sha512", "/tmp/release",
+            ])
+                == .manifestVerify(
+                    folder: "/tmp/release",
+                    manifest: "/tmp/release.sha512",
+                    format: .csv,
+                    includeJunk: true
+                )
+        )
+
+        let invalidInputs: [[String]] = [
+            ["table"],
+            ["table", "a.csv", "b.csv"],
+            ["table", "a.csv", "--format"],
+            ["table", "a.csv", "--format", "xml"],
+            ["table", "a.csv", "--format", "csv", "--format", "json"],
+            ["table", "a.csv", "--filter"],
+            ["table", "a.csv", "--filter", "--stats"],
+            ["table", "a.csv", "--sort"],
+            ["table", "a.csv", "--sort", "-1"],
+            ["table", "a.csv", "--sort", "abc"],
+            ["table", "a.csv", "--sort", "0", "--sort", "1"],
+            ["table", "a.csv", "--desc"],
+            ["table", "a.csv", "--output"],
+            ["table", "a.csv", "--output", "o1", "--output", "o2"],
+            ["table", "a.csv", "--unknown"],
+            ["manifest"],
+            ["manifest", "check", "/tmp/release"],
+            ["manifest", "generate"],
+            ["manifest", "generate", "/tmp/a", "/tmp/b"],
+            ["manifest", "generate", "/tmp/a", "--algorithm"],
+            ["manifest", "generate", "/tmp/a", "--algorithm", "md5"],
+            ["manifest", "generate", "/tmp/a", "--algorithm", "sha256", "--algorithm", "sha512"],
+            ["manifest", "generate", "/tmp/a", "--output"],
+            ["manifest", "generate", "/tmp/a", "--bogus"],
+            ["manifest", "verify"],
+            ["manifest", "verify", "/tmp/a"],
+            ["manifest", "verify", "--manifest", "/tmp/a.sha256"],
+            ["manifest", "verify", "/tmp/a", "--manifest"],
+            ["manifest", "verify", "/tmp/a", "--manifest", "/tmp/a.sha256", "--format", "json"],
+            ["manifest", "verify", "/tmp/a", "--manifest", "/tmp/a.sha256", "--bogus"],
+        ]
+        for args in invalidInputs {
+            #expect(throws: CLIParseError.self) { _ = try CLIParser.parse(args) }
+        }
+    }
+
+    @Test func tableCommandFiltersSortsProfilesAndExportsAtomically() async throws {
+        let dir = try makeTempDir("cli-table-wave22")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let csvURL = dir.appending(path: "sales.csv")
+        let csvContent = """
+            Region,Product,Amount
+            North,Widget,25
+            South,Gadget,100
+            North,Gizmo,10
+            North,Widget,45
+            """
+        try Data(csvContent.utf8).write(to: csvURL)
+
+        let mdOut = try await CLIRunner.execute(
+            .table(
+                input: csvURL.path,
+                format: .markdown,
+                filter: "north",
+                sortColumn: 2,
+                descending: true,
+                stats: false,
+                outputDirectory: nil
+            )
+        )
+        #expect(mdOut.contains("| Region | Product | Amount |"))
+        #expect(!mdOut.contains("South"))
+        let firstIdx = try #require(mdOut.range(of: "45")?.lowerBound)
+        let secondIdx = try #require(mdOut.range(of: "25")?.lowerBound)
+        let thirdIdx = try #require(mdOut.range(of: "10")?.lowerBound)
+        #expect(firstIdx < secondIdx)
+        #expect(secondIdx < thirdIdx)
+
+        let statsOut = try await CLIRunner.execute(
+            .table(
+                input: csvURL.path,
+                format: .csv,
+                filter: "north",
+                sortColumn: nil,
+                descending: false,
+                stats: true,
+                outputDirectory: nil
+            )
+        )
+        #expect(statsOut.contains("Table: sales.csv (3 rows, 3 columns, CSV)"))
+        #expect(statsOut.contains("Amount"))
+        #expect(statsOut.contains("Number"))
+        #expect(statsOut.contains("min 10"))
+        #expect(statsOut.contains("max 45"))
+        #expect(statsOut.contains("sum 80"))
+
+        let outDir = dir.appending(path: "table-exports", directoryHint: .isDirectory)
+        let exportMsg = try await CLIRunner.execute(
+            .table(
+                input: csvURL.path,
+                format: .json,
+                filter: "north",
+                sortColumn: 2,
+                descending: false,
+                stats: false,
+                outputDirectory: outDir.path
+            )
+        )
+        #expect(exportMsg.contains("Exported 3 rows"))
+
+        let entries = try FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil)
+        #expect(entries.allSatisfy { !$0.lastPathComponent.contains(".partial") })
+        let jsonFile = try #require(entries.first { $0.pathExtension == "json" })
+        let jsonText = try String(contentsOf: jsonFile, encoding: .utf8)
+        #expect(jsonText.contains("Gizmo"))
+        #expect(!jsonText.contains("Gadget"))
+
+        let missingCSV = dir.appending(path: "missing.csv").path
+        await #expect(throws: CLIRunError.pathNotFound(missingCSV)) {
+            _ = try await CLIRunner.execute(
+                .table(
+                    input: missingCSV,
+                    format: .csv,
+                    filter: nil,
+                    sortColumn: nil,
+                    descending: false,
+                    stats: false,
+                    outputDirectory: nil
+                )
+            )
+        }
+
+        await #expect(throws: CLIParseError.self) {
+            _ = try await CLIRunner.execute(
+                .table(
+                    input: csvURL.path,
+                    format: .csv,
+                    filter: nil,
+                    sortColumn: 9,
+                    descending: false,
+                    stats: false,
+                    outputDirectory: nil
+                )
+            )
+        }
+
+        let blockingFile = dir.appending(path: "occupied-table-dir")
+        try Data("keep".utf8).write(to: blockingFile)
+        await #expect(throws: CLIRunError.outputExists(blockingFile.path)) {
+            _ = try await CLIRunner.execute(
+                .table(
+                    input: csvURL.path,
+                    format: .tsv,
+                    filter: nil,
+                    sortColumn: nil,
+                    descending: false,
+                    stats: false,
+                    outputDirectory: blockingFile.path
+                )
+            )
+        }
+    }
+
+    @Test func manifestGenerateAndVerifyRoundTripDetectsModificationsAndJunk() async throws {
+        let dir = try makeTempDir("cli-manifest-wave22")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let targetFolder = dir.appending(path: "delivery", directoryHint: .isDirectory)
+        let nestedDir = targetFolder.appending(path: "assets", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+
+        let alphaFile = targetFolder.appending(path: "alpha.txt")
+        let betaFile = nestedDir.appending(path: "beta.txt")
+        let junkFile = targetFolder.appending(path: ".DS_Store")
+        try Data("alpha payload".utf8).write(to: alphaFile)
+        try Data("beta payload".utf8).write(to: betaFile)
+        try Data("finder clutter".utf8).write(to: junkFile)
+
+        let stdoutManifest = try await CLIRunner.execute(
+            .manifestGenerate(
+                folder: targetFolder.path,
+                algorithm: .sha256,
+                outputDirectory: nil,
+                includeJunk: false
+            )
+        )
+        #expect(stdoutManifest.contains("alpha.txt"))
+        #expect(stdoutManifest.contains("assets/beta.txt"))
+        #expect(!stdoutManifest.contains(".DS_Store"))
+
+        let stdoutWithJunk = try await CLIRunner.execute(
+            .manifestGenerate(
+                folder: targetFolder.path,
+                algorithm: .sha256,
+                outputDirectory: nil,
+                includeJunk: true
+            )
+        )
+        #expect(stdoutWithJunk.contains(".DS_Store"))
+
+        let manifestOutDir = dir.appending(path: "manifest-out", directoryHint: .isDirectory)
+        let genMsg = try await CLIRunner.execute(
+            .manifestGenerate(
+                folder: targetFolder.path,
+                algorithm: .sha512,
+                outputDirectory: manifestOutDir.path,
+                includeJunk: false
+            )
+        )
+        #expect(genMsg.contains("Generated SHA-512 manifest for 2 files"))
+        #expect(genMsg.contains("skipped 1 macOS junk"))
+
+        let outEntries = try FileManager.default.contentsOfDirectory(
+            at: manifestOutDir,
+            includingPropertiesForKeys: nil
+        )
+        #expect(outEntries.allSatisfy { !$0.lastPathComponent.contains(".partial") })
+        let manifestFile = try #require(outEntries.first { $0.pathExtension == "sha512" })
+
+        let verifiedMD = try await CLIRunner.execute(
+            .manifestVerify(
+                folder: targetFolder.path,
+                manifest: manifestFile.path,
+                format: .markdown,
+                includeJunk: false
+            )
+        )
+        #expect(verifiedMD.contains("All Verified"))
+        #expect(verifiedMD.contains("2 verified, 0 modified, 0 missing, 0 extra"))
+
+        try Data("tampered alpha".utf8).write(to: alphaFile)
+        try FileManager.default.removeItem(at: betaFile)
+        let extraFile = targetFolder.appending(path: "unexpected.txt")
+        try Data("surprise".utf8).write(to: extraFile)
+
+        let issuesMD = try await CLIRunner.execute(
+            .manifestVerify(
+                folder: targetFolder.path,
+                manifest: manifestFile.path,
+                format: .markdown,
+                includeJunk: false
+            )
+        )
+        #expect(issuesMD.contains("Issues Detected"))
+        #expect(issuesMD.contains("0 verified, 1 modified, 1 missing, 1 extra"))
+
+        let issuesCSV = try await CLIRunner.execute(
+            .manifestVerify(
+                folder: targetFolder.path,
+                manifest: manifestFile.path,
+                format: .csv,
+                includeJunk: false
+            )
+        )
+        #expect(issuesCSV.contains("status,relative_path,byte_size,expected_digest,actual_digest"))
+        #expect(issuesCSV.contains("modified,alpha.txt,"))
+        #expect(issuesCSV.contains("missing,assets/beta.txt,"))
+        #expect(issuesCSV.contains("extra,unexpected.txt,"))
+
+        let missingFolder = dir.appending(path: "no-such-folder").path
+        await #expect(throws: CLIRunError.pathNotFound(missingFolder)) {
+            _ = try await CLIRunner.execute(
+                .manifestGenerate(
+                    folder: missingFolder,
+                    algorithm: .sha256,
+                    outputDirectory: nil,
+                    includeJunk: false
+                )
+            )
+        }
+
+        await #expect(throws: CLIRunError.notADirectory(alphaFile.path)) {
+            _ = try await CLIRunner.execute(
+                .manifestGenerate(
+                    folder: alphaFile.path,
+                    algorithm: .sha256,
+                    outputDirectory: nil,
+                    includeJunk: false
+                )
+            )
+        }
+
+        let missingManifest = dir.appending(path: "missing.sha256").path
+        await #expect(throws: CLIRunError.pathNotFound(missingManifest)) {
+            _ = try await CLIRunner.execute(
+                .manifestVerify(
+                    folder: targetFolder.path,
+                    manifest: missingManifest,
+                    format: .markdown,
+                    includeJunk: false
+                )
+            )
+        }
     }
 }

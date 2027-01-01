@@ -33,6 +33,11 @@ public enum CLIAppOperation: Equatable, Sendable {
     case runRecipe(name: String, paths: [String])
 }
 
+public enum CLIManifestVerifyFormat: String, Equatable, Sendable {
+    case markdown
+    case csv
+}
+
 public enum CLICommand: Equatable, Sendable {
     case help
     case shrink(input: String, output: String, shortSide: Int?, h264: Bool, targetMB: Double?)
@@ -66,6 +71,27 @@ public enum CLICommand: Equatable, Sendable {
         tiled: Bool,
         stripGPS: Bool
     )
+    case table(
+        input: String,
+        format: DataTableFormat,
+        filter: String?,
+        sortColumn: Int?,
+        descending: Bool,
+        stats: Bool,
+        outputDirectory: String?
+    )
+    case manifestGenerate(
+        folder: String,
+        algorithm: ChecksumManifestAlgorithm,
+        outputDirectory: String?,
+        includeJunk: Bool
+    )
+    case manifestVerify(
+        folder: String,
+        manifest: String,
+        format: CLIManifestVerifyFormat,
+        includeJunk: Bool
+    )
 
     public static let usageText = """
         usage:
@@ -92,6 +118,10 @@ public enum CLICommand: Equatable, Sendable {
           studiocli zip extract <archive.zip> --entries <p1,p2> --output <dir> [--flatten] [--include-junk]
           studiocli image frame <in…> --output <dir> [--style classic|polaroid|minimal|cinema] \
         [--watermark <text>] [--tiled] [--strip-gps]
+          studiocli table <in.csv|tsv|json> [--format csv|tsv|json|md] [--filter <query>] \
+        [--sort <columnIndex>] [--desc] [--stats] [--output <dir>]
+          studiocli manifest generate <folder> [--algorithm sha256|sha512] [--output <dir>] [--include-junk]
+          studiocli manifest verify <folder> --manifest <file> [--format md|csv] [--include-junk]
         """
 }
 
@@ -282,6 +312,12 @@ public enum CLIParser {
 
         case "image":
             return try parseImage(Array(args.dropFirst()))
+
+        case "table":
+            return try parseTable(Array(args.dropFirst()))
+
+        case "manifest":
+            return try parseManifest(Array(args.dropFirst()))
 
         default:
             throw CLIParseError.usage(helpText)
@@ -786,6 +822,212 @@ public enum CLIParser {
             nil
         }
     }
+
+    private static func parseTable(_ args: [String]) throws -> CLICommand {
+        var input: String?
+        var format: DataTableFormat?
+        var filter: String?
+        var sortColumn: Int?
+        var descending = false
+        var stats = false
+        var outputDirectory: String?
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--format":
+                i += 1
+                guard i < args.count, format == nil, let parsed = parseDataTableFormat(args[i]) else {
+                    throw CLIParseError.usage(helpText)
+                }
+                format = parsed
+            case "--filter":
+                i += 1
+                guard i < args.count, filter == nil, !args[i].isEmpty, !args[i].hasPrefix("--") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                filter = args[i]
+            case "--sort":
+                i += 1
+                guard i < args.count, sortColumn == nil, let column = Int(args[i]), column >= 0 else {
+                    throw CLIParseError.usage(helpText)
+                }
+                sortColumn = column
+            case "--desc":
+                descending = true
+            case "--stats":
+                stats = true
+            case "-o", "--output":
+                i += 1
+                guard i < args.count, outputDirectory == nil, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                outputDirectory = args[i]
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard input == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                input = args[i]
+            }
+            i += 1
+        }
+        guard let input else {
+            throw CLIParseError.usage(helpText)
+        }
+        if descending && sortColumn == nil {
+            throw CLIParseError.usage("--desc requires --sort <columnIndex>.")
+        }
+        return .table(
+            input: input,
+            format: format ?? .csv,
+            filter: filter,
+            sortColumn: sortColumn,
+            descending: descending,
+            stats: stats,
+            outputDirectory: outputDirectory
+        )
+    }
+
+    private static func parseDataTableFormat(_ raw: String) -> DataTableFormat? {
+        switch raw.lowercased() {
+        case "csv":
+            .csv
+        case "tsv":
+            .tsv
+        case "json":
+            .json
+        case "md", "markdown":
+            .markdown
+        default:
+            nil
+        }
+    }
+
+    private static func parseManifest(_ args: [String]) throws -> CLICommand {
+        guard let action = args.first else {
+            throw CLIParseError.usage(helpText)
+        }
+        switch action {
+        case "generate":
+            return try parseManifestGenerate(Array(args.dropFirst()))
+        case "verify":
+            return try parseManifestVerify(Array(args.dropFirst()))
+        default:
+            throw CLIParseError.usage(helpText)
+        }
+    }
+
+    private static func parseManifestGenerate(_ args: [String]) throws -> CLICommand {
+        var folder: String?
+        var algorithm: ChecksumManifestAlgorithm?
+        var outputDirectory: String?
+        var includeJunk = false
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--algorithm":
+                i += 1
+                guard i < args.count, algorithm == nil, let parsed = parseManifestAlgorithm(args[i]) else {
+                    throw CLIParseError.usage(helpText)
+                }
+                algorithm = parsed
+            case "-o", "--output":
+                i += 1
+                guard i < args.count, outputDirectory == nil, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                outputDirectory = args[i]
+            case "--include-junk":
+                includeJunk = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard folder == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                folder = args[i]
+            }
+            i += 1
+        }
+        guard let folder else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .manifestGenerate(
+            folder: folder,
+            algorithm: algorithm ?? .sha256,
+            outputDirectory: outputDirectory,
+            includeJunk: includeJunk
+        )
+    }
+
+    private static func parseManifestVerify(_ args: [String]) throws -> CLICommand {
+        var folder: String?
+        var manifest: String?
+        var format: CLIManifestVerifyFormat?
+        var includeJunk = false
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--manifest":
+                i += 1
+                guard i < args.count, manifest == nil, !args[i].isEmpty, !args[i].hasPrefix("-") else {
+                    throw CLIParseError.usage(helpText)
+                }
+                manifest = args[i]
+            case "--format":
+                i += 1
+                guard i < args.count, format == nil, let parsed = parseManifestVerifyFormat(args[i]) else {
+                    throw CLIParseError.usage(helpText)
+                }
+                format = parsed
+            case "--include-junk":
+                includeJunk = true
+            default:
+                if args[i].hasPrefix("-") {
+                    throw CLIParseError.usage("Unknown option: \(args[i])")
+                }
+                guard folder == nil, !args[i].isEmpty else {
+                    throw CLIParseError.usage(helpText)
+                }
+                folder = args[i]
+            }
+            i += 1
+        }
+        guard let folder, let manifest else {
+            throw CLIParseError.usage(helpText)
+        }
+        return .manifestVerify(
+            folder: folder,
+            manifest: manifest,
+            format: format ?? .markdown,
+            includeJunk: includeJunk
+        )
+    }
+
+    private static func parseManifestAlgorithm(_ raw: String) -> ChecksumManifestAlgorithm? {
+        switch raw.lowercased() {
+        case "sha256", "sha-256":
+            .sha256
+        case "sha512", "sha-512":
+            .sha512
+        default:
+            nil
+        }
+    }
+
+    private static func parseManifestVerifyFormat(_ raw: String) -> CLIManifestVerifyFormat? {
+        switch raw.lowercased() {
+        case "md", "markdown":
+            .markdown
+        case "csv":
+            .csv
+        default:
+            nil
+        }
+    }
 }
 
 public enum CLIRunner {
@@ -1075,6 +1317,134 @@ public enum CLIRunner {
             var lines = [header]
             lines.append(contentsOf: result.outputURLs.map(\.path))
             return lines.joined(separator: "\n")
+
+        case .table(let input, let format, let filter, let sortColumn, let descending, let stats, let outputDirectory):
+            let inURL = URL(filePath: input)
+            guard FileManager.default.fileExists(atPath: inURL.path) else {
+                throw CLIRunError.pathNotFound(input)
+            }
+            if let outputDirectory {
+                try ensureDirectoryOrMissing(outputDirectory)
+            }
+            let document = try await DataTableStudioService.load(from: inURL)
+            if let sortColumn, sortColumn >= document.headers.count {
+                throw CLIParseError.usage(
+                    "Sort column index \(sortColumn) is out of bounds for \(document.headers.count) columns."
+                )
+            }
+            let direction: DataTableSortDirection = descending ? .descending : .ascending
+            let processedRows = DataTableStudioService.filterAndSort(
+                rows: document.rows,
+                query: filter ?? "",
+                sortColumn: sortColumn,
+                direction: direction
+            )
+            if let outputDirectory {
+                let outDirURL = URL(filePath: outputDirectory, directoryHint: .isDirectory)
+                let baseName = inURL.deletingPathExtension().lastPathComponent
+                let writtenURL = try await DataTableStudioService.writeExport(
+                    headers: document.headers,
+                    rows: processedRows,
+                    baseName: baseName,
+                    format: format,
+                    into: outDirURL
+                )
+                let rowWord = processedRows.count == 1 ? "row" : "rows"
+                let summary = "Exported \(processedRows.count) \(rowWord) to \(writtenURL.path)"
+                if stats {
+                    let computed = DataTableStudioService.computeColumnStats(
+                        headers: document.headers,
+                        rows: processedRows
+                    )
+                    let statsText = formatTableStats(
+                        fileName: document.fileName,
+                        detectedFormat: document.detectedFormat,
+                        rowCount: processedRows.count,
+                        stats: computed
+                    )
+                    return "\(summary)\n\n\(statsText)"
+                }
+                return summary
+            }
+            if stats {
+                let computed = DataTableStudioService.computeColumnStats(
+                    headers: document.headers,
+                    rows: processedRows
+                )
+                return formatTableStats(
+                    fileName: document.fileName,
+                    detectedFormat: document.detectedFormat,
+                    rowCount: processedRows.count,
+                    stats: computed
+                )
+            }
+            return DataTableStudioService.render(headers: document.headers, rows: processedRows, format: format)
+
+        case .manifestGenerate(let folder, let algorithm, let outputDirectory, let includeJunk):
+            let resolvedURL = URL(filePath: folder).resolvingSymlinksInPath()
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resolvedURL.path, isDirectory: &isDir) else {
+                throw CLIRunError.pathNotFound(folder)
+            }
+            guard isDir.boolValue else {
+                throw CLIRunError.notADirectory(folder)
+            }
+            if let outputDirectory {
+                try ensureDirectoryOrMissing(outputDirectory)
+            }
+            let folderURL = URL(filePath: folder, directoryHint: .isDirectory)
+            let report = try await BatchChecksumManifestService.generateManifest(
+                for: folderURL,
+                algorithm: algorithm,
+                skipMacOSJunk: !includeJunk
+            )
+            let formatted = BatchChecksumManifestService.formatManifest(report.entries)
+            if let outputDirectory {
+                let outDirURL = URL(filePath: outputDirectory, directoryHint: .isDirectory)
+                let baseName = folderURL.lastPathComponent
+                let writtenURL = try await BatchChecksumManifestService.writeManifestFile(
+                    formatted,
+                    baseName: baseName,
+                    algorithm: algorithm,
+                    into: outDirURL
+                )
+                let fileWord = report.fileCount == 1 ? "file" : "files"
+                let bytesText = report.totalBytes.formatted(.byteCount(style: .file))
+                var summary =
+                    "Generated \(algorithm.title) manifest for \(report.fileCount) \(fileWord) "
+                    + "(\(bytesText)) at \(writtenURL.path)"
+                if report.skippedJunkCount > 0 {
+                    summary += " (skipped \(report.skippedJunkCount) macOS junk)"
+                }
+                return summary
+            }
+            return formatted
+
+        case .manifestVerify(let folder, let manifest, let format, let includeJunk):
+            let resolvedFolder = URL(filePath: folder).resolvingSymlinksInPath()
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resolvedFolder.path, isDirectory: &isDir) else {
+                throw CLIRunError.pathNotFound(folder)
+            }
+            guard isDir.boolValue else {
+                throw CLIRunError.notADirectory(folder)
+            }
+            let manifestURL = URL(filePath: manifest)
+            guard FileManager.default.fileExists(atPath: manifestURL.path) else {
+                throw CLIRunError.pathNotFound(manifest)
+            }
+            let folderURL = URL(filePath: folder, directoryHint: .isDirectory)
+            let report = try await BatchChecksumManifestService.verifyFolder(
+                folderURL,
+                against: manifestURL,
+                skipMacOSJunk: !includeJunk
+            )
+            switch format {
+            case .markdown:
+                return BatchChecksumManifestService.renderVerificationMarkdown(report)
+            case .csv:
+                return BatchChecksumManifestService.renderVerificationCSV(report)
+            }
         }
     }
 
@@ -1551,5 +1921,87 @@ public enum CLIRunner {
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private static func formatTableStats(
+        fileName: String,
+        detectedFormat: DataTableFormat,
+        rowCount: Int,
+        stats: [DataTableColumnStats]
+    ) -> String {
+        let rowWord = rowCount == 1 ? "row" : "rows"
+        let colWord = stats.count == 1 ? "column" : "columns"
+        var lines: [String] = [
+            "Table: \(fileName) (\(rowCount) \(rowWord), \(stats.count) \(colWord), \(detectedFormat.title))"
+        ]
+        guard !stats.isEmpty else {
+            return lines.joined(separator: "\n")
+        }
+
+        struct TableStatRow {
+            let index: String
+            let name: String
+            let kind: String
+            let nonEmpty: String
+            let unique: String
+            let detail: String
+        }
+
+        let formattedRows = stats.map { col -> TableStatRow in
+            let detail: String
+            if let minVal = col.numericMin, let maxVal = col.numericMax,
+                let sumVal = col.numericSum, let meanVal = col.numericMean
+            {
+                let minText = formatStatNumber(minVal)
+                let maxText = formatStatNumber(maxVal)
+                let sumText = formatStatNumber(sumVal)
+                let meanText = formatStatNumber(meanVal)
+                detail = "min \(minText), max \(maxText), sum \(sumText), mean \(meanText)"
+            } else {
+                detail = "-"
+            }
+            return TableStatRow(
+                index: String(col.id),
+                name: col.name,
+                kind: col.kind.title,
+                nonEmpty: String(col.nonEmptyCount),
+                unique: String(col.uniqueCount),
+                detail: detail
+            )
+        }
+
+        let idxWidth = max("#".count, formattedRows.map(\.index.count).max() ?? 0)
+        let nameWidth = max("Column".count, formattedRows.map(\.name.count).max() ?? 0)
+        let kindWidth = max("Type".count, formattedRows.map(\.kind.count).max() ?? 0)
+        let nonEmptyWidth = max("Non-Empty".count, formattedRows.map(\.nonEmpty.count).max() ?? 0)
+        let uniqueWidth = max("Unique".count, formattedRows.map(\.unique.count).max() ?? 0)
+
+        lines.append("")
+        let header =
+            "  \(padLeft("#", to: idxWidth))  "
+            + "\(padRight("Column", to: nameWidth))  "
+            + "\(padRight("Type", to: kindWidth))  "
+            + "\(padLeft("Non-Empty", to: nonEmptyWidth))  "
+            + "\(padLeft("Unique", to: uniqueWidth))  "
+            + "Numeric Summary"
+        lines.append(header)
+        for row in formattedRows {
+            let line =
+                "  \(padLeft(row.index, to: idxWidth))  "
+                + "\(padRight(row.name, to: nameWidth))  "
+                + "\(padRight(row.kind, to: kindWidth))  "
+                + "\(padLeft(row.nonEmpty, to: nonEmptyWidth))  "
+                + "\(padLeft(row.unique, to: uniqueWidth))  "
+                + row.detail
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func formatStatNumber(_ value: Double) -> String {
+        if value.rounded() == value, abs(value) < 1e15 {
+            return String(Int64(value))
+        }
+        return String(format: "%.2f", value)
     }
 }

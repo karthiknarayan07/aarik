@@ -22,7 +22,9 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
     case stripMetadata
     case specMatrix
     case archivePeek
+    case dataTable
     case checksum
+    case checksumManifest
     case cleanArchive
     case continuityDrop
     case dropShelf
@@ -49,7 +51,9 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .stripMetadata: "Strip Metadata"
         case .specMatrix: "Spec Matrix"
         case .archivePeek: "Peek & Selective Extract"
+        case .dataTable: "Open in Data Table Studio"
         case .checksum: "Checksum & Verify"
+        case .checksumManifest: "Folder Checksum Manifest"
         case .cleanArchive: "Clean Archive & Vault"
         case .continuityDrop: "Continuity Drop"
         case .dropShelf: "Add to Drop Shelf"
@@ -76,7 +80,9 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .stripMetadata: "Remove GPS, camera serials, and author tags into clean copies"
         case .specMatrix: "Compare codecs, dimensions, and file specs side by side"
         case .archivePeek: "Inspect ZIP contents without unpacking"
+        case .dataTable: "Filter, sort, profile columns & convert CSV/TSV/JSON"
         case .checksum: "Compute SHA-256 or SHA-512 checksums and verify integrity offline"
+        case .checksumManifest: "Generate or verify SHA-256/512 folder manifests"
         case .cleanArchive: "Bundle clean ZIP archives or encrypted vaults offline"
         case .continuityDrop: "Send directly to a nearby Mac, iPhone, or iPad locally"
         case .dropShelf: "Stage files on the floating Mac shelf for later chaining"
@@ -103,7 +109,9 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .stripMetadata: "shield.checkered"
         case .specMatrix: "tablecells"
         case .archivePeek: "doc.zipper"
+        case .dataTable: "tablecells.badge.ellipsis"
         case .checksum: "checkmark.shield.fill"
+        case .checksumManifest: "checkmark.seal.fill"
         case .cleanArchive: "archivebox.fill"
         case .continuityDrop: "antenna.radiowaves.left.and.right"
         case .dropShelf: "tray.and.arrow.down"
@@ -130,7 +138,9 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .stripMetadata: .green
         case .specMatrix: .teal
         case .archivePeek: .indigo
+        case .dataTable: .teal
         case .checksum: .green
+        case .checksumManifest: .green
         case .cleanArchive: .indigo
         case .continuityDrop: .teal
         case .dropShelf: .purple
@@ -141,7 +151,7 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .mediaOptimize: "downscale-video"
         case .videoCrop, .videoStoryboard, .imageStudio, .batchResize, .exifFrameWatermark,
-            .colorPalette, .photoCollage, .archivePeek, .checksum, .cleanArchive:
+            .colorPalette, .photoCollage, .archivePeek, .dataTable, .checksum, .checksumManifest, .cleanArchive:
             "filelab"
         case .pdfCompress, .pdfMerge, .pdfOrganize, .pdfBatchOCR, .pdfFillForm,
             .extractPDFTables, .editPDFOutline:
@@ -175,7 +185,9 @@ public enum StudioLensActionKind: String, CaseIterable, Identifiable, Sendable {
         case .stripMetadata: "scrub"
         case .specMatrix: "specMatrix"
         case .archivePeek: "archive-peek"
+        case .dataTable: "data-table"
         case .checksum: "checksum"
+        case .checksumManifest: "checksum-manifest"
         case .cleanArchive: "archive"
         }
     }
@@ -227,6 +239,8 @@ public enum StudioLensInputCategory: String, CaseIterable, Equatable, Sendable {
     case pdf
     case audio
     case zipArchive
+    case tabularData
+    case checksumManifest
     case other
 }
 
@@ -246,6 +260,14 @@ public enum StudioUniversalActionLensEngine: Sendable {
         "m4a", "mp3", "wav", "aiff", "aif", "caf", "flac", "aac", "opus", "ogg",
     ]
 
+    private static let knownTabularExtensions: Set<String> = [
+        "csv", "tsv", "json",
+    ]
+
+    private static let knownManifestExtensions: Set<String> = [
+        "sha256", "sha512",
+    ]
+
     private static let maxSuggestions = 8
 
     /// Classifies `urls` using `UniversalDropClassifier`, filename extensions, and `UTType` conformance, returning
@@ -260,15 +282,23 @@ public enum StudioUniversalActionLensEngine: Sendable {
         var pdfCount = 0
         var audioCount = 0
         var zipCount = 0
+        var tabularCount = 0
+        var manifestCount = 0
+        var folderCount = 0
         var otherCount = 0
 
         for url in urls {
+            if isDirectoryURL(url) {
+                folderCount += 1
+            }
             switch classify(url) {
             case .video: videoCount += 1
             case .image: imageCount += 1
             case .pdf: pdfCount += 1
             case .audio: audioCount += 1
             case .zipArchive: zipCount += 1
+            case .tabularData: tabularCount += 1
+            case .checksumManifest: manifestCount += 1
             case .other: otherCount += 1
             }
         }
@@ -281,6 +311,9 @@ public enum StudioUniversalActionLensEngine: Sendable {
             pdfCount: pdfCount,
             audioCount: audioCount,
             zipCount: zipCount,
+            tabularCount: tabularCount,
+            manifestCount: manifestCount,
+            folderCount: folderCount,
             otherCount: otherCount
         )
 
@@ -291,6 +324,9 @@ public enum StudioUniversalActionLensEngine: Sendable {
             pdfCount: pdfCount,
             audioCount: audioCount,
             zipCount: zipCount,
+            tabularCount: tabularCount,
+            manifestCount: manifestCount,
+            folderCount: folderCount,
             otherCount: otherCount,
             includeMacShelf: includeMacShelf
         )
@@ -306,16 +342,18 @@ public enum StudioUniversalActionLensEngine: Sendable {
         return StudioLensPlan(fileCount: total, summary: summary, suggestions: Array(suggestions))
     }
 
-    /// Classifies a single file URL into a lens input category, distinguishing `.zip` archives from `.aar` vaults
-    /// and generic files.
+    /// Classifies a single file URL into a lens input category, distinguishing `.zip` archives, tabular datasets,
+    /// checksum manifests, `.aar` vaults, and generic files.
     public static func classify(_ url: URL) -> StudioLensInputCategory {
-        guard !url.hasDirectoryPath else { return .other }
+        guard !isDirectoryURL(url) else { return .other }
         let ext = url.pathExtension.lowercased()
 
         if !ext.isEmpty {
             if ext == "zip" { return .zipArchive }
             if ext == "aar" { return .other }
             if ext == "pdf" { return .pdf }
+            if knownTabularExtensions.contains(ext) { return .tabularData }
+            if knownManifestExtensions.contains(ext) { return .checksumManifest }
             if knownVideoExtensions.contains(ext) { return .video }
             if knownImageExtensions.contains(ext) { return .image }
             if knownAudioExtensions.contains(ext) { return .audio }
@@ -341,6 +379,9 @@ public enum StudioUniversalActionLensEngine: Sendable {
         if diskType == .zip {
             return .zipArchive
         }
+        if diskType == .commaSeparatedText || diskType == .tabSeparatedText || diskType == .json {
+            return .tabularData
+        }
         let detected = UniversalDropClassifier.category(
             contentType: diskType,
             isDirectory: false,
@@ -350,6 +391,11 @@ public enum StudioUniversalActionLensEngine: Sendable {
             return mapped
         }
         return diskType.conforms(to: .video) ? .video : .other
+    }
+
+    private static func isDirectoryURL(_ url: URL) -> Bool {
+        if url.hasDirectoryPath { return true }
+        return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 
     private static func mapDropCategory(_ category: DropItemCategory) -> StudioLensInputCategory? {
@@ -369,6 +415,9 @@ public enum StudioUniversalActionLensEngine: Sendable {
         pdfCount: Int,
         audioCount: Int,
         zipCount: Int,
+        tabularCount: Int,
+        manifestCount: Int,
+        folderCount: Int,
         otherCount: Int
     ) -> String {
         if videoCount == total {
@@ -386,6 +435,15 @@ public enum StudioUniversalActionLensEngine: Sendable {
         if zipCount == total {
             return total == 1 ? "1 ZIP Archive ready" : "\(total) ZIP Archives ready"
         }
+        if tabularCount == total {
+            return total == 1 ? "1 Data Table ready" : "\(total) Data Tables ready"
+        }
+        if manifestCount == total {
+            return total == 1 ? "1 Checksum Manifest ready" : "\(total) Checksum Manifests ready"
+        }
+        if folderCount == total {
+            return total == 1 ? "1 Folder ready" : "\(total) Folders ready"
+        }
         if otherCount == total {
             return total == 1 ? "1 File ready" : "\(total) Files ready"
         }
@@ -399,6 +457,9 @@ public enum StudioUniversalActionLensEngine: Sendable {
         pdfCount: Int,
         audioCount: Int,
         zipCount: Int,
+        tabularCount: Int,
+        manifestCount: Int,
+        folderCount: Int,
         otherCount: Int,
         includeMacShelf: Bool
     ) -> [StudioLensActionKind] {
@@ -444,16 +505,29 @@ public enum StudioUniversalActionLensEngine: Sendable {
             return [.archivePeek, .checksum, .cleanArchive, .continuityDrop]
         }
 
+        if tabularCount == total {
+            return [.dataTable, .checksum, .cleanArchive, .continuityDrop]
+        }
+
+        if manifestCount == total {
+            return [.checksumManifest, .checksum, .cleanArchive, .continuityDrop]
+        }
+
         if audioCount == total {
             return [.mediaOptimize, .specMatrix, .stripMetadata, .cleanArchive, .continuityDrop]
         }
 
         if otherCount == total {
+            if folderCount == total {
+                return [.cleanArchive, .checksumManifest, .stripMetadata, .specMatrix, .continuityDrop]
+            }
             return [.cleanArchive, .stripMetadata, .specMatrix, .continuityDrop]
         }
 
         // Mixed file selections across multiple media or document types.
-        if pdfCount > 0, imageCount > 0, videoCount == 0, audioCount == 0, zipCount == 0, otherCount == 0 {
+        if pdfCount > 0, imageCount > 0, videoCount == 0, audioCount == 0, zipCount == 0,
+            tabularCount == 0, manifestCount == 0, otherCount == 0
+        {
             return [.pdfBatchOCR, .cleanArchive, .stripMetadata, .specMatrix, .continuityDrop]
         }
 

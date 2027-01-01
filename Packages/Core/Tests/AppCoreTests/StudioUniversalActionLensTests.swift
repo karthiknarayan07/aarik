@@ -171,6 +171,83 @@ struct StudioUniversalActionLensTests {
         #expect(StudioLensActionKind.exifFrameWatermark.page == "watermark-frame")
     }
 
+    @Test func wave22ActionKindMetadataMatchesSuiteRoutes() {
+        #expect(StudioLensActionKind.dataTable.title == "Open in Data Table Studio")
+        #expect(StudioLensActionKind.dataTable.subtitle == "Filter, sort, profile columns & convert CSV/TSV/JSON")
+        #expect(StudioLensActionKind.dataTable.systemImage == "tablecells.badge.ellipsis")
+        #expect(StudioLensActionKind.dataTable.toolID == "filelab")
+        #expect(StudioLensActionKind.dataTable.page == "data-table")
+
+        #expect(StudioLensActionKind.checksumManifest.title == "Folder Checksum Manifest")
+        #expect(StudioLensActionKind.checksumManifest.subtitle == "Generate or verify SHA-256/512 folder manifests")
+        #expect(StudioLensActionKind.checksumManifest.systemImage == "checkmark.seal.fill")
+        #expect(StudioLensActionKind.checksumManifest.toolID == "filelab")
+        #expect(StudioLensActionKind.checksumManifest.page == "checksum-manifest")
+    }
+
+    @Test func tabularDataFilesPrioritizeDataTableStudio() {
+        let csvURL = URL(filePath: "/tmp/sales.csv")
+        let tsvURL = URL(filePath: "/tmp/ledger.tsv")
+        let jsonURL = URL(filePath: "/tmp/records.json")
+
+        for url in [csvURL, tsvURL, jsonURL] {
+            #expect(StudioUniversalActionLensEngine.classify(url) == .tabularData)
+
+            let plan = StudioUniversalActionLensEngine.plan(for: [url])
+            #expect(plan.fileCount == 1)
+            #expect(plan.summary == "1 Data Table ready")
+            #expect((4...8).contains(plan.suggestions.count))
+
+            let kinds = plan.suggestions.map(\.kind)
+            #expect(kinds.first == .dataTable)
+            #expect(kinds.contains(.checksum))
+            #expect(kinds.contains(.cleanArchive))
+            #expect(kinds.contains(.continuityDrop))
+            #expect(Set(plan.suggestions.map(\.id)).count == plan.suggestions.count)
+        }
+
+        let multiPlan = StudioUniversalActionLensEngine.plan(for: [csvURL, tsvURL])
+        #expect(multiPlan.summary == "2 Data Tables ready")
+        #expect(multiPlan.suggestions.first?.kind == .dataTable)
+    }
+
+    @Test func checksumManifestFilesPrioritizeFolderChecksumManifest() {
+        let sha256URL = URL(filePath: "/tmp/release.sha256")
+        let sha512URL = URL(filePath: "/tmp/release.sha512")
+
+        for url in [sha256URL, sha512URL] {
+            #expect(StudioUniversalActionLensEngine.classify(url) == .checksumManifest)
+
+            let plan = StudioUniversalActionLensEngine.plan(for: [url])
+            #expect(plan.fileCount == 1)
+            #expect(plan.summary == "1 Checksum Manifest ready")
+            #expect((4...8).contains(plan.suggestions.count))
+
+            let kinds = plan.suggestions.map(\.kind)
+            #expect(kinds.first == .checksumManifest)
+            #expect(kinds.contains(.checksum))
+            #expect(kinds.contains(.continuityDrop))
+            #expect(Set(plan.suggestions.map(\.id)).count == plan.suggestions.count)
+        }
+    }
+
+    @Test func singleFolderIncludesChecksumManifestAlongsideArchiveAndPrivacy() {
+        let folderURL = URL(filePath: "/tmp/delivery-folder", directoryHint: .isDirectory)
+        #expect(StudioUniversalActionLensEngine.classify(folderURL) == .other)
+
+        let plan = StudioUniversalActionLensEngine.plan(for: [folderURL])
+        #expect(plan.fileCount == 1)
+        #expect(plan.summary == "1 Folder ready")
+        #expect((4...8).contains(plan.suggestions.count))
+
+        let kinds = plan.suggestions.map(\.kind)
+        #expect(kinds.first == .cleanArchive)
+        #expect(kinds.contains(.checksumManifest))
+        #expect(kinds.contains(.stripMetadata))
+        #expect(kinds.contains(.continuityDrop))
+        #expect(Set(plan.suggestions.map(\.id)).count == plan.suggestions.count)
+    }
+
     @Test func mixedFilesSuggestCrossSuiteArchivePrivacyAndContinuity() {
         let urls = [
             URL(filePath: "/tmp/clip.mp4"),
@@ -199,6 +276,9 @@ struct StudioUniversalActionLensTests {
             [URL(filePath: "/tmp/doc.pdf")],
             [URL(filePath: "/tmp/doc1.pdf"), URL(filePath: "/tmp/doc2.pdf")],
             [URL(filePath: "/tmp/archive.zip")],
+            [URL(filePath: "/tmp/table.csv")],
+            [URL(filePath: "/tmp/checksums.sha256")],
+            [URL(filePath: "/tmp/export-dir", directoryHint: .isDirectory)],
             [URL(filePath: "/tmp/clip.mp4"), URL(filePath: "/tmp/doc.pdf")],
         ]
 

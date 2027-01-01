@@ -709,9 +709,15 @@ final class MacShell {
         case .archivePeek:
             if !urls.isEmpty { fileLab.receive(urls: urls, action: .archivePeek) }
             openTool(id: FileLabTool().id, page: FileLabAction.archivePeek.id)
+        case .dataTable:
+            if !urls.isEmpty { fileLab.receive(urls: urls, action: .dataTable) }
+            openTool(id: FileLabTool().id, page: FileLabAction.dataTable.id)
         case .checksum:
             if !urls.isEmpty { fileLab.receive(urls: urls, action: .checksum) }
             openTool(id: FileLabTool().id, page: FileLabAction.checksum.id)
+        case .checksumManifest:
+            receiveChecksumManifestURLs(urls)
+            openTool(id: FileLabTool().id, page: FileLabAction.checksumManifest.id)
         case .cleanArchive:
             if !urls.isEmpty { fileLab.receive(urls: urls, action: .archive) }
             openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
@@ -770,7 +776,11 @@ final class MacShell {
             }
             if toolID == FileLabTool().id {
                 let action = page.flatMap(FileLabAction.init(rawValue:)) ?? .archive
-                fileLab.receive(urls: urls, action: action)
+                if action == .checksumManifest {
+                    receiveChecksumManifestURLs(urls)
+                } else {
+                    fileLab.receive(urls: urls, action: action)
+                }
                 openTool(id: toolID, page: action.id)
                 toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: action.tint.color)
                 return true
@@ -1110,6 +1120,14 @@ final class MacShell {
                 fileLab.receive(urls: [url], action: .archivePeek)
                 openTool(id: FileLabTool().id, page: FileLabAction.archivePeek.id)
                 toast.show("Opened in Archive Peek & Extract", systemImage: "doc.zipper", tint: .indigo)
+            case .dataTable(let url):
+                fileLab.receive(urls: [url], action: .dataTable)
+                openTool(id: FileLabTool().id, page: FileLabAction.dataTable.id)
+                toast.show("Opened in Data Table Studio", systemImage: "tablecells.badge.ellipsis", tint: .teal)
+            case .checksumManifest(let url):
+                receiveChecksumManifestURLs([url])
+                openTool(id: FileLabTool().id, page: FileLabAction.checksumManifest.id)
+                toast.show("Opened in Folder Checksum Manifest", systemImage: "checkmark.seal.fill", tint: .green)
             }
         case .choose(let summary, let options, let payload):
             pendingSmartPaste = PendingSmartPaste(summary: summary, options: options, payload: payload)
@@ -1219,6 +1237,12 @@ final class MacShell {
         case .archivePeek:
             fileLab.receive(urls: urls, action: .archivePeek)
             openTool(id: FileLabTool().id, page: FileLabAction.archivePeek.id)
+        case .dataTable:
+            fileLab.receive(urls: urls, action: .dataTable)
+            openTool(id: FileLabTool().id, page: FileLabAction.dataTable.id)
+        case .checksumManifest:
+            receiveChecksumManifestURLs(urls)
+            openTool(id: FileLabTool().id, page: FileLabAction.checksumManifest.id)
         case .cleanArchive:
             fileLab.receive(urls: urls, action: .archive)
             openTool(id: FileLabTool().id, page: FileLabAction.archive.id)
@@ -1229,6 +1253,24 @@ final class MacShell {
             dropShelf.stage(urls: urls)
         }
         toast.show("Sent to \(target.title)", systemImage: target.systemImage, tint: target.tint)
+    }
+
+    private func receiveChecksumManifestURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let manifestURL = urls.first { url in
+            let ext = url.pathExtension.lowercased()
+            return !url.hasDirectoryPath && (ext == "sha256" || ext == "sha512")
+        }
+        let folderURL = urls.first { url in
+            let ext = url.pathExtension.lowercased()
+            return url.hasDirectoryPath || (ext != "sha256" && ext != "sha512")
+        }
+        if let folderURL {
+            fileLab.receive(urls: [folderURL], action: .checksumManifest)
+        }
+        if let manifestURL {
+            fileLab.checksumManifest.selectManifest(manifestURL)
+        }
     }
 
     private func replayHistoryEntry(_ entry: StudioNavEntry) {
