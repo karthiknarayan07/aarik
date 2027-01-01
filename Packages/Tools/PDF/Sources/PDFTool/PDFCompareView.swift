@@ -389,6 +389,9 @@ public struct PDFCompareView: View {
                             PDFNoticeBanner(notice: PDFNotice(kind: .failure, text: errorMessage))
                         }
                         if let report = model.report {
+                            if report.changedPageCount == 0 {
+                                identicalStatusCard(report: report)
+                            }
                             summaryBar(report: report)
                             comparisonBody(report: report)
                         } else if !model.isComparing {
@@ -439,13 +442,35 @@ public struct PDFCompareView: View {
             defaultFilename: model.markdownExportFilename
         ) { result in
             switch result {
-            case .success:
-                StudioHaptics.selection()
-                studioToast?.show("Exported Markdown diff", systemImage: "checkmark.circle.fill", tint: .green)
+            case .success(let url):
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Exported \(url.lastPathComponent)",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
             case .failure(let failure):
                 if (failure as? CocoaError)?.code != .userCancelled {
                     model.errorMessage = failure.localizedDescription
                 }
+            }
+        }
+        .onChange(of: model.report) { _, newReport in
+            guard let report = newReport else { return }
+            StudioHaptics.success()
+            if report.changedPageCount == 0 {
+                studioToast?.show(
+                    "PDFs are identical",
+                    systemImage: "checkmark.seal.fill",
+                    tint: .green
+                )
+            } else {
+                let pageWord = report.changedPageCount == 1 ? "page" : "pages"
+                studioToast?.show(
+                    "Found \(report.changedPageCount) changed \(pageWord)",
+                    systemImage: "doc.text.magnifyingglass",
+                    tint: PDFAction.compare.color
+                )
             }
         }
     }
@@ -559,26 +584,38 @@ public struct PDFCompareView: View {
 
     @ViewBuilder private var actionControls: some View {
         if model.isComparing {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
+            let fraction =
+                model.totalPages > 0
+                ? min(max(Double(model.completedPages) / Double(model.totalPages), 0), 1)
+                : 0
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
                     Text(model.progressText)
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                    Spacer()
                     if model.totalPages > 0 {
-                        ProgressView(
-                            value: Double(model.completedPages),
-                            total: Double(max(model.totalPages, 1))
-                        )
-                    } else {
-                        ProgressView()
-                            .progressViewStyle(.linear)
+                        Text("\(Int((fraction * 100).rounded()))%")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
+                    Button("Cancel") { model.cancelComparison() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .keyboardShortcut(.cancelAction)
                 }
-                Button("Cancel") { model.cancelComparison() }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(.cancelAction)
+                if model.totalPages > 0 {
+                    ProgressView(value: fraction)
+                        .progressViewStyle(.linear)
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                }
             }
             .padding(density.cardPadding)
-            .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: PDFAction.compare.color)
             .accessibilityIdentifier("pdf.compare.progress")
         } else {
             HStack(spacing: 10) {
@@ -613,15 +650,57 @@ public struct PDFCompareView: View {
 
     // MARK: Summary Metrics Bar
 
+    private func identicalStatusCard(report: PDFComparisonReport) -> some View {
+        let pageWord = report.pages.count == 1 ? "page" : "pages"
+        return HStack(spacing: 12) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.title2)
+                .foregroundStyle(.green)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("PDFs Match · 0 differences across \(report.pages.count) \(pageWord)")
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(.primary)
+                Text("Both documents stayed completely offline and unchanged.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(density.cardPadding)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pdf.compare.identicalBanner")
+    }
+
     private func summaryBar(report: PDFComparisonReport) -> some View {
         @Bindable var bindableModel = model
+        let totalPageWord = report.pages.count == 1 ? "page" : "pages"
+        let changedPageWord = report.changedPageCount == 1 ? "page" : "pages"
         return VStack(alignment: .leading, spacing: density == .compact ? 8 : 12) {
+            if report.changedPageCount == 0 {
+                Label(
+                    "PDFs Match · 0 differences across \(report.pages.count) \(totalPageWord)",
+                    systemImage: "checkmark.circle.fill"
+                )
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.green)
+            } else {
+                Label(
+                    "Found \(report.changedPageCount) changed \(changedPageWord)"
+                        + " across \(report.pages.count) \(totalPageWord)",
+                    systemImage: "doc.text.magnifyingglass"
+                )
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+            }
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     PDFCompareMetricPill(
                         title: "Changed Pages",
                         value: "\(report.changedPageCount) / \(report.pages.count)",
-                        tint: report.changedPageCount > 0 ? .orange : .secondary
+                        tint: report.changedPageCount > 0 ? .orange : .green
                     )
                     PDFCompareMetricPill(
                         title: "+Added Lines",
@@ -667,7 +746,7 @@ public struct PDFCompareView: View {
     private var copyMarkdownButton: some View {
         Button {
             model.copyMarkdownReport()
-            StudioHaptics.selection()
+            StudioHaptics.success()
             studioToast?.show("Copied Markdown diff", systemImage: "doc.on.clipboard", tint: .green)
         } label: {
             Label(

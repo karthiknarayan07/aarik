@@ -85,12 +85,48 @@ final class PDFPageOrganizerViewModel {
         }
     }
 
+    var rotatedPageCount: Int {
+        pages.filter { $0.rotationDegrees != 0 }.count
+    }
+
+    var deletedPageCount: Int {
+        max(0, originalPageCount - pages.count)
+    }
+
+    var isReordered: Bool {
+        guard originalPageCount > 0 else { return false }
+        if pages.count == originalPageCount {
+            return pages.enumerated().contains { index, spec in spec.sourcePageIndex != index }
+        }
+        return zip(pages, pages.dropFirst()).contains { $0.sourcePageIndex > $1.sourcePageIndex }
+    }
+
+    var pendingEditsSummary: String? {
+        var parts: [String] = []
+        if rotatedPageCount > 0 {
+            let pageWord = rotatedPageCount == 1 ? "page" : "pages"
+            parts.append("\(rotatedPageCount) \(pageWord) rotated")
+        }
+        if deletedPageCount > 0 {
+            parts.append("\(deletedPageCount) deleted")
+        }
+        if isReordered {
+            parts.append(parts.isEmpty ? "Pages reordered" : "reordered")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var canSaveOrganized: Bool {
         sourceURL != nil && !pages.isEmpty && !isLoadingPages && !isExporting
     }
 
     var canExtractSelected: Bool {
         sourceURL != nil && !selectedIDs.isEmpty && !isLoadingPages && !isExporting
+    }
+
+    var exportProgressFraction: Double {
+        guard let progress = exportProgress, progress.total > 0 else { return 0 }
+        return min(max(Double(progress.completed) / Double(progress.total), 0), 1)
     }
 
     var progressText: String {
@@ -448,6 +484,8 @@ public struct PDFPageOrganizerView: View {
     private let workspace: PDFWorkspace
     private let model: PDFPageOrganizerViewModel
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isImporting = false
     @State private var isExportingCopy = false
     @State private var isTargeted = false
@@ -485,6 +523,8 @@ public struct PDFPageOrganizerView: View {
         .safeAreaBar(edge: .bottom) {
             if model.isExporting {
                 workingProgressBar
+                    .padding(.horizontal, density.cardPadding)
+                    .padding(.vertical, 8)
             }
         }
         #if os(macOS)
@@ -535,9 +575,28 @@ public struct PDFPageOrganizerView: View {
             contentType: .pdf,
             defaultFilename: model.exportResult?.url.deletingPathExtension().lastPathComponent
         ) { result in
-            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
-                model.errorMessage = "The copy could not be saved: \(error.localizedDescription)"
+            switch result {
+            case .success(let url):
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Saved \(url.lastPathComponent)",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    model.errorMessage = "The copy could not be saved: \(error.localizedDescription)"
+                }
             }
+        }
+        .onChange(of: model.exportResult) { _, newResult in
+            guard let result = newResult else { return }
+            StudioHaptics.success()
+            let toastTitle =
+                result.kind == .extractSelected
+                ? "Extracted \(result.url.lastPathComponent)"
+                : "Created \(result.url.lastPathComponent)"
+            studioToast?.show(toastTitle, systemImage: "checkmark.circle.fill", tint: .green)
         }
         .onAppear {
             if model.sourceURL == nil, let existing = workspace.preferredDocumentURL {
@@ -664,6 +723,17 @@ public struct PDFPageOrganizerView: View {
                 Spacer(minLength: 8)
             }
 
+            if let editsSummary = model.pendingEditsSummary {
+                Label(editsSummary, systemImage: "pencil.circle.fill")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.orange.opacity(0.14), in: Capsule())
+                    .lineLimit(1)
+                    .accessibilityIdentifier("pdf.organizer.pendingEdits")
+            }
+
             if !model.selectedIDs.isEmpty {
                 Text("\(model.selectedIDs.count) selected")
                     .font(.caption.monospacedDigit().weight(.semibold))
@@ -684,6 +754,7 @@ public struct PDFPageOrganizerView: View {
         .padding(.horizontal, density.cardPadding)
         .padding(.vertical, density.rowVerticalPadding + 2)
         .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: model.pendingEditsSummary)
     }
 
     private var emptyPagesNotice: some View {
@@ -692,8 +763,13 @@ public struct PDFPageOrganizerView: View {
                 .font(.headline)
                 .foregroundStyle(.secondary)
             Button("Restore Original Pages", systemImage: "arrow.uturn.backward") {
-                StudioHaptics.selection()
+                StudioHaptics.lightImpact()
                 model.reset()
+                studioToast?.show(
+                    "Restored original pages",
+                    systemImage: "arrow.uturn.backward.circle.fill",
+                    tint: PDFAction.organize.color
+                )
             }
             .buttonStyle(.borderedProminent)
         }
@@ -794,7 +870,7 @@ public struct PDFPageOrganizerView: View {
         Section("Page Actions") {
             HStack(spacing: 8) {
                 Button {
-                    StudioHaptics.selection()
+                    StudioHaptics.lightImpact()
                     model.rotateSelectedCounterclockwise()
                 } label: {
                     Label("Rotate Left", systemImage: "rotate.left")
@@ -803,7 +879,7 @@ public struct PDFPageOrganizerView: View {
                 .disabled(model.selectedIDs.isEmpty || model.isExporting)
 
                 Button {
-                    StudioHaptics.selection()
+                    StudioHaptics.lightImpact()
                     model.rotateSelected()
                 } label: {
                     Label("Rotate Right", systemImage: "rotate.right")
@@ -816,7 +892,7 @@ public struct PDFPageOrganizerView: View {
 
             HStack(spacing: 8) {
                 Button(role: .destructive) {
-                    StudioHaptics.selection()
+                    StudioHaptics.lightImpact()
                     model.deleteSelected()
                 } label: {
                     Label("Delete", systemImage: "trash")
@@ -825,8 +901,13 @@ public struct PDFPageOrganizerView: View {
                 .disabled(model.selectedIDs.isEmpty || model.isExporting)
 
                 Button {
-                    StudioHaptics.selection()
+                    StudioHaptics.lightImpact()
                     model.reset()
+                    studioToast?.show(
+                        "Restored original pages",
+                        systemImage: "arrow.uturn.backward.circle.fill",
+                        tint: PDFAction.organize.color
+                    )
                 } label: {
                     Label("Restore", systemImage: "arrow.uturn.backward")
                         .frame(maxWidth: .infinity)
@@ -837,7 +918,7 @@ public struct PDFPageOrganizerView: View {
             .controlSize(.small)
 
             Button {
-                StudioHaptics.selection()
+                StudioHaptics.lightImpact()
                 model.reverseOrder()
             } label: {
                 Label("Reverse Order", systemImage: "arrow.up.arrow.down")
@@ -856,13 +937,38 @@ public struct PDFPageOrganizerView: View {
             : "\(model.pages.count) pages · \(model.selectedIDs.count) selected"
 
         return Section("Export") {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(summaryText)
                     .font(.subheadline)
                     .monospacedDigit()
+                if let editsSummary = model.pendingEditsSummary {
+                    Text(editsSummary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.orange)
+                        .monospacedDigit()
+                }
                 Text("The original PDF is never modified.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if model.isExporting {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(model.progressText)
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                        Spacer()
+                        Text("\(Int((model.exportProgressFraction * 100).rounded()))%")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: model.exportProgressFraction)
+                        .progressViewStyle(.linear)
+                }
+                .padding(.vertical, 2)
             }
 
             Button {
@@ -902,20 +1008,29 @@ public struct PDFPageOrganizerView: View {
     // MARK: Progress & Result Bars
 
     private var workingProgressBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
+        let percent = Int((model.exportProgressFraction * 100).rounded())
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
                 Text(model.progressText)
-                    .font(.subheadline)
-                ProgressView(
-                    value: Double(model.exportProgress?.completed ?? 0),
-                    total: Double(max(model.exportProgress?.total ?? 1, 1))
-                )
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                Spacer(minLength: 8)
+                Text("\(percent)%")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button("Cancel", role: .cancel) { model.cancelExport() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
             }
-            Button("Cancel", role: .cancel) { model.cancelExport() }
-                .keyboardShortcut(.cancelAction)
+            ProgressView(value: model.exportProgressFraction)
+                .progressViewStyle(.linear)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 12)
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 4)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: PDFAction.organize.color)
         .accessibilityIdentifier("pdf.organizer.progress")
     }
 
@@ -1025,11 +1140,13 @@ private struct PDFOrganizerPageCard: View {
             }
             .contentShape(.rect)
             .onTapGesture {
+                StudioHaptics.selection()
                 model.toggleSelection(spec.id)
             }
             .draggable(spec.id.uuidString)
             .dropDestination(for: String.self) { items, _ in
                 guard let raw = items.first, let draggedID = UUID(uuidString: raw) else { return false }
+                StudioHaptics.lightImpact()
                 model.movePage(draggedID, before: spec.id)
                 return true
             } isTargeted: { targeted in
@@ -1082,6 +1199,7 @@ private struct PDFOrganizerPageCard: View {
 
     private var selectionCheckbox: some View {
         Button {
+            StudioHaptics.selection()
             model.toggleSelection(spec.id)
         } label: {
             Image(systemName: isSelected ? "checkmark.square.fill" : "square")
@@ -1098,6 +1216,7 @@ private struct PDFOrganizerPageCard: View {
     private var perPageControls: some View {
         HStack(spacing: 6) {
             Button {
+                StudioHaptics.lightImpact()
                 model.movePageLeft(spec.id)
             } label: {
                 Image(systemName: "arrow.left")
@@ -1107,6 +1226,7 @@ private struct PDFOrganizerPageCard: View {
             .accessibilityLabel("Move page \(position + 1) left")
 
             Button {
+                StudioHaptics.lightImpact()
                 model.rotatePage(spec.id)
             } label: {
                 Image(systemName: "rotate.right")
@@ -1116,6 +1236,7 @@ private struct PDFOrganizerPageCard: View {
             .accessibilityLabel("Rotate page \(position + 1) 90 degrees")
 
             Button {
+                StudioHaptics.lightImpact()
                 model.movePageRight(spec.id)
             } label: {
                 Image(systemName: "arrow.right")
@@ -1125,6 +1246,7 @@ private struct PDFOrganizerPageCard: View {
             .accessibilityLabel("Move page \(position + 1) right")
 
             Button(role: .destructive) {
+                StudioHaptics.lightImpact()
                 model.deletePage(spec.id)
             } label: {
                 Image(systemName: "trash")

@@ -618,6 +618,26 @@ public struct BatchVisionOCRView: View {
                 }
             }
         }
+        .onChange(of: model.isRunning) { wasRunning, isRunning in
+            guard wasRunning && !isRunning && !model.results.isEmpty else { return }
+            let fileWord = model.results.count == 1 ? "file" : "files"
+            if model.totalWords == 0 {
+                StudioHaptics.selection()
+                studioToast?.show(
+                    "Finished scanning \(model.results.count) \(fileWord) · No readable text detected",
+                    systemImage: "doc.text.magnifyingglass",
+                    tint: .orange
+                )
+            } else {
+                StudioHaptics.success()
+                let wordLabel = model.totalWords == 1 ? "word" : "words"
+                studioToast?.show(
+                    "Extracted \(model.totalWords) \(wordLabel) from \(model.results.count) \(fileWord)",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            }
+        }
         .onChange(of: model.lastExportSummary) { _, newValue in
             guard let summary = newValue else { return }
             StudioHaptics.success()
@@ -691,6 +711,12 @@ public struct BatchVisionOCRView: View {
             if let exportSummary = model.lastExportSummary {
                 Section {
                     exportSummaryBanner(exportSummary)
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(.init())
+            } else if !model.results.isEmpty && !model.isRunning {
+                Section {
+                    ocrCompletionBanner
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(.init())
@@ -889,6 +915,7 @@ public struct BatchVisionOCRView: View {
 
     private var exportCombinedButton: some View {
         Button {
+            StudioHaptics.selection()
             isExportingCombined = true
         } label: {
             Label("Export Combined File…", systemImage: "square.and.arrow.down")
@@ -900,6 +927,7 @@ public struct BatchVisionOCRView: View {
 
     private var exportPerFileFolderButton: some View {
         Button {
+            StudioHaptics.selection()
             isPickingExportFolder = true
         } label: {
             Label("Export Per-File .txt Folder…", systemImage: "folder.badge.plus")
@@ -1102,38 +1130,84 @@ public struct BatchVisionOCRView: View {
         .accessibilityLabel("Copy \(value)")
     }
 
-    private func exportSummaryBanner(_ summary: BatchOCRExportSummary) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
-                .symbolRenderingMode(.multicolor)
-                .font(.title3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(summary.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(summary.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    @ViewBuilder
+    private var ocrCompletionBanner: some View {
+        let fileWord = model.results.count == 1 ? "file" : "files"
+        if model.totalWords == 0 {
+            HStack(spacing: 12) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Finished scanning \(model.results.count) \(fileWord) · No readable text detected")
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                    Text("Try Accurate mode or choose sharper images and PDFs with visible text.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .orange)
+            .accessibilityIdentifier("pdf.batchOCR.zeroTextBanner")
+        } else {
+            let pageWord = model.totalPages == 1 ? "page" : "pages"
+            let wordLabel = model.totalWords == 1 ? "word" : "words"
+            StudioResultBar(
+                title: "Finished scanning \(model.results.count) \(fileWord)",
+                subtitle: "\(model.totalPages) \(pageWord) · \(model.totalWords) \(wordLabel) extracted",
+                tint: .green
+            ) {
+                Button("Copy All", systemImage: "doc.on.doc") {
+                    model.copyAll(format: .markdown)
+                    StudioHaptics.selection()
+                    studioToast?.show("Copied Markdown", systemImage: "doc.on.doc.fill", tint: .green)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Export…", systemImage: "square.and.arrow.down") {
+                    StudioHaptics.selection()
+                    isExportingCombined = true
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .accessibilityIdentifier("pdf.batchOCR.completionBanner")
+        }
+    }
+
+    private func exportSummaryBanner(_ summary: BatchOCRExportSummary) -> some View {
+        StudioResultBar(
+            title: summary.title,
+            subtitle: summary.detail,
+            tint: .green,
+            outputURLs: summary.urls
+        ) {
             #if os(macOS)
                 if !summary.urls.isEmpty {
                     Button("Reveal in Finder", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting(summary.urls)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 }
             #endif
+            if let firstURL = summary.urls.first {
+                ShareLink(item: firstURL) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
             Button("Dismiss") {
                 model.dismissExportSummary()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
-        .padding(density.cardPadding)
-        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
         .accessibilityIdentifier("pdf.batchOCR.exportSummary")
     }
 
@@ -1141,13 +1215,17 @@ public struct BatchVisionOCRView: View {
 
     @ViewBuilder private var bottomBar: some View {
         if model.isRunning {
+            let completed = model.progress?.completedCount ?? 0
+            let total = max(model.progress?.totalCount ?? model.inputURLs.count, 1)
+            let currentIndex = min(completed + 1, total)
+            let percent = Int((model.progressFraction * 100).rounded())
+            let currentName = model.progress?.currentFileName ?? ""
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
-                    let completed = model.progress?.completedCount ?? 0
-                    let total = max(model.progress?.totalCount ?? model.inputURLs.count, 1)
-                    let currentName = model.progress?.currentFileName ?? ""
+                    ProgressView()
+                        .controlSize(.small)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Scanning \(completed) / \(total)")
+                        Text("Scanning file \(currentIndex) of \(total)…")
                             .font(.subheadline.weight(.medium))
                             .monospacedDigit()
                         if !currentName.isEmpty {
@@ -1159,14 +1237,21 @@ public struct BatchVisionOCRView: View {
                         }
                     }
                     Spacer()
+                    Text("\(percent)%")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
                     Button("Cancel") { model.cancelActiveWork() }
                         .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("pdf.batchOCR.cancel")
                 }
                 ProgressView(value: model.progressFraction)
                     .progressViewStyle(.linear)
             }
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: Self.accentColor)
             .accessibilityIdentifier("pdf.batchOCR.progress")
         } else if model.isExportingFolder {
             HStack(spacing: 12) {
@@ -1176,8 +1261,13 @@ public struct BatchVisionOCRView: View {
                     .font(.subheadline)
                 Spacer()
                 Button("Cancel") { model.cancelActiveWork() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
+            .padding(.horizontal, density.cardPadding)
+            .padding(.vertical, density.rowVerticalPadding + 4)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: Self.accentColor)
         } else {
             let queuedWord = model.inputURLs.count == 1 ? "file" : "files"
             let scannedWord = model.results.count == 1 ? "file" : "files"
@@ -1193,6 +1283,7 @@ public struct BatchVisionOCRView: View {
                     .monospacedDigit()
                 Spacer()
                 Button("Run Batch OCR") {
+                    StudioHaptics.lightImpact()
                     model.runBatchOCR()
                 }
                 .buttonStyle(.borderedProminent)

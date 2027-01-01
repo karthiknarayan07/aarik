@@ -59,6 +59,7 @@ private struct FileLabActionContent: View {
     @State private var exportURL: URL?
     @State private var isTargeted = false
     @State private var copiedKey: String?
+    @State private var pendingQRGeneration = false
 
     var body: some View {
         Form {
@@ -87,16 +88,20 @@ private struct FileLabActionContent: View {
                 HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
                     Text(model.statusText ?? "Working…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium))
                     Spacer()
                     Button("Cancel", role: .cancel) { model.cancelWork() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .keyboardShortcut(.cancelAction)
                         .help("Cancel current operation")
                         .accessibilityLabel("Cancel work")
                 }
                 .padding(.horizontal, density.cardPadding)
                 .padding(.vertical, density.rowVerticalPadding + 4)
+                .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: model.action.color)
+                .padding(.horizontal, density.cardPadding)
+                .padding(.vertical, 8)
             } else if model.action == .archive,
                 model.archiveOutputURL != nil || model.decryptedOutputDirectory != nil
             {
@@ -164,8 +169,18 @@ private struct FileLabActionContent: View {
             contentType: .data,
             defaultFilename: exportURL?.lastPathComponent
         ) { result in
-            if case .failure(let failure) = result, (failure as? CocoaError)?.code != .userCancelled {
-                model.error = "Could not save archive: \(failure.localizedDescription)"
+            switch result {
+            case .success(let url):
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Saved \(url.lastPathComponent)",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            case .failure(let failure):
+                if (failure as? CocoaError)?.code != .userCancelled {
+                    model.error = "Could not save archive: \(failure.localizedDescription)"
+                }
             }
         }
         .fileExporter(
@@ -174,9 +189,44 @@ private struct FileLabActionContent: View {
             contentType: .png,
             defaultFilename: "QR-Code"
         ) { result in
-            if case .failure(let failure) = result, (failure as? CocoaError)?.code != .userCancelled {
-                model.error = "Could not save QR code: \(failure.localizedDescription)"
+            switch result {
+            case .success(let url):
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Saved \(url.lastPathComponent)",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            case .failure(let failure):
+                if (failure as? CocoaError)?.code != .userCancelled {
+                    model.error = "Could not save QR code: \(failure.localizedDescription)"
+                }
             }
+        }
+        .onChange(of: model.isWorking) { wasWorking, isWorking in
+            guard wasWorking && !isWorking else { return }
+            if pendingQRGeneration {
+                pendingQRGeneration = false
+                if model.error == nil && model.generatedQRImage != nil {
+                    StudioHaptics.success()
+                    studioToast?.show("QR code generated", systemImage: "qrcode", tint: .green)
+                }
+            }
+        }
+        .onChange(of: model.decodedBarcodes) { _, newCodes in
+            guard !newCodes.isEmpty else { return }
+            StudioHaptics.success()
+            let label = newCodes.count == 1 ? "code" : "codes"
+            studioToast?.show("Found \(newCodes.count) \(label)", systemImage: "qrcode.viewfinder", tint: .green)
+        }
+        .onChange(of: model.checksumReport) { _, newReport in
+            guard newReport != nil else { return }
+            StudioHaptics.success()
+            studioToast?.show(
+                "SHA-256 & SHA-512 computed",
+                systemImage: "checkmark.shield.fill",
+                tint: .green
+            )
         }
         .onChange(of: model.archiveOutputURL) { _, newURL in
             guard let newURL else { return }
@@ -200,6 +250,7 @@ private struct FileLabActionContent: View {
             outputURLs: [out]
         ) {
             Button("Save…", systemImage: "square.and.arrow.down") {
+                StudioHaptics.selection()
                 exportURL = out
                 isExporting = true
             }
@@ -291,13 +342,16 @@ private struct FileLabActionContent: View {
                 SecureField("Passphrase", text: $model.archivePassword)
             }
             let passwordBlank = model.archivePassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            Button("Create Archive") { model.createArchive() }
-                .buttonStyle(.borderedProminent)
-                .disabled(
-                    model.isWorking || model.inputURLs.isEmpty
-                        || (model.archiveMode == .encryptedVault && passwordBlank))
-                .help("Build archive from the selected files")
-                .accessibilityLabel("Create archive")
+            Button("Create Archive") {
+                StudioHaptics.lightImpact()
+                model.createArchive()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(
+                model.isWorking || model.inputURLs.isEmpty
+                    || (model.archiveMode == .encryptedVault && passwordBlank))
+            .help("Build archive from the selected files")
+            .accessibilityLabel("Create archive")
         }
         Section("Unlock Encrypted Vault (.aar)") {
             if let vault = model.decryptVaultURL {
@@ -319,11 +373,14 @@ private struct FileLabActionContent: View {
             if model.decryptVaultURL != nil {
                 SecureField("Passphrase", text: $model.decryptPassword)
                 let blank = model.decryptPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button("Unlock & Extract To…") { isPickingDecryptFolder = true }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.isWorking || blank)
-                    .help("Choose a destination folder and decrypt the vault")
-                    .accessibilityLabel("Unlock and extract vault")
+                Button("Unlock & Extract To…") {
+                    StudioHaptics.lightImpact()
+                    isPickingDecryptFolder = true
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.isWorking || blank)
+                .help("Choose a destination folder and decrypt the vault")
+                .accessibilityLabel("Unlock and extract vault")
             }
         }
     }
@@ -332,11 +389,15 @@ private struct FileLabActionContent: View {
         Section("Generate QR Code") {
             TextField("URL, Wi-Fi config, or text", text: $model.qrText, axis: .vertical)
                 .lineLimit(2...4)
-            Button("Generate QR") { model.generateQR() }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.isWorking || model.qrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help("Generate an offline QR code image")
-                .accessibilityLabel("Generate QR code")
+            Button("Generate QR") {
+                StudioHaptics.lightImpact()
+                pendingQRGeneration = true
+                model.generateQR()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isWorking || model.qrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .help("Generate an offline QR code image")
+            .accessibilityLabel("Generate QR code")
             if let cgImage = model.generatedQRImage {
                 VStack(alignment: .leading, spacing: 10) {
                     Image(decorative: cgImage, scale: 1)
@@ -346,6 +407,7 @@ private struct FileLabActionContent: View {
                         .frame(width: 180, height: 180)
                     HStack {
                         Button("Save PNG…", systemImage: "square.and.arrow.down") {
+                            StudioHaptics.selection()
                             isExportingQR = true
                         }
                         .buttonStyle(.borderedProminent)

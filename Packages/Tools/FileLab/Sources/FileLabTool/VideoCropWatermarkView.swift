@@ -374,9 +374,11 @@ public struct VideoCropWatermarkView: View {
 
     @Bindable private var model: VideoCropWatermarkModel
     @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isImportingVideo = false
+    @State private var isSavingCopy = false
     @State private var isTargeted = false
     @State private var canvasMode: CanvasMode = .cropFrame
     @State private var splitFraction: CGFloat = 0.5
@@ -423,6 +425,8 @@ public struct VideoCropWatermarkView: View {
         .safeAreaBar(edge: .bottom) {
             if model.isWorking {
                 workingProgressBar
+                    .padding(.horizontal, density.cardPadding)
+                    .padding(.vertical, 8)
             }
         }
         #if os(macOS)
@@ -472,6 +476,35 @@ public struct VideoCropWatermarkView: View {
                 }
             }
         #endif
+        .fileExporter(
+            isPresented: $isSavingCopy,
+            document: VideoCropExportDocument(url: model.lastResult?.outputURL),
+            contentType: .mpeg4Movie,
+            defaultFilename: model.lastResult?.outputURL.deletingPathExtension().lastPathComponent
+        ) { result in
+            switch result {
+            case .success(let url):
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Saved \(url.lastPathComponent)",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    model.error = "Could not save video: \(error.localizedDescription)"
+                }
+            }
+        }
+        .onChange(of: model.lastResult) { _, newResult in
+            guard let result = newResult else { return }
+            StudioHaptics.success()
+            studioToast?.show(
+                "Exported \(result.outputURL.lastPathComponent)",
+                systemImage: "checkmark.circle.fill",
+                tint: .green
+            )
+        }
         .onChange(of: canCompare) { _, available in
             if !available && canvasMode != .cropFrame {
                 canvasMode = .cropFrame
@@ -863,22 +896,28 @@ public struct VideoCropWatermarkView: View {
     }
 
     private var workingProgressBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
+        let percent = Int((model.progress * 100).rounded())
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
                 Text(model.statusText ?? "Exporting reframed video…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(Int((model.progress * 100).rounded()))%")
-                    .font(.caption.monospacedDigit())
+                    .font(.subheadline.weight(.medium))
+                Spacer(minLength: 8)
+                Text("\(percent)%")
+                    .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
                 Button("Cancel", role: .cancel) { model.cancelWork() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
             ProgressView(value: model.progress)
+                .progressViewStyle(.linear)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 12)
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 4)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: Self.accentColor)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -922,16 +961,30 @@ public struct VideoCropWatermarkView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
 
+                Button("Save Copy…", systemImage: "square.and.arrow.down") {
+                    StudioHaptics.selection()
+                    isSavingCopy = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
                 ShareLink(item: result.outputURL) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             #else
+                Button("Save…", systemImage: "square.and.arrow.down") {
+                    StudioHaptics.selection()
+                    isSavingCopy = true
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
                 ShareLink(item: result.outputURL) {
                     Label("Share Video", systemImage: "square.and.arrow.up")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
             #endif
         }
@@ -1183,6 +1236,7 @@ public struct VideoCropWatermarkView: View {
             Button("Reset Crop", systemImage: "arrow.counterclockwise") {
                 StudioHaptics.selection()
                 model.resetCrop()
+                studioToast?.show("Crop reset", systemImage: "arrow.counterclockwise", tint: Self.accentColor)
             }
             .buttonStyle(.bordered)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1284,6 +1338,27 @@ public struct VideoCropWatermarkView: View {
                 }
             }
             .disabled(model.isWorking)
+
+            if model.isWorking {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(model.statusText ?? "Exporting reframed video…")
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                        Text("\(Int((model.progress * 100).rounded()))%")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: model.progress)
+                        .progressViewStyle(.linear)
+                    Button("Cancel Export", role: .cancel) { model.cancelWork() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(.vertical, 2)
+            }
 
             Button {
                 StudioHaptics.lightImpact()
@@ -1485,5 +1560,21 @@ public struct VideoCropWatermarkView: View {
             return true
         }
         return false
+    }
+}
+
+private struct VideoCropExportDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.mpeg4Movie, .movie] }
+    let url: URL?
+
+    init(url: URL?) { self.url = url }
+
+    init(configuration: ReadConfiguration) throws {
+        self.url = nil
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        guard let url else { throw CocoaError(.fileReadNoSuchFile) }
+        return try FileWrapper(url: url, options: [])
     }
 }
