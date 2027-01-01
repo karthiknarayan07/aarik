@@ -225,6 +225,23 @@ public final class FolderDiffViewModel {
                 guard let self else { return }
                 self.report = result
                 self.selectedFilter = nil
+                let diffCount = result.onlyInLeftCount + result.onlyInRightCount + result.modifiedCount
+                if diffCount == 0 {
+                    self.lastToast = FolderDiffToast(
+                        id: UUID(),
+                        title: "Folders match · 0 differences",
+                        systemImage: "checkmark.circle.fill",
+                        isTrash: false
+                    )
+                } else {
+                    let diffWord = diffCount == 1 ? "difference" : "differences"
+                    self.lastToast = FolderDiffToast(
+                        id: UUID(),
+                        title: "Comparison complete · \(diffCount) \(diffWord)",
+                        systemImage: "checkmark.circle.fill",
+                        isTrash: false
+                    )
+                }
                 self.isWorking = false
             } catch is CancellationError {
                 self?.isWorking = false
@@ -331,12 +348,14 @@ public final class FolderDiffViewModel {
                 let removedPaths = Set(targets.map { $0.standardizedFileURL.path })
                 let count = removedPaths.count
                 let copyWord = count == 1 ? "copy" : "copies"
+                let reclaimed = ByteCountFormatter.string(
+                    fromByteCount: summary.reclaimedBytes, countStyle: .file)
                 guard let self else { return }
                 self.report = currentReport.removingTrashedRightCopies(standardizedPaths: removedPaths)
                 self.statusMessage = "\(summary.statusText) Left originals stayed untouched."
                 self.lastToast = FolderDiffToast(
                     id: UUID(),
-                    title: "Moved \(count) identical \(copyWord) to Trash",
+                    title: "Moved \(count) identical \(copyWord) (\(reclaimed)) to Trash",
                     systemImage: "trash",
                     isTrash: true
                 )
@@ -600,12 +619,77 @@ public struct FolderDiffView: View {
                 }
             }
 
-            if let report = model.report {
+            if model.isWorking && model.report == nil {
+                comparingProgressSection
+            } else if let report = model.report {
+                if report.onlyInLeftCount == 0 && report.onlyInRightCount == 0 && report.modifiedCount == 0 {
+                    identicalFoldersSection(report)
+                }
                 summaryAndActionsSection(report)
                 resultsSection(report)
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var comparingProgressSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    let label =
+                        model.scannedFileCount > 0
+                        ? "\(model.workingLabel) (\(model.scannedFileCount) files)"
+                        : model.workingLabel
+                    Text(label)
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                    Text("Inspecting paths and verifying content locally.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: CleanerAction.folderDiff.color)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private func identicalFoldersSection(_ report: FolderDiffReport) -> some View {
+        let count = report.identicalCount
+        let fileWord = count == 1 ? "file" : "files"
+        let detail =
+            report.entries.isEmpty
+            ? "Both folders are empty (0 differences)."
+            : "All \(count) \(fileWord) match across \(report.leftRoot.lastPathComponent) and "
+                + "\(report.rightRoot.lastPathComponent) with 0 differences."
+
+        return Section {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.title2)
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Folders Are Identical")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(detail)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     // MARK: - Dual Folder Targets
@@ -1067,9 +1151,21 @@ public struct FolderDiffView: View {
                 Menu {
                     Button("Reveal Left Copy in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([leftURL])
+                        StudioHaptics.selection()
+                        studioToast?.show(
+                            "Revealed \(entry.fileName) in Finder",
+                            systemImage: "folder",
+                            tint: .secondary
+                        )
                     }
                     Button("Reveal Right Copy in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([rightURL])
+                        StudioHaptics.selection()
+                        studioToast?.show(
+                            "Revealed \(entry.fileName) in Finder",
+                            systemImage: "folder",
+                            tint: .secondary
+                        )
                     }
                 } label: {
                     Image(systemName: "folder")
@@ -1082,6 +1178,12 @@ public struct FolderDiffView: View {
             } else if let url = entry.primaryURL {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
+                    StudioHaptics.selection()
+                    studioToast?.show(
+                        "Revealed \(entry.fileName) in Finder",
+                        systemImage: "folder",
+                        tint: .secondary
+                    )
                 } label: {
                     Image(systemName: "folder")
                         .foregroundStyle(.secondary)
@@ -1129,8 +1231,11 @@ public struct FolderDiffView: View {
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Cancel", role: .cancel) { model.cancelWork() }
-                    .keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) {
+                    StudioHaptics.selection()
+                    model.cancelWork()
+                }
+                .keyboardShortcut(.cancelAction)
             } else {
                 Button("Compare Folders") {
                     StudioHaptics.lightImpact()
@@ -1146,6 +1251,11 @@ public struct FolderDiffView: View {
                 Button {
                     StudioHaptics.selection()
                     model.swapFolders()
+                    studioToast?.show(
+                        "Swapped Left and Right folders",
+                        systemImage: "arrow.left.arrow.right",
+                        tint: CleanerAction.folderDiff.color
+                    )
                 } label: {
                     Label("Swap", systemImage: "arrow.left.arrow.right")
                 }

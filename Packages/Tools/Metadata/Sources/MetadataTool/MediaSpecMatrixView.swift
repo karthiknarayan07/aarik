@@ -20,6 +20,12 @@ struct MediaSpecMatrixView: View {
         model.inputURLs.count < MediaSpecMatrixAnalyzer.maxFiles
     }
 
+    private var analyzingStatusText: String {
+        let count = min(model.inputURLs.count, MediaSpecMatrixAnalyzer.maxFiles)
+        let fileWord = count == 1 ? "file" : "files"
+        return "Analyzing \(count) \(fileWord)…"
+    }
+
     var body: some View {
         Group {
             if model.inputURLs.isEmpty {
@@ -34,6 +40,7 @@ struct MediaSpecMatrixView: View {
         .dropDestination(for: URL.self) { urls, _ in
             let valid = urls.filter(MetadataWorkspace.isSupported)
             guard !valid.isEmpty else { return false }
+            StudioHaptics.selection()
             model.addFiles(valid)
             return true
         } isTargeted: { targeted in
@@ -47,9 +54,24 @@ struct MediaSpecMatrixView: View {
             allowedContentTypes: MetadataAction.allowedContentTypes,
             allowsMultipleSelection: true
         ) { result in
-            if case .success(let urls) = result {
+            if case .success(let urls) = result, !urls.isEmpty {
+                StudioHaptics.selection()
                 model.addFiles(urls)
             }
+        }
+        .onChange(of: model.specMatrixReport) { _, newReport in
+            guard let newReport, !newReport.columns.isEmpty else { return }
+            let count = newReport.columns.count
+            let fileWord = count == 1 ? "file" : "files"
+            StudioHaptics.success()
+            studioToast?.show(
+                "Compared \(count) \(fileWord)",
+                systemImage: "checkmark.circle.fill",
+                tint: .green
+            )
+        }
+        .onChange(of: model.specMatrixOnlyDifferences) {
+            StudioHaptics.selection()
         }
     }
 
@@ -108,20 +130,26 @@ struct MediaSpecMatrixView: View {
 
                     matrixSection(for: report)
                 } else if model.isWorking {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         ProgressView().controlSize(.small)
-                        Text("Inspecting specifications…")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(analyzingStatusText)
+                                .font(.callout.weight(.semibold).monospacedDigit())
+                            Text("Reading codecs, dimensions, color profiles, and document metadata locally.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
                         Button("Cancel", role: .cancel) {
+                            StudioHaptics.selection()
                             model.cancelWork()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .keyboardShortcut(.cancelAction)
                     }
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(density.cardPadding)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: model.action.color)
                 }
             }
             .padding()
@@ -164,13 +192,19 @@ struct MediaSpecMatrixView: View {
                     .font(.headline.monospacedDigit())
 
                 if model.isWorking {
-                    ProgressView().controlSize(.small)
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(analyzingStatusText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Spacer()
 
                 if model.isWorking && model.specMatrixReport != nil {
                     Button("Cancel", role: .cancel) {
+                        StudioHaptics.selection()
                         model.cancelWork()
                     }
                     .buttonStyle(.bordered)
@@ -189,6 +223,7 @@ struct MediaSpecMatrixView: View {
                 .accessibilityIdentifier("metadata.specMatrix.addFiles")
 
                 Button("Clear", role: .destructive) {
+                    StudioHaptics.selection()
                     searchText = ""
                     model.clearAll()
                 }
@@ -220,6 +255,7 @@ struct MediaSpecMatrixView: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: 170, alignment: .leading)
             Button {
+                StudioHaptics.selection()
                 model.removeFile(url: url)
             } label: {
                 Image(systemName: "xmark.circle.fill")
@@ -365,7 +401,7 @@ struct MediaSpecMatrixView: View {
         Button {
             model.copySpecMatrix(as: .csv)
             StudioHaptics.selection()
-            studioToast?.show("Copied CSV", systemImage: "doc.on.doc.fill", tint: .green)
+            studioToast?.show("Copied CSV table", systemImage: "doc.on.doc.fill", tint: .green)
         } label: {
             Label(
                 copiedCSV ? "Copied CSV" : "Copy CSV",
@@ -396,6 +432,7 @@ struct MediaSpecMatrixView: View {
             }
 
         if displayedRows.isEmpty {
+            let isAllMatch = trimmedQuery.isEmpty && model.specMatrixOnlyDifferences
             HStack(spacing: 10) {
                 Image(systemName: trimmedQuery.isEmpty ? "checkmark.circle.fill" : "magnifyingglass")
                     .foregroundStyle(trimmedQuery.isEmpty ? Color.green : Color.secondary)
@@ -408,11 +445,14 @@ struct MediaSpecMatrixView: View {
                             : "No readable specifications were found for the selected files."
                 )
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isAllMatch ? Color.primary : Color.secondary)
                 Spacer(minLength: 0)
             }
-            .padding(14)
-            .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 12))
+            .padding(density.cardPadding)
+            .studioGlassSurface(
+                cornerRadius: density.cardCornerRadius,
+                tint: isAllMatch ? .green : nil
+            )
         } else {
             HStack(alignment: .top, spacing: 0) {
                 stickyLabelColumn(rows: displayedRows)

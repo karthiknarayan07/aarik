@@ -1,3 +1,4 @@
+import AppCore
 #if os(macOS)
     import AppKit
 #endif
@@ -18,11 +19,15 @@ extension StorageCategory {
 
 /// Standalone visual storage breakdown view wrapping `StorageBreakdownSections` in a grouped form.
 public struct StorageBreakdownView: View {
-    private let report: StorageBreakdownReport
+    private let report: StorageBreakdownReport?
+    private let isLoading: Bool
     @Binding private var selectedCategory: StorageCategory?
     private let markedForTrashIDs: Set<String>
     private let onToggleMark: (String) -> Void
     private let onPreview: (URL) -> Void
+
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
 
     public init(
         report: StorageBreakdownReport,
@@ -32,6 +37,23 @@ public struct StorageBreakdownView: View {
         onPreview: @escaping (URL) -> Void
     ) {
         self.report = report
+        self.isLoading = false
+        self._selectedCategory = selectedCategory
+        self.markedForTrashIDs = markedForTrashIDs
+        self.onToggleMark = onToggleMark
+        self.onPreview = onPreview
+    }
+
+    public init(
+        report: StorageBreakdownReport?,
+        isLoading: Bool,
+        selectedCategory: Binding<StorageCategory?>,
+        markedForTrashIDs: Set<String>,
+        onToggleMark: @escaping (String) -> Void,
+        onPreview: @escaping (URL) -> Void
+    ) {
+        self.report = report
+        self.isLoading = isLoading
         self._selectedCategory = selectedCategory
         self.markedForTrashIDs = markedForTrashIDs
         self.onToggleMark = onToggleMark
@@ -40,24 +62,84 @@ public struct StorageBreakdownView: View {
 
     public var body: some View {
         Form {
-            StorageBreakdownSections(
-                report: report,
-                selectedCategory: $selectedCategory,
-                markedForTrashIDs: markedForTrashIDs,
-                onToggleMark: onToggleMark,
-                onPreview: onPreview)
+            if isLoading && report == nil {
+                Section {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.small)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Auditing storage breakdown…")
+                                .font(.callout.weight(.semibold))
+                            Text("Measuring subfolders and ranking largest files locally.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(density.cardPadding)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .orange)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                    .listRowBackground(Color.clear)
+                }
+            } else if let report {
+                StorageBreakdownSections(
+                    report: report,
+                    isLoading: isLoading,
+                    selectedCategory: $selectedCategory,
+                    markedForTrashIDs: markedForTrashIDs,
+                    onToggleMark: onToggleMark,
+                    onPreview: onPreview)
+            } else {
+                Section {
+                    ContentUnavailableView(
+                        "No Storage Audit Yet",
+                        systemImage: "externaldrive",
+                        description: Text("Choose a folder and run an audit to inspect storage usage.")
+                    )
+                }
+            }
         }
         .formStyle(.grouped)
+        .onChange(of: report) { oldReport, newReport in
+            guard oldReport == nil, let newReport else { return }
+            if newReport.totalFileCount == 0 {
+                studioToast?.show(
+                    "Audit complete · Folder is empty",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            }
+        }
     }
 }
 
 /// Grouped form sections displaying the stacked storage bar, top subfolders, and filterable largest files.
 struct StorageBreakdownSections: View {
     let report: StorageBreakdownReport
+    let isLoading: Bool
     @Binding var selectedCategory: StorageCategory?
     let markedForTrashIDs: Set<String>
     let onToggleMark: (String) -> Void
     let onPreview: (URL) -> Void
+
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
+
+    init(
+        report: StorageBreakdownReport,
+        isLoading: Bool = false,
+        selectedCategory: Binding<StorageCategory?>,
+        markedForTrashIDs: Set<String>,
+        onToggleMark: @escaping (String) -> Void,
+        onPreview: @escaping (URL) -> Void
+    ) {
+        self.report = report
+        self.isLoading = isLoading
+        self._selectedCategory = selectedCategory
+        self.markedForTrashIDs = markedForTrashIDs
+        self.onToggleMark = onToggleMark
+        self.onPreview = onPreview
+    }
 
     private var filteredFiles: [StorageFileEntry] {
         report.largestFiles(for: selectedCategory)
@@ -83,33 +165,83 @@ struct StorageBreakdownSections: View {
 
     private var breakdownSection: some View {
         Section("Storage Breakdown") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ByteCountFormatter.string(fromByteCount: report.totalBytes, countStyle: .file))
-                            .font(.title2.weight(.semibold).monospacedDigit())
-                        let fileWord = report.totalFileCount == 1 ? "file" : "files"
-                        Text("\(report.totalFileCount) \(fileWord) in \(report.rootURL.lastPathComponent)")
-                            .font(.caption)
+            VStack(alignment: .leading, spacing: density == .compact ? 8 : 12) {
+                if isLoading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Refreshing storage breakdown…")
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
                     }
-                    Spacer()
-                    if selectedCategory != nil {
-                        Button("Show All") {
-                            selectedCategory = nil
-                        }
-                        .font(.caption.weight(.medium))
-                        .buttonStyle(.borderless)
-                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .studioGlassSurface(cornerRadius: 10, tint: .orange)
                 }
 
-                stackedBar
+                if report.totalFileCount == 0 {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "folder.badge.checkmark")
+                            .font(.title2)
+                            .foregroundStyle(.green)
+                            .accessibilityHidden(true)
 
-                if !report.categories.isEmpty {
-                    legendGrid
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Folder Is Empty")
+                                .font(.headline)
+                            Text(
+                                "No regular files were found in \(report.rootURL.lastPathComponent). "
+                                    + "Hidden files and symlinks are skipped for safety."
+                            )
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(density.cardPadding)
+                    .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
+                    .accessibilityElement(children: .combine)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ByteCountFormatter.string(fromByteCount: report.totalBytes, countStyle: .file))
+                                .font(.title2.weight(.semibold).monospacedDigit())
+                            let fileWord = report.totalFileCount == 1 ? "file" : "files"
+                            Text("\(report.totalFileCount) \(fileWord) in \(report.rootURL.lastPathComponent)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if selectedCategory != nil {
+                            Button("Show All") {
+                                StudioHaptics.selection()
+                                selectedCategory = nil
+                            }
+                            .font(.caption.weight(.medium))
+                            .buttonStyle(.borderless)
+                        }
+                        Button {
+                            copyBreakdownSummary()
+                        } label: {
+                            Label("Copy Summary", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        #if os(macOS)
+                            .help("Copy storage breakdown summary")
+                        #endif
+                    }
+
+                    stackedBar
+
+                    if !report.categories.isEmpty {
+                        legendGrid
+                    }
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, density.rowVerticalPadding / 2)
         }
     }
 
@@ -133,6 +265,7 @@ struct StorageBreakdownSections: View {
                             let formatted = ByteCountFormatter.string(
                                 fromByteCount: bucket.totalBytes, countStyle: .file)
                             Button {
+                                StudioHaptics.selection()
                                 selectedCategory = selectedCategory == bucket.category ? nil : bucket.category
                             } label: {
                                 Rectangle()
@@ -162,6 +295,7 @@ struct StorageBreakdownSections: View {
                 let formatted = ByteCountFormatter.string(fromByteCount: bucket.totalBytes, countStyle: .file)
                 let countWord = bucket.fileCount == 1 ? "file" : "files"
                 Button {
+                    StudioHaptics.selection()
                     selectedCategory = isSelected ? nil : bucket.category
                 } label: {
                     HStack(spacing: 8) {
@@ -226,6 +360,12 @@ struct StorageBreakdownSections: View {
                         #if os(macOS)
                             Button {
                                 NSWorkspace.shared.activateFileViewerSelecting([folder.folderURL])
+                                StudioHaptics.selection()
+                                studioToast?.show(
+                                    "Revealed \(folder.name) in Finder",
+                                    systemImage: "folder",
+                                    tint: .secondary
+                                )
                             } label: {
                                 Image(systemName: "folder")
                                     .foregroundStyle(.secondary)
@@ -280,6 +420,7 @@ struct StorageBreakdownSections: View {
                     tint: .orange,
                     isSelected: selectedCategory == nil
                 ) {
+                    StudioHaptics.selection()
                     selectedCategory = nil
                 }
 
@@ -290,6 +431,7 @@ struct StorageBreakdownSections: View {
                         tint: category.tintColor,
                         isSelected: selectedCategory == category
                     ) {
+                        StudioHaptics.selection()
                         selectedCategory = category
                     }
                 }
@@ -330,6 +472,7 @@ struct StorageBreakdownSections: View {
         let marked = markedForTrashIDs.contains(file.id)
         return HStack(spacing: 10) {
             Button {
+                StudioHaptics.selection()
                 onToggleMark(file.id)
             } label: {
                 HStack(spacing: 10) {
@@ -368,6 +511,12 @@ struct StorageBreakdownSections: View {
             #if os(macOS)
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([file.url])
+                    StudioHaptics.selection()
+                    studioToast?.show(
+                        "Revealed \(file.name) in Finder",
+                        systemImage: "folder",
+                        tint: .secondary
+                    )
                 } label: {
                     Image(systemName: "folder")
                         .foregroundStyle(.secondary)
@@ -377,6 +526,39 @@ struct StorageBreakdownSections: View {
                 .accessibilityLabel("Reveal \(file.name) in Finder")
             #endif
         }
+    }
+
+    private func copyBreakdownSummary() {
+        let totalSize = ByteCountFormatter.string(fromByteCount: report.totalBytes, countStyle: .file)
+        let fileWord = report.totalFileCount == 1 ? "file" : "files"
+        var lines: [String] = [
+            "Storage Breakdown — \(report.rootURL.lastPathComponent)",
+            "Total: \(totalSize) across \(report.totalFileCount) \(fileWord)",
+        ]
+        if !nonEmptyBuckets.isEmpty {
+            lines.append("")
+            lines.append("Categories:")
+            for bucket in nonEmptyBuckets {
+                let size = ByteCountFormatter.string(fromByteCount: bucket.totalBytes, countStyle: .file)
+                let countWord = bucket.fileCount == 1 ? "file" : "files"
+                lines.append("- \(bucket.category.title): \(size) (\(bucket.fileCount) \(countWord))")
+            }
+        }
+        if !report.topFolders.isEmpty {
+            lines.append("")
+            lines.append("Largest Subfolders:")
+            for folder in report.topFolders.prefix(5) {
+                let size = ByteCountFormatter.string(fromByteCount: folder.totalBytes, countStyle: .file)
+                lines.append("- \(folder.name): \(size)")
+            }
+        }
+        SystemPasteboard().copy(text: lines.joined(separator: "\n"))
+        StudioHaptics.selection()
+        studioToast?.show(
+            "Copied storage summary",
+            systemImage: "doc.on.doc.fill",
+            tint: .green
+        )
     }
 
     private func fileSubtitle(_ file: StorageFileEntry) -> String {

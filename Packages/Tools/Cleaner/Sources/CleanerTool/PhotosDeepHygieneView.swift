@@ -31,6 +31,8 @@ public final class PhotosDeepHygieneViewModel {
     public private(set) var statusText: String?
     public private(set) var photosAuthorizationNeeded = false
     public private(set) var lastDeletedCount: Int?
+    private(set) var lastDeletedBytes: Int64 = 0
+    private(set) var lastCompletedScanID: UUID?
     public var error: String?
 
     public init(
@@ -72,6 +74,7 @@ public final class PhotosDeepHygieneViewModel {
 
         error = nil
         lastDeletedCount = nil
+        lastDeletedBytes = 0
         photosAuthorizationNeeded = false
         progress = nil
         statusText = "Checking Photos access…"
@@ -122,6 +125,7 @@ public final class PhotosDeepHygieneViewModel {
                 let validIDs = Set(nextReport.findings.map(\.id))
                 self.markedIDs = self.markedIDs.intersection(validIDs)
                 self.thumbnails = self.thumbnails.filter { validIDs.contains($0.key) }
+                self.lastCompletedScanID = UUID()
                 self.finishWorkingState()
             } catch is CancellationError {
                 self?.finishWorkingState()
@@ -190,8 +194,10 @@ public final class PhotosDeepHygieneViewModel {
         let ids = Array(markedIDs)
         guard !isWorking, !ids.isEmpty else { return }
 
+        let deletedBytes = markedTotalBytes
         error = nil
         lastDeletedCount = nil
+        lastDeletedBytes = 0
         statusText = "Moving to Recently Deleted…"
         isWorking = true
 
@@ -224,6 +230,7 @@ public final class PhotosDeepHygieneViewModel {
                     self.thumbnailTasks[id]?.cancel()
                     self.thumbnailTasks.removeValue(forKey: id)
                 }
+                self.lastDeletedBytes = deletedBytes
                 self.lastDeletedCount = deletedSet.count
                 self.finishWorkingState()
             } catch is CancellationError {
@@ -248,6 +255,8 @@ public final class PhotosDeepHygieneViewModel {
         thumbnails = [:]
         photosAuthorizationNeeded = false
         lastDeletedCount = nil
+        lastDeletedBytes = 0
+        lastCompletedScanID = nil
         error = nil
         finishWorkingState()
     }
@@ -317,7 +326,9 @@ public struct PhotosDeepHygieneView: View {
             if let report = model.report {
                 summarySection(report)
                 findingsSection(report)
-            } else if !model.photosAuthorizationNeeded && !model.isWorking {
+            } else if model.isWorking {
+                scanningProgressSection
+            } else if !model.photosAuthorizationNeeded {
                 Section {
                     ContentUnavailableView(
                         "Deep Hygiene Photos Scan",
@@ -360,12 +371,39 @@ public struct PhotosDeepHygieneView: View {
                     + "where they remain recoverable for 30 days."
             )
         }
+        .onChange(of: model.lastCompletedScanID) { _, newID in
+            guard newID != nil, let report = model.report else { return }
+            StudioHaptics.success()
+            if report.findings.isEmpty {
+                studioToast?.show(
+                    "Scan complete · No hygiene issues",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            } else {
+                let count = report.findings.count
+                let itemWord = count == 1 ? "item" : "items"
+                studioToast?.show(
+                    "Found \(count) \(itemWord) to review",
+                    systemImage: "checkmark.circle.fill",
+                    tint: tint
+                )
+            }
+        }
         .onChange(of: model.lastDeletedCount) { _, newCount in
             guard let newCount, newCount > 0 else { return }
             let photoWord = newCount == 1 ? "photo" : "photos"
+            let message: String
+            if model.lastDeletedBytes > 0 {
+                let sizeText = ByteCountFormatter.string(
+                    fromByteCount: model.lastDeletedBytes, countStyle: .file)
+                message = "Moved \(newCount) \(photoWord) (\(sizeText)) to Recently Deleted"
+            } else {
+                message = "Moved \(newCount) \(photoWord) to Recently Deleted"
+            }
             StudioHaptics.success()
             studioToast?.show(
-                "Moved \(newCount) \(photoWord) to Recently Deleted",
+                message,
                 systemImage: "trash",
                 tint: .orange
             )
@@ -423,6 +461,7 @@ public struct PhotosDeepHygieneView: View {
 
             HStack {
                 Button("Scan Photos Library") {
+                    StudioHaptics.lightImpact()
                     model.startScan()
                 }
                 .buttonStyle(.borderedProminent)
@@ -432,11 +471,35 @@ public struct PhotosDeepHygieneView: View {
 
                 if model.report != nil && !model.isWorking {
                     Button("Clear", role: .destructive) {
+                        StudioHaptics.selection()
                         searchText = ""
                         model.clear()
                     }
                 }
             }
+        }
+    }
+
+    private var scanningProgressSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(model.statusText ?? "Inspecting Photos library…")
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                    Spacer(minLength: 0)
+                }
+
+                if let progress = model.progress, progress.total > 0 {
+                    ProgressView(value: progress.fraction)
+                        .progressViewStyle(.linear)
+                }
+            }
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
         }
     }
 
@@ -596,14 +659,30 @@ public struct PhotosDeepHygieneView: View {
             }
 
         if report.findings.isEmpty {
+            let photoWord = report.inspectedPhotoCount == 1 ? "photo" : "photos"
             Section {
-                ContentUnavailableView(
-                    "No Hygiene Issues Found",
-                    systemImage: "checkmark.circle",
-                    description: Text(
-                        "Your inspected photos look sharp, well-exposed, and free of old screenshots."
-                    )
-                )
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.title2)
+                        .foregroundStyle(.green)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Library Looks Clean · Inspected \(report.inspectedPhotoCount) \(photoWord)")
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(.primary)
+                        Text("Your inspected photos look sharp, well-exposed, and free of old screenshots.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(density.cardPadding)
+                .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
+                .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                .listRowBackground(Color.clear)
+                .accessibilityElement(children: .combine)
             }
         } else if items.isEmpty {
             Section {
@@ -641,6 +720,7 @@ public struct PhotosDeepHygieneView: View {
                     Spacer()
                     if model.allVisibleMarked {
                         Button("Unmark All") {
+                            StudioHaptics.selection()
                             model.unmarkAll()
                         }
                         .font(.caption.weight(.medium))
@@ -648,6 +728,7 @@ public struct PhotosDeepHygieneView: View {
                         .disabled(model.isWorking)
                     } else {
                         Button("Mark All Visible") {
+                            StudioHaptics.selection()
                             model.markAllVisible()
                         }
                         .font(.caption.weight(.medium))
@@ -682,11 +763,13 @@ public struct PhotosDeepHygieneView: View {
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) {
+                    StudioHaptics.selection()
                     model.cancelScan()
                 }
                 .keyboardShortcut(.cancelAction)
             } else {
                 Button(model.report == nil ? "Scan Photos Library" : "Rescan Library") {
+                    StudioHaptics.lightImpact()
                     model.startScan()
                 }
                 .buttonStyle(.borderedProminent)

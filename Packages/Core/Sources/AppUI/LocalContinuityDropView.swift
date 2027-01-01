@@ -12,12 +12,26 @@ public struct LocalContinuityDropView: View {
     private let model: LocalContinuityDropModel
     private let onDismiss: (() -> Void)?
 
+    @Environment(\.studioDensity) private var density
+    @Environment(\.studioToast) private var studioToast
     @State private var isImportingFiles = false
     @State private var isDropTargeted = false
+    @State private var dismissedReceivedIDs: Set<UUID> = []
 
     public init(model: LocalContinuityDropModel, onDismiss: (() -> Void)? = nil) {
         self.model = model
         self.onDismiss = onDismiss
+    }
+
+    private var completedCount: Int {
+        model.transfers.filter { item in
+            if case .completed = item.status { return true }
+            return false
+        }.count
+    }
+
+    private var visibleReceivedFiles: [ContinuityReceivedFile] {
+        model.receivedFiles.filter { !dismissedReceivedIDs.contains($0.id) }
     }
 
     public var body: some View {
@@ -38,12 +52,31 @@ public struct LocalContinuityDropView: View {
         ) { result in
             switch result {
             case .success(let urls):
-                model.addFiles(urls)
+                stageFiles(urls)
             case .failure(let error):
                 if (error as? CocoaError)?.code != .userCancelled {
                     model.error = error.localizedDescription
                 }
             }
+        }
+        .onChange(of: completedCount) { oldCount, newCount in
+            guard newCount > oldCount else { return }
+            StudioHaptics.success()
+            studioToast?.show(
+                "Transfer verified & completed",
+                systemImage: "checkmark.shield.fill",
+                tint: .green
+            )
+        }
+        .onChange(of: model.receivedFiles.count) { oldCount, newCount in
+            guard newCount > oldCount, let latest = model.receivedFiles.first else { return }
+            dismissedReceivedIDs.remove(latest.id)
+            StudioHaptics.success()
+            studioToast?.show(
+                "Received \(latest.fileName)",
+                systemImage: "tray.and.arrow.down.fill",
+                tint: .green
+            )
         }
     }
 
@@ -87,8 +120,8 @@ public struct LocalContinuityDropView: View {
             .toggleStyle(.switch)
             .accessibilityIdentifier("continuity.activeToggle")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 4)
     }
 
     private var peerCountBadge: some View {
@@ -123,7 +156,7 @@ public struct LocalContinuityDropView: View {
 
     private var mainContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 if let errorMessage = model.error, !errorMessage.isEmpty {
                     errorBanner(errorMessage)
                 }
@@ -132,7 +165,7 @@ public struct LocalContinuityDropView: View {
                 transfersCard
                 receivedInboxCard
             }
-            .padding(16)
+            .padding(density.cardPadding)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -157,11 +190,7 @@ public struct LocalContinuityDropView: View {
             .accessibilityLabel("Dismiss error")
         }
         .padding(12)
-        .background(Color.orange.opacity(0.12), in: .rect(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.orange.opacity(0.3), lineWidth: 0.75)
-        }
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .orange)
         .accessibilityIdentifier("continuity.errorBanner")
     }
 
@@ -218,6 +247,12 @@ public struct LocalContinuityDropView: View {
                 let count = model.queuedFiles.count
                 let buttonTitle = count == 1 ? "Send 1 File" : "Send \(count) Files"
                 Button {
+                    StudioHaptics.lightImpact()
+                    studioToast?.show(
+                        "Sending to \(peer.displayName)…",
+                        systemImage: "paperplane.fill",
+                        tint: .accentColor
+                    )
                     model.sendQueuedFiles(to: peer)
                 } label: {
                     Label(buttonTitle, systemImage: "paperplane.fill")
@@ -251,7 +286,13 @@ public struct LocalContinuityDropView: View {
                 HStack(spacing: 8) {
                     if !model.queuedFiles.isEmpty {
                         Button("Clear") {
+                            StudioHaptics.selection()
                             model.clearQueuedFiles()
+                            studioToast?.show(
+                                "Cleared staged files",
+                                systemImage: "xmark.circle",
+                                tint: .secondary
+                            )
                         }
                         .buttonStyle(.bordered)
                         #if os(macOS)
@@ -325,13 +366,14 @@ public struct LocalContinuityDropView: View {
         }
         .overlay {
             if isDropTargeted && !model.queuedFiles.isEmpty {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: density.cardCornerRadius)
                     .strokeBorder(Color.accentColor, lineWidth: 2)
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            model.addFiles(urls)
-            return !urls.isEmpty
+            guard !urls.isEmpty else { return false }
+            stageFiles(urls)
+            return true
         } isTargeted: { targeted in
             isDropTargeted = targeted
         }
@@ -354,6 +396,7 @@ public struct LocalContinuityDropView: View {
             }
             Spacer(minLength: 8)
             Button {
+                StudioHaptics.selection()
                 model.removeQueuedFile(at: index)
             } label: {
                 Image(systemName: "xmark.circle.fill")
@@ -379,7 +422,13 @@ public struct LocalContinuityDropView: View {
                 trailing: {
                     if hasFinished {
                         Button("Clear Completed") {
+                            StudioHaptics.selection()
                             model.clearCompletedTransfers()
+                            studioToast?.show(
+                                "Cleared completed transfers",
+                                systemImage: "checkmark.circle",
+                                tint: .secondary
+                            )
                         }
                         .buttonStyle(.bordered)
                         #if os(macOS)
@@ -473,8 +522,28 @@ public struct LocalContinuityDropView: View {
     // MARK: - Received Inbox
 
     private var receivedInboxCard: some View {
-        sectionCard(title: "Received Inbox", systemImage: "tray.and.arrow.down") {
-            if model.receivedFiles.isEmpty {
+        sectionCard(
+            title: "Received Inbox",
+            systemImage: "tray.and.arrow.down",
+            trailing: {
+                if !visibleReceivedFiles.isEmpty {
+                    Button("Clear Inbox") {
+                        StudioHaptics.selection()
+                        dismissedReceivedIDs.formUnion(visibleReceivedFiles.map(\.id))
+                        studioToast?.show(
+                            "Cleared received inbox",
+                            systemImage: "tray",
+                            tint: .secondary
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    #if os(macOS)
+                        .controlSize(.small)
+                    #endif
+                }
+            }
+        ) {
+            if visibleReceivedFiles.isEmpty {
                 StatusLabel(
                     "Verified files received from nearby devices will appear here.",
                     systemImage: "checkmark.shield",
@@ -483,7 +552,7 @@ public struct LocalContinuityDropView: View {
                 .font(.callout)
             } else {
                 VStack(spacing: 10) {
-                    ForEach(model.receivedFiles) { file in
+                    ForEach(visibleReceivedFiles) { file in
                         receivedFileRow(file)
                     }
                 }
@@ -524,6 +593,12 @@ public struct LocalContinuityDropView: View {
 
             HStack(spacing: 8) {
                 Button {
+                    StudioHaptics.selection()
+                    studioToast?.show(
+                        "Opening \(file.fileName)…",
+                        systemImage: "arrow.up.forward.app",
+                        tint: .accentColor
+                    )
                     model.openReceived(file)
                 } label: {
                     Label("Open in Tool", systemImage: "arrow.up.forward.app")
@@ -534,9 +609,31 @@ public struct LocalContinuityDropView: View {
                 #endif
                 .accessibilityIdentifier("continuity.openReceived.\(file.id.uuidString)")
 
+                Button {
+                    SystemPasteboard().copy(fileURLs: [file.url])
+                    StudioHaptics.selection()
+                    studioToast?.show(
+                        "Copied \(file.fileName)",
+                        systemImage: "doc.on.doc.fill",
+                        tint: .green
+                    )
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                #if os(macOS)
+                    .controlSize(.small)
+                #endif
+
                 #if os(macOS)
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([file.url])
+                        StudioHaptics.selection()
+                        studioToast?.show(
+                            "Revealed \(file.fileName) in Finder",
+                            systemImage: "folder",
+                            tint: .secondary
+                        )
                     } label: {
                         Label("Reveal in Finder", systemImage: "folder")
                     }
@@ -575,11 +672,25 @@ public struct LocalContinuityDropView: View {
         )
         .font(.caption)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, density.cardPadding)
         .padding(.vertical, 10)
     }
 
     // MARK: - Helpers
+
+    private func stageFiles(_ urls: [URL]) {
+        let previousCount = model.queuedFiles.count
+        model.addFiles(urls)
+        let addedCount = model.queuedFiles.count - previousCount
+        guard addedCount > 0 else { return }
+        let fileWord = addedCount == 1 ? "file" : "files"
+        StudioHaptics.selection()
+        studioToast?.show(
+            "Staged \(addedCount) \(fileWord) to send",
+            systemImage: "doc.badge.plus",
+            tint: .accentColor
+        )
+    }
 
     private func sectionCard<Content: View>(
         title: String,
@@ -604,26 +715,43 @@ public struct LocalContinuityDropView: View {
             }
             content()
         }
-        .padding(14)
+        .padding(density.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.22), in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-        }
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
     }
 
     private var activeBinding: Binding<Bool> {
         Binding(
             get: { model.isActive },
-            set: { model.setActive($0) }
+            set: { isEnabled in
+                guard isEnabled != model.isActive else { return }
+                model.setActive(isEnabled)
+                StudioHaptics.selection()
+                if isEnabled {
+                    studioToast?.show(
+                        "Discoverable on local Wi-Fi",
+                        systemImage: "wifi",
+                        tint: .green
+                    )
+                } else {
+                    studioToast?.show(
+                        "Continuity Drop paused",
+                        systemImage: "wifi.slash",
+                        tint: .secondary
+                    )
+                }
+            }
         )
     }
 
     private var targetHintBinding: Binding<ContinuityTargetHint> {
         Binding(
             get: { model.selectedTargetHint },
-            set: { model.selectedTargetHint = $0 }
+            set: { newHint in
+                guard newHint != model.selectedTargetHint else { return }
+                StudioHaptics.selection()
+                model.selectedTargetHint = newHint
+            }
         )
     }
 

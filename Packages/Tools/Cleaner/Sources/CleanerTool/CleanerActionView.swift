@@ -32,6 +32,12 @@ public struct CleanerActionView: View {
     }
 }
 
+private enum CleanerPendingWork: Equatable {
+    case scan
+    case trash
+    case deletePhotos(count: Int, bytes: Int64)
+}
+
 private struct CleanerActionContent: View {
     @Bindable var model: CleanerToolModel
     @Environment(\.studioDensity) private var density
@@ -42,6 +48,7 @@ private struct CleanerActionContent: View {
     @State private var isTargeted = false
     @State private var previewURL: URL?
     @State private var searchText = ""
+    @State private var pendingWork: CleanerPendingWork?
     @FocusState private var isSearchFocused: Bool
 
     private var isEmpty: Bool {
@@ -85,9 +92,10 @@ private struct CleanerActionContent: View {
         .overlay { dropHighlight }
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
+            StudioHaptics.selection()
             model.addLocations(urls)
             if model.action == .clutter {
-                model.startScan()
+                startScanAction()
             }
             return true
         } isTargeted: {
@@ -101,7 +109,8 @@ private struct CleanerActionContent: View {
             allowedContentTypes: [.folder, .item],
             allowsMultipleSelection: true
         ) { result in
-            if case .success(let urls) = result {
+            if case .success(let urls) = result, !urls.isEmpty {
+                StudioHaptics.selection()
                 model.addLocations(urls)
             }
         }
@@ -109,6 +118,7 @@ private struct CleanerActionContent: View {
             let count = model.markedURLs.count
             let itemWord = count == 1 ? "Item" : "Items"
             Button("Move \(count) \(itemWord) to Trash", role: .destructive) {
+                pendingWork = .trash
                 model.moveMarkedToTrash()
             }
             Button("Cancel", role: .cancel) {}
@@ -117,11 +127,20 @@ private struct CleanerActionContent: View {
             Text("Recoverable items totaling \(formatted) will be moved to Trash.")
         }
         .quickLookPreview($previewURL)
+        .onChange(of: model.isWorking) { wasWorking, isWorking in
+            guard wasWorking, !isWorking else { return }
+            handleWorkFinished()
+        }
         .onChange(of: model.lastTrashSummary) { _, summary in
             guard let summary else { return }
             StudioHaptics.success()
             let itemWord = summary.movedCount == 1 ? "item" : "items"
-            studioToast?.show("Moved \(summary.movedCount) \(itemWord) to Trash")
+            let formatted = ByteCountFormatter.string(fromByteCount: summary.reclaimedBytes, countStyle: .file)
+            studioToast?.show(
+                "Moved \(summary.movedCount) \(itemWord) (\(formatted)) to Trash",
+                systemImage: "trash",
+                tint: .orange
+            )
         }
     }
 
@@ -273,6 +292,10 @@ private struct CleanerActionContent: View {
             titleVisibility: .visible
         ) {
             Button("Move \(model.markedPhotoIDs.count) to Recently Deleted", role: .destructive) {
+                pendingWork = .deletePhotos(
+                    count: model.markedPhotoIDs.count,
+                    bytes: model.markedPhotoTotalBytes
+                )
                 model.moveMarkedPhotosToRecentlyDeleted()
             }
             Button("Cancel", role: .cancel) {}
@@ -295,6 +318,8 @@ private struct CleanerActionContent: View {
                     .disabled(model.isWorking)
                 Spacer()
                 Button("Clear", role: .destructive) {
+                    StudioHaptics.selection()
+                    pendingWork = nil
                     searchText = ""
                     model.clearAll()
                 }
@@ -334,13 +359,16 @@ private struct CleanerActionContent: View {
                 cluster.items.contains { $0.name.localizedCaseInsensitiveContains(query) }
             }
 
-        if !visibleClusters.isEmpty {
+        if model.isWorking && model.clusters.isEmpty {
+            scanningProgressSection
+        } else if !visibleClusters.isEmpty {
             ForEach(visibleClusters) { cluster in
                 Section {
                     ForEach(cluster.items) { item in
                         let marked = model.markedForTrashIDs.contains(item.id)
                         HStack(spacing: 10) {
                             Button {
+                                StudioHaptics.selection()
                                 model.toggleTrashMark(itemID: item.id)
                             } label: {
                                 HStack(spacing: 10) {
@@ -386,6 +414,12 @@ private struct CleanerActionContent: View {
                             #if os(macOS)
                                 Button {
                                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                                    StudioHaptics.selection()
+                                    studioToast?.show(
+                                        "Revealed \(item.name) in Finder",
+                                        systemImage: "folder",
+                                        tint: .secondary
+                                    )
                                 } label: {
                                     Image(systemName: "folder")
                                         .foregroundStyle(.secondary)
@@ -409,13 +443,10 @@ private struct CleanerActionContent: View {
                 )
             }
         } else if model.hasCompletedScan && !model.isWorking {
-            Section {
-                ContentUnavailableView(
-                    "No Duplicates Found",
-                    systemImage: "checkmark.circle",
-                    description: Text("No exact duplicates or near-identical shots matched your sensitivity setting.")
-                )
-            }
+            cleanCompletionSection(
+                title: "All Clean · No duplicates found",
+                subtitle: "No exact duplicates or near-identical shots matched your sensitivity setting."
+            )
         }
     }
 
@@ -432,10 +463,13 @@ private struct CleanerActionContent: View {
         if let breakdown = model.storageBreakdown {
             StorageBreakdownSections(
                 report: breakdown,
+                isLoading: model.isWorking,
                 selectedCategory: $model.selectedBreakdownCategory,
                 markedForTrashIDs: model.markedForTrashIDs,
                 onToggleMark: { model.toggleTrashMark(itemID: $0) },
                 onPreview: { previewURL = $0 })
+        } else if model.isWorking && model.clutterItems.isEmpty {
+            scanningProgressSection
         }
 
         if !visibleClutter.isEmpty {
@@ -444,6 +478,7 @@ private struct CleanerActionContent: View {
                     let marked = model.markedForTrashIDs.contains(item.id)
                     HStack(spacing: 10) {
                         Button {
+                            StudioHaptics.selection()
                             model.toggleTrashMark(itemID: item.id)
                         } label: {
                             HStack {
@@ -481,6 +516,12 @@ private struct CleanerActionContent: View {
                         #if os(macOS)
                             Button {
                                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                                StudioHaptics.selection()
+                                studioToast?.show(
+                                    "Revealed \(item.name) in Finder",
+                                    systemImage: "folder",
+                                    tint: .secondary
+                                )
                             } label: {
                                 Image(systemName: "folder")
                                     .foregroundStyle(.secondary)
@@ -502,21 +543,18 @@ private struct CleanerActionContent: View {
             }
         } else if model.hasCompletedScan && !model.isWorking {
             if let breakdown = model.storageBreakdown, breakdown.totalFileCount > 0 {
-                Section("Clutter Findings") {
-                    Label(
-                        "No oversized clutter, screenshots, or screen recordings matched your filters.",
-                        systemImage: "checkmark.circle"
-                    )
-                    .foregroundStyle(.secondary)
-                }
+                let fileWord = breakdown.totalFileCount == 1 ? "file" : "files"
+                cleanCompletionSection(
+                    title: "All Clean · No clutter found",
+                    subtitle:
+                        "Inspected \(breakdown.totalFileCount) \(fileWord) — no oversized clutter, "
+                        + "screenshots, or screen recordings matched your filters."
+                )
             } else {
-                Section {
-                    ContentUnavailableView(
-                        "No Clutter Found",
-                        systemImage: "checkmark.circle",
-                        description: Text("No large files, screenshots, or screen recordings matched your filters.")
-                    )
-                }
+                cleanCompletionSection(
+                    title: "All Clean · No clutter found",
+                    subtitle: "No large files, screenshots, or screen recordings matched your filters."
+                )
             }
         }
     }
@@ -530,6 +568,8 @@ private struct CleanerActionContent: View {
                     description: Text(
                         "Allow Photos access to audit 4K videos, Live Photo bloat, and RAW photos locally."))
             }
+        } else if model.isWorking && model.photosReport == nil {
+            scanningProgressSection
         } else if let report = model.photosReport {
             Section("Library Breakdown (\(report.totalAssetsScanned) items)") {
                 LabeledContent(
@@ -582,6 +622,7 @@ private struct CleanerActionContent: View {
                         ForEach(filteredFindings.prefix(60)) { item in
                             let marked = model.markedPhotoIDs.contains(item.id)
                             Button {
+                                StudioHaptics.selection()
                                 model.togglePhotoMark(id: item.id)
                             } label: {
                                 HStack {
@@ -605,6 +646,14 @@ private struct CleanerActionContent: View {
                         }
                     }
                 }
+            } else if !model.isWorking {
+                let itemWord = report.totalAssetsScanned == 1 ? "item" : "items"
+                cleanCompletionSection(
+                    title: "Photos Library Looks Clean",
+                    subtitle:
+                        "Inspected \(report.totalAssetsScanned) \(itemWord) — no oversized 4K videos, "
+                        + "Live Photo bloat, or RAW space hogs found."
+                )
             }
         } else {
             Section {
@@ -620,17 +669,69 @@ private struct CleanerActionContent: View {
         }
     }
 
+    private var scanningProgressSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.workingLabel)
+                        .font(.callout.weight(.semibold))
+                    Text("Inspecting local files without modifying originals.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: model.action.color)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private func cleanCompletionSection(title: String, subtitle: String) -> some View {
+        Section {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.title2)
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     @ViewBuilder private var bottomBar: some View {
         HStack {
             if model.isWorking {
                 ProgressView().controlSize(.small)
                 Text(model.workingLabel).font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("Cancel", role: .cancel) { model.cancelWork() }
-                    .keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) {
+                    StudioHaptics.selection()
+                    pendingWork = nil
+                    model.cancelWork()
+                }
+                .keyboardShortcut(.cancelAction)
             } else if model.action == .photosAudit {
                 Button(model.photosReport == nil ? "Audit Photos" : "Refresh Audit") {
-                    model.startScan()
+                    startScanAction()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
@@ -648,7 +749,7 @@ private struct CleanerActionContent: View {
                     .buttonStyle(.bordered)
                 }
             } else {
-                Button("Scan") { model.startScan() }
+                Button("Scan") { startScanAction() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     #if os(macOS)
@@ -678,6 +779,86 @@ private struct CleanerActionContent: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+    }
+
+    private func startScanAction() {
+        pendingWork = .scan
+        StudioHaptics.lightImpact()
+        model.startScan()
+    }
+
+    private func handleWorkFinished() {
+        let finishedWork = pendingWork
+        pendingWork = nil
+        guard model.error == nil, !model.photosAuthorizationNeeded else { return }
+
+        switch finishedWork {
+        case .scan:
+            emitScanCompletionFeedback()
+        case .deletePhotos(let count, let bytes):
+            guard count > 0 else { return }
+            let photoWord = count == 1 ? "photo" : "photos"
+            let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            StudioHaptics.success()
+            studioToast?.show(
+                "Moved \(count) \(photoWord) (\(sizeText)) to Recently Deleted",
+                systemImage: "trash",
+                tint: .orange
+            )
+        case .trash, nil:
+            break
+        }
+    }
+
+    private func emitScanCompletionFeedback() {
+        guard model.hasCompletedScan else { return }
+        switch model.action {
+        case .duplicates:
+            if model.clusters.isEmpty {
+                emitAllCleanToast()
+            } else {
+                let count = model.clusters.reduce(0) { $0 + max(0, $1.items.count - 1) }
+                let bytes = model.clusters.reduce(Int64(0)) { $0 + $1.estimatedSavingsBytes }
+                emitFindingsToast(count: count, reclaimableBytes: bytes)
+            }
+        case .clutter:
+            if model.clutterItems.isEmpty {
+                emitAllCleanToast()
+            } else {
+                let count = model.clutterItems.count
+                let bytes = model.clutterItems.reduce(Int64(0)) { $0 + $1.fileSize }
+                emitFindingsToast(count: count, reclaimableBytes: bytes)
+            }
+        case .photosAudit:
+            guard let report = model.photosReport else { return }
+            if report.findings.isEmpty {
+                emitAllCleanToast()
+            } else {
+                emitFindingsToast(count: report.findings.count, reclaimableBytes: report.totalReclaimableHintBytes)
+            }
+        case .folderDiff, .organizeFolder, .photosDeepHygiene:
+            break
+        }
+    }
+
+    private func emitAllCleanToast() {
+        StudioHaptics.success()
+        studioToast?.show(
+            "Scan complete · Nothing to clean",
+            systemImage: "checkmark.circle.fill",
+            tint: .green
+        )
+    }
+
+    private func emitFindingsToast(count: Int, reclaimableBytes: Int64) {
+        let itemWord = count == 1 ? "item" : "items"
+        let sizeText = ByteCountFormatter.string(fromByteCount: reclaimableBytes, countStyle: .file)
+        StudioHaptics.success()
+        studioToast?.show(
+            "Found \(count) \(itemWord) · \(sizeText) reclaimable",
+            systemImage: "checkmark.circle.fill",
+            tint: model.action.color
+        )
     }
 
     private func itemDetailText(_ item: CleanableFileItem) -> String {

@@ -24,8 +24,9 @@ public final class SmartFolderOrganizerViewModel {
     public var selectedIDs: Set<UUID> = []
     public private(set) var lastReceipt: FolderOrganizeReceipt?
     private(set) var lastUndoResult: FolderOrganizeUndoResult?
+    private(set) var lastPreviewToken: UUID?
     public private(set) var isWorking = false
-    public private(set) var workingLabel = "Building preview…"
+    public private(set) var workingLabel = "Previewing folder rules…"
     public private(set) var statusMessage: String?
     public var error: String?
 
@@ -79,6 +80,7 @@ public final class SmartFolderOrganizerViewModel {
         plan = nil
         selectedIDs = []
         lastUndoResult = nil
+        lastPreviewToken = nil
         statusMessage = nil
         error = nil
         return true
@@ -106,6 +108,7 @@ public final class SmartFolderOrganizerViewModel {
         lastReceipt = nil
         lastReceiptFolderURL = nil
         lastUndoResult = nil
+        lastPreviewToken = nil
         statusMessage = nil
         error = nil
         isWorking = false
@@ -169,7 +172,7 @@ public final class SmartFolderOrganizerViewModel {
     public func buildPreview() {
         guard !isWorking, let folder = folderURL else { return }
         error = nil
-        workingLabel = "Building preview…"
+        workingLabel = "Previewing folder rules…"
         isWorking = true
 
         let selectedStrategy = strategy
@@ -192,6 +195,7 @@ public final class SmartFolderOrganizerViewModel {
                 guard let self else { return }
                 self.plan = nextPlan
                 self.selectedIDs = Set(nextPlan.items.filter(\.isSelected).map(\.id))
+                self.lastPreviewToken = UUID()
                 self.isWorking = false
             } catch is CancellationError {
                 self?.isWorking = false
@@ -446,6 +450,26 @@ public struct SmartFolderOrganizerView: View {
         .onChange(of: model.plan) {
             showAllItems = false
         }
+        .onChange(of: model.lastPreviewToken) { _, newToken in
+            guard newToken != nil, let plan = model.plan else { return }
+            if plan.items.isEmpty {
+                StudioHaptics.success()
+                studioToast?.show(
+                    "Nothing to move · Folder already matches rules",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                )
+            } else {
+                let count = plan.items.count
+                let fileWord = count == 1 ? "file" : "files"
+                StudioHaptics.selection()
+                studioToast?.show(
+                    "Preview ready · \(count) \(fileWord) to organize",
+                    systemImage: "checkmark.circle.fill",
+                    tint: tint
+                )
+            }
+        }
         .onChange(of: model.lastReceipt) { _, newReceipt in
             guard let newReceipt, !newReceipt.movedPairs.isEmpty else { return }
             let count = newReceipt.movedPairs.count
@@ -553,12 +577,84 @@ public struct SmartFolderOrganizerView: View {
                 }
             }
 
+            if model.isWorking {
+                workingProgressSection
+            }
+
             if let plan = model.plan {
-                summarySection(plan)
-                previewSection(plan)
+                if plan.items.isEmpty {
+                    emptyPlanSection(plan)
+                } else {
+                    summarySection(plan)
+                    previewSection(plan)
+                }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var workingProgressSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.workingLabel)
+                        .font(.callout.weight(.semibold))
+                    Text("Inspecting rules without touching files until you confirm.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private func emptyPlanSection(_ plan: FolderOrganizePlan) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.title2)
+                        .foregroundStyle(.green)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Nothing to move · Folder already matches rules")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(
+                            "Everything in \(plan.rootURL.lastPathComponent) is already organized for "
+                                + "\(plan.strategy.title)."
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                if plan.skippedHiddenOrSymlinkCount > 0 {
+                    let skipped = plan.skippedHiddenOrSymlinkCount
+                    let itemWord = skipped == 1 ? "item" : "items"
+                    Label(
+                        "Skipped \(skipped) hidden or symlink \(itemWord) for safety.",
+                        systemImage: "shield.checkmark"
+                    )
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .padding(density.cardPadding)
+            .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .green)
+            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            .listRowBackground(Color.clear)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     // MARK: - Undo Banner
@@ -795,7 +891,7 @@ public struct SmartFolderOrganizerView: View {
 
         Section {
             if plan.items.isEmpty {
-                Text("Everything in this folder is already organized for the selected rule.")
+                Text("Nothing to move · Folder already matches rules.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
@@ -806,6 +902,7 @@ public struct SmartFolderOrganizerView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Select All") {
+                        StudioHaptics.selection()
                         model.selectAll()
                     }
                     .font(.caption.weight(.medium))
@@ -813,6 +910,7 @@ public struct SmartFolderOrganizerView: View {
                     .disabled(model.isWorking || model.allSelected)
 
                     Button("Select None") {
+                        StudioHaptics.selection()
                         model.selectNone()
                     }
                     .font(.caption.weight(.medium))
@@ -830,6 +928,7 @@ public struct SmartFolderOrganizerView: View {
 
                 if !showAllItems && plan.items.count > initialDisplayLimit {
                     Button("Show All \(plan.items.count) Planned Moves") {
+                        StudioHaptics.selection()
                         showAllItems = true
                     }
                     .monospacedDigit()
@@ -857,6 +956,7 @@ public struct SmartFolderOrganizerView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button(isFullySelected ? "Deselect Group" : "Select Group") {
+                StudioHaptics.selection()
                 model.setGroupSelection(group.groupName, isSelected: !isFullySelected)
             }
             .font(.caption2.weight(.medium))
@@ -872,6 +972,7 @@ public struct SmartFolderOrganizerView: View {
 
         return HStack(spacing: 10) {
             Button {
+                StudioHaptics.selection()
                 model.toggleSelection(for: item.id)
             } label: {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -928,6 +1029,12 @@ public struct SmartFolderOrganizerView: View {
             #if os(macOS)
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([item.sourceURL])
+                    StudioHaptics.selection()
+                    studioToast?.show(
+                        "Revealed \(item.fileName) in Finder",
+                        systemImage: "folder",
+                        tint: .secondary
+                    )
                 } label: {
                     Image(systemName: "folder")
                         .foregroundStyle(.secondary)
@@ -981,6 +1088,7 @@ public struct SmartFolderOrganizerView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel", role: .cancel) {
+                    StudioHaptics.selection()
                     model.cancelWork()
                 }
                 .keyboardShortcut(.cancelAction)
@@ -1001,6 +1109,7 @@ public struct SmartFolderOrganizerView: View {
                 .disabled(!model.canOrganize)
 
                 Button {
+                    StudioHaptics.lightImpact()
                     model.buildPreview()
                 } label: {
                     Label("Refresh Preview", systemImage: "arrow.clockwise")
@@ -1015,6 +1124,7 @@ public struct SmartFolderOrganizerView: View {
 
                 if model.folderURL != nil || model.lastReceipt != nil {
                     Button("Clear", role: .destructive) {
+                        StudioHaptics.selection()
                         model.clearAll()
                     }
                     .buttonStyle(.borderless)
