@@ -170,7 +170,7 @@
         private var labelText: String {
             switch status {
             case .queued:
-                compact ? "Queued" : "Waiting in Queue"
+                return compact ? "Queued" : "Waiting in Queue"
             case .running(let progress, let phase):
                 let pct = Int((max(0, min(1, progress)) * 100).rounded())
                 if compact {
@@ -183,9 +183,9 @@
                 }
                 return "Done"
             case .keptAsIs:
-                compact ? "Kept" : "Kept as is"
+                return compact ? "Kept" : "Kept as is"
             case .failed:
-                "Failed"
+                return "Failed"
             }
         }
 

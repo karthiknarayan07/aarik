@@ -720,13 +720,15 @@ final class IOSShell {
         }
 
         let showsAction = feedback.showsViewQueueAction && !feedback.startedImmediately
+        let action: (@MainActor @Sendable () -> Void)? =
+            showsAction ? { @MainActor [weak self] in self?.openQueue() } : nil
         toast.show(
             feedback.toastTitle,
             systemImage: systemImage,
             tint: tint,
             duration: .seconds(3.5),
             actionLabel: showsAction ? "View Queue" : nil,
-            onAction: showsAction ? { [weak self] in self?.openQueue() } : nil
+            onAction: action
         )
     }
 
@@ -951,13 +953,13 @@ final class IOSShell {
             }
             return nil
         }
-        let averagePercent: Int? =
-            if transferFractions.isEmpty {
-                nil
-            } else {
-                let average = transferFractions.reduce(0, +) / Double(transferFractions.count)
-                Int((average * 100).rounded())
-            }
+        let averagePercent: Int?
+        if transferFractions.isEmpty {
+            averagePercent = nil
+        } else {
+            let average = transferFractions.reduce(0, +) / Double(transferFractions.count)
+            averagePercent = Int((average * 100).rounded())
+        }
         return WorkspaceActivitySnapshot(
             pdfWorking: pdfWorkspace.hasWork,
             audioWorking: audioWorkspace.hasWork,
