@@ -8,6 +8,49 @@ import MediaEngine
 import Observation
 import PhotosLibrary
 
+/// Outcome of an enqueue attempt, emitted once the queue accepts or skips items so the shell can show feedback.
+public struct ConvertEnqueueFeedback: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let addedCount: Int
+    public let startedImmediately: Bool
+    public let alreadyQueued: Int
+    public let unreadable: Int
+    public let missing: Int
+
+    public init(
+        id: UUID = UUID(),
+        addedCount: Int,
+        startedImmediately: Bool,
+        alreadyQueued: Int = 0,
+        unreadable: Int = 0,
+        missing: Int = 0
+    ) {
+        self.id = id
+        self.addedCount = addedCount
+        self.startedImmediately = startedImmediately
+        self.alreadyQueued = alreadyQueued
+        self.unreadable = unreadable
+        self.missing = missing
+    }
+
+    public var toastTitle: String {
+        if addedCount > 0 {
+            if startedImmediately {
+                return addedCount == 1 ? "Converting 1 item…" : "Converting \(addedCount) items…"
+            }
+            return addedCount == 1 ? "Added 1 item to Queue" : "Added \(addedCount) items to Queue"
+        }
+        if alreadyQueued > 0 {
+            return alreadyQueued == 1 ? "Already in Queue" : "\(alreadyQueued) items already in Queue"
+        }
+        return "Nothing was added to Queue"
+    }
+
+    public var showsViewQueueAction: Bool {
+        addedCount > 0 || alreadyQueued > 0
+    }
+}
+
 /// What the Convert tool needs from the platform it runs on, given by the shell. Each has a do-nothing default, so the
 /// model works (and is tested) without a window. Nothing here names AppKit or UIKit.
 @MainActor
@@ -27,6 +70,10 @@ public struct ConvertHost {
     public var beep: () -> Void = {}
     /// Asks, once per launch, to post notifications; called when the first job is added.
     public var requestNotificationAuthorization: () -> Void = {}
+    /// Navigates to the Queue screen so the person can watch or manage queued items.
+    public var openQueue: () -> Void = {}
+    /// Called whenever an enqueue batch completes so the shell can show a toast or status banner.
+    public var onEnqueued: (ConvertEnqueueFeedback) -> Void = { _ in }
 
     public init() {}
 }
@@ -99,6 +146,13 @@ public final class ConvertModel {
     public var lossReview: LossReview?
     /// A message for the user: something couldn't be added, was already queued, or the saved queue was unreadable.
     public var alert: AppAlert?
+    /// True while checking file availability and metadata loss before queueing or presenting `lossReview`.
+    public private(set) var isPreparingToQueue = false
+    /// Outcome of the most recent enqueue attempt, for shell toasts and inline status banners.
+    public private(set) var lastEnqueueFeedback: ConvertEnqueueFeedback?
+    /// Live or most recent queue status per library item key, rebuilt in `jobsChanged(_:)` for O(1) lookups.
+    private(set) var jobStatusByKey: [String: LibraryItemJobStatus] = [:]
+    @ObservationIgnored private var preparingQueueDepth = 0
 
     // MARK: Libraries
     public let library: LocalLibrary
@@ -168,6 +222,7 @@ public final class ConvertModel {
         services.register(tool)
         wirePhotosBrowsing()
         services.registerAssistantTools(ConvertAssistantToolProvider(model: self))
+        refreshJobStatusIndex(services.jobs)
         services.observeJobs { [weak self] jobs in self?.jobsChanged(jobs) }
         services.observeRunFinished { [weak self] _ in self?.moveOriginalsAfterRun() }
     }
@@ -233,6 +288,24 @@ public final class ConvertModel {
     /// Finds a loaded Photos or Local Files item by its library `id`.
     public func item(withID id: UUID) -> LibraryItem? {
         photos.items.first { $0.id == id } ?? library.items.first { $0.id == id }
+    }
+
+    func beginPreparingToQueue() {
+        preparingQueueDepth += 1
+        if !isPreparingToQueue { isPreparingToQueue = true }
+    }
+
+    func endPreparingToQueue() {
+        preparingQueueDepth = max(0, preparingQueueDepth - 1)
+        if preparingQueueDepth == 0, isPreparingToQueue { isPreparingToQueue = false }
+    }
+
+    func recordEnqueueFeedback(_ feedback: ConvertEnqueueFeedback) {
+        lastEnqueueFeedback = feedback
+    }
+
+    func setJobStatusIndex(_ index: [String: LibraryItemJobStatus]) {
+        jobStatusByKey = index
     }
 }
 

@@ -159,13 +159,21 @@ extension ConvertModel {
         let presets = Dictionary(uniqueKeysWithValues: selectedItems.map { ($0.id, effectivePreset(for: $0)) })
         let selected = Set(selectedItems.map(\.id))
         let wasAvailable = Set(queueableItems.map(\.id))
+        beginPreparingToQueue()
         Task {
+            var ended = false
+            defer {
+                if !ended { endPreparingToQueue() }
+            }
             await library.refreshAvailability()
             let items = queueableItems.filter { selected.contains($0.id) }
             let missing = library.items.count(where: { wasAvailable.contains($0.id) && !$0.isAvailable })
             guard !items.isEmpty else {
                 replaceConsent.abandon()
-                showAddNotice(alreadyQueued: 0, unreadable: 0, missing: missing)
+                addStartsQueue = nil
+                ended = true
+                endPreparingToQueue()
+                finishEnqueue(addedCount: 0, started: false, alreadyQueued: 0, unreadable: 0, missing: missing)
                 return
             }
             let videoItems = items.filter { !$0.isImage }
@@ -198,6 +206,8 @@ extension ConvertModel {
                 uniqueKeysWithValues: losses.compactMap { loss in
                     byID[loss.id].flatMap { $0.fileURL }.map { ($0, loss) }
                 })
+            ended = true
+            endPreparingToQueue()
             if losses.isEmpty {
                 enqueue(
                     items, settings: settings, imageSettings: imageItems.isEmpty ? nil : imageSettings,
@@ -278,7 +288,7 @@ extension ConvertModel {
         let videoBatch = batch(for: videoItems, using: settings)
         let imageBatch = batch(for: imageItems, using: effectiveImageSettings)
         let combinedJobs = videoBatch.jobs + imageBatch.jobs
-        let combinedSkipped = videoBatch.skipped + imageBatch.skipped
+        let unreadable = videoBatch.skipped.count + imageBatch.skipped.count
         let start = takeStartsQueue()
         if start { isQueuePaused = false }
         services.send { [weak self] queue in
@@ -286,10 +296,39 @@ extension ConvertModel {
             if start { await queue.resume() }
             let alreadyQueued = combinedJobs.count - added.count
             await MainActor.run {
-                self?.showAddNotice(alreadyQueued: alreadyQueued, unreadable: combinedSkipped.count, missing: missing)
+                self?.finishEnqueue(
+                    addedCount: added.count, started: start, alreadyQueued: alreadyQueued,
+                    unreadable: unreadable, missing: missing)
             }
         }
         host.requestNotificationAuthorization()
+    }
+
+    /// Records the enqueue outcome, clears multi-select mode when items were added, notifies the shell, navigates
+    /// to the Queue when converting immediately, and raises an alert if anything was skipped.
+    func finishEnqueue(
+        addedCount: Int, started: Bool, alreadyQueued: Int, unreadable: Int, missing: Int
+    ) {
+        let feedback = ConvertEnqueueFeedback(
+            addedCount: addedCount, startedImmediately: started && addedCount > 0,
+            alreadyQueued: alreadyQueued, unreadable: unreadable, missing: missing)
+        recordEnqueueFeedback(feedback)
+        if addedCount > 0 {
+            let wasSelecting = isSelecting
+            isSelecting = false
+            if wasSelecting {
+                if isPhotosPage {
+                    photosBrowser.selection = []
+                } else {
+                    browser.selection = []
+                }
+            }
+        }
+        host.onEnqueued(feedback)
+        if addedCount > 0 && started {
+            host.openQueue()
+        }
+        showAddNotice(alreadyQueued: alreadyQueued, unreadable: unreadable, missing: missing)
     }
 
     /// Whether this add starts the queue (Convert Now, or the Auto-start setting when the add didn't say); each

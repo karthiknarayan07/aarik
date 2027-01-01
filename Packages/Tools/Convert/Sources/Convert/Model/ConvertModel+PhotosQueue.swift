@@ -190,7 +190,9 @@ extension ConvertModel {
             if start { await queue.resume() }
             let alreadyQueued = combinedJobs.count - added.count
             await MainActor.run {
-                self?.showAddNotice(alreadyQueued: alreadyQueued, unreadable: 0, missing: 0)
+                self?.finishEnqueue(
+                    addedCount: added.count, started: start, alreadyQueued: alreadyQueued,
+                    unreadable: 0, missing: 0)
             }
         }
         host.requestNotificationAuthorization()

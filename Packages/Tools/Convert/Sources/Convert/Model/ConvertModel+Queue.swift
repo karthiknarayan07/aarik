@@ -5,12 +5,59 @@ import MediaEngine
 import PhotosLibrary
 import UniformTypeIdentifiers
 
+/// Live or most recent queue status for a single library item, used by grid badges and detail views.
+public enum LibraryItemJobStatus: Equatable, Sendable {
+    case queued
+    case running(progress: Double, phase: String?)
+    case completed(savedBytes: Int64)
+    case keptAsIs
+    case failed(String)
+
+    public var shortBadgeText: String {
+        switch self {
+        case .queued:
+            "Queued"
+        case .running(let progress, _):
+            "\(Int((max(0, min(1, progress)) * 100).rounded()))%"
+        case .completed:
+            "Done"
+        case .keptAsIs:
+            "Kept"
+        case .failed:
+            "Failed"
+        }
+    }
+
+    public var isActive: Bool {
+        switch self {
+        case .queued, .running:
+            true
+        case .completed, .keptAsIs, .failed:
+            false
+        }
+    }
+
+    fileprivate var priority: Int {
+        switch self {
+        case .running: 3
+        case .queued: 2
+        case .completed, .keptAsIs, .failed: 1
+        }
+    }
+}
+
 extension ConvertModel {
-    /// The shared queue changed: mirror the originals waiting in Photos, and update the library items a Replace
-    /// changed.
+    /// The shared queue changed: mirror the originals waiting in Photos, refresh per-item status badges, and update
+    /// the library items a Replace changed.
     func jobsChanged(_ jobs: [Job]) {
         pendingOriginals = services.pendingDeletions.all
+        refreshJobStatusIndex(jobs)
         reconcileReplacedFiles(jobs)
+    }
+
+    func refreshJobStatusIndex(_ jobs: [Job]) {
+        let next = Self.buildJobStatusIndex(jobs)
+        if next != jobStatusByKey { setJobStatusIndex(next) }
     }
 
     /// A Replace put a smaller file where a library item was: update that item in place. The item is found by
@@ -35,7 +82,7 @@ extension ConvertModel {
         reconciledReplaceIDs = handled
     }
 
-    // MARK: - Lists
+    // MARK: - Lists & live status
 
     public var queuedJobs: [Job] { jobs.filter(\.state.isPending) }
 
@@ -47,6 +94,112 @@ extension ConvertModel {
                 if case .running = $0.state { return true }
                 return false
             }
+    }
+
+    /// Single-line live status summary for inline queue banners; nil when nothing is queued or running.
+    public var activeQueueSummaryText: String? {
+        let pending = queuedJobs
+        guard !pending.isEmpty else { return nil }
+        if let running = pending.first(where: {
+            if case .running = $0.state { return true }
+            return false
+        }), case .running(let progress) = running.state {
+            let pct = Int((max(0, min(1, progress)) * 100).rounded())
+            if pending.count > 1 {
+                return "Converting 1 of \(pending.count) · \(pct)%"
+            }
+            return "Converting \(Self.jobDisplayName(for: running)) · \(pct)%"
+        }
+        if waitsForStart {
+            return "\(pending.count) \(pending.count == 1 ? "item" : "items") ready in Queue"
+        }
+        if isQueuePaused || queuePause.isPaused {
+            return "\(queuePause.statusText ?? "Queue Paused") · \(pending.count) waiting"
+        }
+        return "\(pending.count) \(pending.count == 1 ? "item" : "items") waiting in Queue"
+    }
+
+    /// Progress (0…1) of the first running job, or nil when nothing is actively converting.
+    public var activeRunningProgress: Double? {
+        for job in jobs {
+            if case .running(let progress) = job.state {
+                return max(0, min(1, progress))
+            }
+        }
+        return nil
+    }
+
+    /// Live or most recent queue status for `item` (O(1) lookup against `jobStatusByKey`). Active jobs (`.running`
+    /// over `.queued`) win over historical finished jobs.
+    public func jobStatus(for item: LibraryItem) -> LibraryItemJobStatus? {
+        guard !jobStatusByKey.isEmpty, let key = Self.itemStatusKey(for: item) else { return nil }
+        return jobStatusByKey[key]
+    }
+
+    private static func buildJobStatusIndex(_ jobs: [Job]) -> [String: LibraryItemJobStatus] {
+        guard !jobs.isEmpty else { return [:] }
+        var index: [String: LibraryItemJobStatus] = [:]
+        index.reserveCapacity(jobs.count)
+        for job in jobs {
+            let status = itemStatus(for: job)
+            for key in jobStatusKeys(for: job) {
+                if let existing = index[key], status.priority < existing.priority {
+                    continue
+                }
+                index[key] = status
+            }
+        }
+        return index
+    }
+
+    private static func itemStatus(for job: Job) -> LibraryItemJobStatus {
+        switch job.state {
+        case .queued:
+            .queued
+        case .running(let progress):
+            .running(progress: progress, phase: job.phase)
+        case .completed(let outcome):
+            .completed(savedBytes: outcome.savedBytes)
+        case .keptAsIs:
+            .keptAsIs
+        case .failed(let reason, _):
+            .failed(reason)
+        }
+    }
+
+    private static func itemStatusKey(for item: LibraryItem) -> String? {
+        if let identifier = item.photosIdentifier {
+            return "photos:\(identifier)"
+        }
+        if let url = item.fileURL {
+            return "file:\(url.standardizedFileURL.path(percentEncoded: false))"
+        }
+        return nil
+    }
+
+    private static func jobStatusKeys(for job: Job) -> [String] {
+        if let identifier = PhotoAssetURL.identifier(from: job.source) {
+            return ["photos:\(identifier)"]
+        }
+        var keys: [String] = []
+        if job.source.isFileURL {
+            keys.append("file:\(job.source.standardizedFileURL.path(percentEncoded: false))")
+        }
+        if job.sourceUsed.isFileURL {
+            let usedKey = "file:\(job.sourceUsed.standardizedFileURL.path(percentEncoded: false))"
+            if !keys.contains(usedKey) { keys.append(usedKey) }
+        }
+        return keys
+    }
+
+    private static func jobDisplayName(for job: Job) -> String {
+        guard ConvertTool.isPhotosJob(job.toolID) else { return job.source.lastPathComponent }
+        if let settings = try? JSONDecoder().decode(ConvertJobSettings.self, from: job.settings),
+            let name = settings.photosFileName, !name.isEmpty
+        {
+            return name
+        }
+        return ConvertTool.isImageJob(job.toolID) ? "Image in Photos" : "Video in Photos"
     }
 
     /// What the waiting videos would save together, from the estimates made when they were added; videos without
