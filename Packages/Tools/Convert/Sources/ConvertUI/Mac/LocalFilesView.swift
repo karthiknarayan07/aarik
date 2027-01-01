@@ -83,7 +83,8 @@
                             savingsBadge: LibraryInsight.savingsBadge(
                                 for: item, preset: model.effectivePreset(for: item),
                                 imageSpec: model.imageAdvanced.spec
-                            )
+                            ),
+                            jobStatus: model.jobStatus(for: item)
                         ).equatable()
                             .contextMenu { TileMenu(model: model, item: item) }
                     }
@@ -118,7 +119,16 @@
                 .padding(.vertical, density.rowVerticalPadding)
             }
             .safeAreaBar(edge: .bottom) {
-                if let error = model.library.persistenceError { LibraryProblemNote(text: error) }
+                if model.isPreparingToQueue || !model.queuedJobs.isEmpty || model.library.persistenceError != nil {
+                    VStack(spacing: 0) {
+                        if model.isPreparingToQueue || !model.queuedJobs.isEmpty {
+                            MacActiveQueueBanner(model: model)
+                        }
+                        if let error = model.library.persistenceError {
+                            LibraryProblemNote(text: error)
+                        }
+                    }
+                }
             }
         }
 

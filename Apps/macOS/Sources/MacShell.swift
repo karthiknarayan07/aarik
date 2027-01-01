@@ -271,6 +271,36 @@ final class MacShell {
         host.openPhotosAccessSettings = { PrivacySettings.open(PrivacySettings.photos) }
         host.beep = { NSSound.beep() }
         host.requestNotificationAuthorization = { [weak self] in self?.notifier.requestAuthorizationOnce() }
+        host.openQueue = { [weak self] in
+            self?.showQueue()
+        }
+        host.onEnqueued = { [weak self] feedback in
+            guard let self else { return }
+            let tint: Color =
+                if feedback.startedImmediately {
+                    .green
+                } else if feedback.addedCount > 0 {
+                    .blue
+                } else {
+                    .orange
+                }
+            let symbol =
+                if feedback.startedImmediately {
+                    "bolt.circle.fill"
+                } else if feedback.addedCount > 0 {
+                    "checkmark.circle.fill"
+                } else {
+                    "info.circle.fill"
+                }
+            self.toast.show(
+                feedback.toastTitle,
+                systemImage: symbol,
+                tint: tint,
+                duration: .seconds(3.5),
+                actionLabel: feedback.showsViewQueueAction && !feedback.startedImmediately ? "View Queue" : nil,
+                onAction: { [weak self] in self?.showQueue() }
+            )
+        }
         convert.host = host
         navHistory.record(StudioNavEntry(toolID: "home"))
         let isUITesting = ProcessInfo.processInfo.arguments.contains("-uiTesting")
@@ -1524,6 +1554,109 @@ final class MacShell {
         }
 
         globalActivity.syncQueueTasks(activeTasks + finishedTasks.reversed(), isPaused: isPaused)
+    }
+
+    func syncWorkspaceActivity() {
+        syncWorkspaceTask(
+            id: "workspace.pdf",
+            source: "Documents",
+            isWorking: pdf.hasWork,
+            activeTitle: "Documents Processing",
+            finishedTitle: "Documents Finished"
+        )
+        syncWorkspaceTask(
+            id: "workspace.audio",
+            source: "Audio",
+            isWorking: audio.hasWork,
+            activeTitle: "Audio Processing",
+            finishedTitle: "Audio Finished"
+        )
+        syncWorkspaceTask(
+            id: "workspace.fileLab",
+            source: "File Lab",
+            isWorking: fileLab.hasWork,
+            activeTitle: "File Lab Processing",
+            finishedTitle: "File Lab Finished"
+        )
+        syncWorkspaceTask(
+            id: "workspace.cleaner",
+            source: "Cleaner",
+            isWorking: cleaner.hasWork,
+            activeTitle: "Cleaner Scanning",
+            finishedTitle: "Cleaner Finished"
+        )
+        syncWorkspaceTask(
+            id: "workspace.metadata",
+            source: "Metadata",
+            isWorking: metadata.hasWork,
+            activeTitle: "Metadata Processing",
+            finishedTitle: "Metadata Finished"
+        )
+
+        let activeTransfers = continuityDrop.transfers.filter { !$0.isFinished }
+        let transferProgresses: [Double] = activeTransfers.compactMap { transfer in
+            if case .transferring(let fraction) = transfer.status { return fraction }
+            return nil
+        }
+        let averageTransferProgress: Double? =
+            transferProgresses.isEmpty
+            ? nil
+            : transferProgresses.reduce(0, +) / Double(transferProgresses.count)
+        let transferDetail: String? =
+            if activeTransfers.count == 1 {
+                activeTransfers[0].fileName
+            } else if !activeTransfers.isEmpty {
+                "\(activeTransfers.count) active transfers"
+            } else {
+                nil
+            }
+        syncWorkspaceTask(
+            id: "workspace.continuity",
+            source: "Continuity",
+            isWorking: !activeTransfers.isEmpty,
+            activeTitle: "Transferring Files",
+            finishedTitle: "Transfer Complete",
+            activeDetail: transferDetail,
+            activeProgress: averageTransferProgress
+        )
+    }
+
+    private func syncWorkspaceTask(
+        id: String,
+        source: String,
+        isWorking: Bool,
+        activeTitle: String,
+        finishedTitle: String,
+        activeDetail: String? = nil,
+        activeProgress: Double? = nil
+    ) {
+        if isWorking {
+            globalActivity.upsertTask(
+                StudioGlobalTask(
+                    id: id,
+                    source: source,
+                    title: activeTitle,
+                    detail: activeDetail,
+                    progress: activeProgress,
+                    state: .running,
+                    outputURLs: [],
+                    timestamp: .now
+                )
+            )
+        } else if globalActivity.tasks.contains(where: { $0.id == id && $0.state.isActive }) {
+            globalActivity.upsertTask(
+                StudioGlobalTask(
+                    id: id,
+                    source: source,
+                    title: finishedTitle,
+                    detail: "Ready",
+                    progress: 1.0,
+                    state: .completed,
+                    outputURLs: [],
+                    timestamp: .now
+                )
+            )
+        }
     }
 
     func openSettings() {

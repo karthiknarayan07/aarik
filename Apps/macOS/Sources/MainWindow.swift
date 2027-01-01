@@ -69,6 +69,27 @@ private struct MainWindowContent: View {
             .onChange(of: shell.scene.selection) { _, selection in
                 shell.syncTabForSceneSelection(selection)
             }
+            .onAppear {
+                shell.syncWorkspaceActivity()
+            }
+            .onChange(of: shell.pdf.hasWork) { _, _ in
+                shell.syncWorkspaceActivity()
+            }
+            .onChange(of: shell.audio.hasWork) { _, _ in
+                shell.syncWorkspaceActivity()
+            }
+            .onChange(of: shell.fileLab.hasWork) { _, _ in
+                shell.syncWorkspaceActivity()
+            }
+            .onChange(of: shell.cleaner.hasWork) { _, _ in
+                shell.syncWorkspaceActivity()
+            }
+            .onChange(of: shell.metadata.hasWork) { _, _ in
+                shell.syncWorkspaceActivity()
+            }
+            .onChange(of: shell.continuityDrop.transfers) { _, _ in
+                shell.syncWorkspaceActivity()
+            }
             .preferredColorScheme(shell.appearance.preferredColorScheme)
             .environment(\.studioDensity, shell.density)
             .environment(\.studioToast, shell.toast)
@@ -147,6 +168,7 @@ private struct MainWindowContent: View {
             .overlay(alignment: .top) {
                 StudioToastOverlay(center: shell.toast)
                     .padding(.top, 12)
+                    .allowsHitTesting(shell.toast.currentToast?.actionLabel != nil)
             }
             .overlay {
                 if let lens = shell.pendingDropLens {

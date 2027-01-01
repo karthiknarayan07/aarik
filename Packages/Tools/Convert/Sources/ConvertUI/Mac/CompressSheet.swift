@@ -10,7 +10,6 @@
         @Bindable var model: ConvertModel
 
         @Environment(\.studioDensity) private var density
-        @Environment(\.studioToast) private var studioToast
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -236,15 +235,7 @@
 
                 Button("Compress") {
                     StudioHaptics.lightImpact()
-                    let count = itemCount
                     model.confirmCompress()
-                    if !model.isConfirmingReplace, model.lossReview == nil, model.alert == nil {
-                        studioToast?.show(
-                            count == 1 ? "Added 1 video to queue" : "Added \(count) videos to queue",
-                            systemImage: "rectangle.compress.vertical",
-                            tint: .indigo
-                        )
-                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)

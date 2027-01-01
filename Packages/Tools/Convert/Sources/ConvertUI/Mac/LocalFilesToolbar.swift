@@ -7,6 +7,41 @@ struct ConvertPrimaryToolbar: ToolbarContent {
     let model: ConvertModel
 
     var body: some ToolbarContent {
+        if !model.queuedJobs.isEmpty, model.selection != .queue {
+            ToolbarItem(id: "convert.queueStatus", placement: .primaryAction) {
+                Button {
+                    model.showQueue()
+                } label: {
+                    HStack(spacing: 6) {
+                        if let progress = model.activeRunningProgress {
+                            ProgressView(value: progress)
+                                .progressViewStyle(.circular)
+                                .controlSize(.mini)
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                        } else if model.isQueuePaused || model.queuePause.isPaused {
+                            Image(systemName: "pause.circle.fill")
+                                .foregroundStyle(.orange)
+                            Text("\(model.queuedJobs.count)")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                        } else {
+                            Image(systemName: "clock.fill")
+                                .foregroundStyle(.blue)
+                            Text("Queue \(model.queuedJobs.count)")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.bordered)
+                .help(model.activeQueueSummaryText ?? "Open Queue")
+                .accessibilityLabel(model.activeQueueSummaryText ?? "Open Queue")
+            }
+        }
         ToolbarItem(id: "convert.compress", placement: .primaryAction) {
             Button("Compress…", systemImage: "rectangle.compress.vertical") {
                 model.presentCompress()
@@ -17,12 +52,26 @@ struct ConvertPrimaryToolbar: ToolbarContent {
         // The inspector's main action sits in the toolbar, as Xcode and Photos put theirs. ⌘⏎ belongs to the
         // Queue menu's item of the same name.
         ToolbarItem(id: "convert.addToQueue", placement: .primaryAction) {
-            Button(model.toolbarAddToQueueTitle, systemImage: "plus") {
+            Button {
                 model.requestAddSelectionToQueue()
+            } label: {
+                if model.isPreparingToQueue {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Preparing…")
+                    }
+                } else {
+                    Label(model.toolbarAddToQueueTitle, systemImage: "plus")
+                }
             }
             .buttonStyle(.glassProminent)
-            .disabled(!model.canAddSelectionToQueue)
-            .help("Add the selected videos to the queue (⌘⏎)")
+            .disabled(!model.canAddSelectionToQueue || model.isPreparingToQueue)
+            .help(
+                model.isPreparingToQueue
+                    ? "Checking selected items before adding to the queue"
+                    : "Add the selected videos to the queue (⌘⏎)"
+            )
         }
     }
 }

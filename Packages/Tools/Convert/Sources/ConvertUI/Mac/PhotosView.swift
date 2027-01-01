@@ -243,7 +243,16 @@
                             .padding(.vertical, density.rowVerticalPadding)
                         }
                         .safeAreaBar(edge: .bottom) {
-                            if let error = photos.loadError { LibraryProblemNote(text: error) }
+                            if model.isPreparingToQueue || !model.queuedJobs.isEmpty || photos.loadError != nil {
+                                VStack(spacing: 0) {
+                                    if model.isPreparingToQueue || !model.queuedJobs.isEmpty {
+                                        MacActiveQueueBanner(model: model)
+                                    }
+                                    if let error = photos.loadError {
+                                        LibraryProblemNote(text: error)
+                                    }
+                                }
+                            }
                         }
                 }
             }
@@ -272,7 +281,8 @@
                         item: item, state: state, thumbnails: model.thumbnailSource,
                         savingsBadge: LibraryInsight.savingsBadge(
                             for: item, preset: model.effectivePreset(for: item), imageSpec: model.imageAdvanced.spec
-                        )
+                        ),
+                        jobStatus: model.jobStatus(for: item)
                     ).equatable()
                         .contextMenu { PhotoTileMenu(model: model, item: item) }
                 }

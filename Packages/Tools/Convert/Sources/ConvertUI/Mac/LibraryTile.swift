@@ -20,6 +20,8 @@ struct LibraryTile: View {
     var presetOverride: String?
     /// "−58%": what converting would save, from `LibraryInsight.savingsBadge`.
     var savingsBadge: String?
+    /// Live queue/conversion status for this item (`Queued`, `42%`, `Done`, `Failed`).
+    var jobStatus: LibraryItemJobStatus? = nil
 
     @Environment(\.studioDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,6 +43,11 @@ struct LibraryTile: View {
 
     private var tileCornerRadius: CGFloat {
         density == .compact ? 8 : AppDesignTokens.tileCornerRadius
+    }
+
+    private var isRunningJob: Bool {
+        if case .running = jobStatus { return true }
+        return false
     }
 
     /// What loads a tile's poster again: the source and the edit state, not the size or name (those arrive later for
@@ -76,6 +83,7 @@ struct LibraryTile: View {
     private var tileHelpText: String {
         [
             item.name,
+            jobStatus?.shortBadgeText,
             ItemDescription.resolution(item),
             ItemDescription.formatLabel(item),
             item.isSizePending ? nil : ByteFormat.string(item.byteSize),
@@ -127,7 +135,11 @@ struct LibraryTile: View {
             }
             .overlay(alignment: .top) {
                 HStack(alignment: .top, spacing: 4) {
-                    badgeRow
+                    if let jobStatus {
+                        jobStatusPill(jobStatus)
+                    } else {
+                        badgeRow
+                    }
                     Spacer(minLength: 4)
                     trailingTopBadge
                 }
@@ -143,7 +155,13 @@ struct LibraryTile: View {
                     Spacer(minLength: 4)
                     capsuleTag(sizeLabel, weight: .semibold)
                 }
-                .padding(6)
+                .padding(.horizontal, 6)
+                .padding(.bottom, isRunningJob ? 9 : 6)
+            }
+            .overlay(alignment: .bottom) {
+                if case .running(let progress, _) = jobStatus {
+                    runningProgressBar(progress)
+                }
             }
             .clipShape(tileShape)
             .overlay {
@@ -176,6 +194,7 @@ struct LibraryTile: View {
             .scaleEffect(isHovered && !reduceMotion && item.isAvailable ? 1.015 : 1.0)
             .animation(Motion.animation(.snappy(duration: 0.18), reduceMotion: reduceMotion), value: isHovered)
             .animation(Motion.animation(.snappy(duration: 0.18), reduceMotion: reduceMotion), value: state.isSelected)
+            .animation(Motion.animation(.snappy(duration: 0.2), reduceMotion: reduceMotion), value: jobStatus)
             .onHover { hovering in
                 isHovered = hovering
             }
@@ -196,6 +215,7 @@ struct LibraryTile: View {
             .accessibilityLabel(
                 [
                     ItemDescription.accessibilityLabel(for: item),
+                    jobStatus?.shortBadgeText,
                     presetOverride.map { "\($0) preset" },
                     savingsBadge.map { "could save \($0.dropFirst())" },
                 ]
@@ -223,7 +243,7 @@ struct LibraryTile: View {
     }
 
     @ViewBuilder private var trailingTopBadge: some View {
-        if item.isAvailable, let savingsBadge {
+        if item.isAvailable, let savingsBadge, jobStatus == nil || jobStatus?.isActive == true {
             Text(savingsBadge)
                 .font(.caption2.weight(.semibold))
                 .monospacedDigit()
@@ -243,6 +263,106 @@ struct LibraryTile: View {
                 .font(.title3)
                 .help("The file is missing or its drive isn't connected")
         }
+    }
+
+    @ViewBuilder
+    private func jobStatusPill(_ status: LibraryItemJobStatus) -> some View {
+        let pillTint: Color =
+            switch status {
+            case .queued: .orange
+            case .running: .indigo
+            case .completed: .green
+            case .keptAsIs: .secondary
+            case .failed: .red
+            }
+
+        HStack(spacing: 4) {
+            switch status {
+            case .queued:
+                Image(systemName: "clock.fill")
+                    .font(.caption2.weight(.semibold))
+                Text("Queued")
+            case .running(let progress, _):
+                let clamped = max(0, min(1, progress))
+                ProgressView(value: clamped)
+                    .progressViewStyle(.circular)
+                    .controlSize(.mini)
+                    .tint(.white)
+                Text("\(Int((clamped * 100).rounded()))%")
+                    .monospacedDigit()
+            case .completed(let savedBytes):
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption2.weight(.semibold))
+                Text(savedBytes > 0 ? "−\(ByteFormat.string(savedBytes))" : "Done")
+                    .monospacedDigit()
+            case .keptAsIs:
+                Image(systemName: "checkmark")
+                    .font(.caption2.weight(.semibold))
+                Text("Kept")
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2.weight(.semibold))
+                Text("Failed")
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .lineLimit(1)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background {
+            if case .running = status {
+                Capsule().fill(
+                    LinearGradient(
+                        colors: [
+                            Color.blue.opacity(reduceTransparency ? 0.94 : 0.84),
+                            Color.indigo.opacity(reduceTransparency ? 0.94 : 0.84),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+            } else if case .keptAsIs = status {
+                Capsule().fill(.black.opacity(reduceTransparency ? 0.88 : 0.72))
+            } else {
+                Capsule().fill(pillTint.opacity(reduceTransparency ? 0.94 : 0.84))
+            }
+        }
+        .background {
+            if !reduceTransparency {
+                Capsule().fill(.ultraThinMaterial)
+            }
+        }
+        .overlay {
+            Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+        .accessibilityHidden(true)
+    }
+
+    private func runningProgressBar(_ progress: Double) -> some View {
+        let clamped = max(0, min(1, progress))
+        return GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(.black.opacity(reduceTransparency ? 0.56 : 0.34))
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [.blue, .indigo],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(4, proxy.size.width * clamped))
+                    .animation(
+                        Motion.animation(.snappy(duration: 0.2), reduceMotion: reduceMotion),
+                        value: clamped
+                    )
+            }
+        }
+        .frame(height: 3.5)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func capsuleTag(_ text: String, tint: Color? = nil, weight: Font.Weight = .medium) -> some View {
@@ -271,7 +391,7 @@ struct LibraryTile: View {
 extension LibraryTile: @MainActor Equatable {
     static func == (left: LibraryTile, right: LibraryTile) -> Bool {
         left.item == right.item && left.state == right.state && left.presetOverride == right.presetOverride
-            && left.savingsBadge == right.savingsBadge
+            && left.savingsBadge == right.savingsBadge && left.jobStatus == right.jobStatus
     }
 }
 
