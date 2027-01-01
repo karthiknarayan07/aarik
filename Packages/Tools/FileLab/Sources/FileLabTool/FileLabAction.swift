@@ -31,6 +31,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
     case archivePeek = "archive-peek"
     case dataTable = "data-table"
     case checksumManifest = "checksum-manifest"
+    case videoGIF = "video-gif"
 
     public var id: String { rawValue }
 
@@ -47,6 +48,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .batchResize: "Batch Resize & Crop"
         case .videoStoryboard: "Video Storyboard"
         case .videoCrop: "Video Crop & Watermark"
+        case .videoGIF: "Video to GIF & APNG"
         case .colorPalette: "Palette & Asset Slicer"
         case .photoCollage: "Photo Collage Studio"
         case .watermarkFrame: "EXIF Frame & Watermark"
@@ -66,6 +68,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .batchResize: "aspectratio"
         case .videoStoryboard: "film.stack"
         case .videoCrop: "crop"
+        case .videoGIF: "photo.on.rectangle.angled"
         case .colorPalette: "paintpalette.fill"
         case .photoCollage: "rectangle.grid.2x2.fill"
         case .watermarkFrame: "photo.artframe"
@@ -85,6 +88,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .batchResize: .blue
         case .videoStoryboard: .indigo
         case .videoCrop: .teal
+        case .videoGIF: .pink
         case .colorPalette: .pink
         case .photoCollage: .orange
         case .watermarkFrame: .orange
@@ -120,6 +124,7 @@ public enum FileLabAction: String, CaseIterable, Identifiable, Sendable {
         case .batchResize: "Resize & crop images for web, social & thumbnails"
         case .videoStoryboard: "Generate timestamped contact sheets & frame grids from videos"
         case .videoCrop: "Reframe videos to 9:16, 1:1, or custom crops with optional watermark"
+        case .videoGIF: "Export trimmed video clips to looping GIF or APNG with boomerang & size meter"
         case .colorPalette: "Extract color palettes, audit WCAG contrast & slice app icons"
         case .photoCollage: "Arrange photos into clean grids, bento layouts & polaroid sheets"
         case .watermarkFrame: "Add gallery EXIF camera frames and tiled watermarks across batches"

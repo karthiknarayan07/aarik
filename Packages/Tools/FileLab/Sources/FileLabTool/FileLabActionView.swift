@@ -41,6 +41,8 @@ public struct FileLabActionView: View {
             DataTableStudioView(model: workspace.dataTable)
         case .checksumManifest:
             BatchChecksumManifestView(model: workspace.checksumManifest)
+        case .videoGIF:
+            VideoGIFStudioView(model: workspace.videoGIF)
         case .archive, .qrStudio, .checksum:
             FileLabActionContent(model: workspace.model(for: action))
         }
@@ -70,7 +72,7 @@ private struct FileLabActionContent: View {
                 qrSection
             case .checksum:
                 checksumSection
-            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .colorPalette,
+            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .videoGIF, .colorPalette,
                 .photoCollage, .watermarkFrame, .archivePeek, .dataTable, .checksumManifest:
                 EmptyView()
             }

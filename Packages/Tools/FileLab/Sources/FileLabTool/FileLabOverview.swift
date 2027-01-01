@@ -40,7 +40,7 @@ public struct FileLabOverviewView: View {
             case .imageMediaStudio:
                 [
                     .imageStudio, .batchResize, .watermarkFrame, .colorPalette,
-                    .photoCollage, .videoStoryboard, .videoCrop,
+                    .photoCollage, .videoStoryboard, .videoCrop, .videoGIF,
                 ]
             case .fileUtilities:
                 [.archive, .archivePeek, .checksumManifest, .qrStudio, .checksum]
@@ -55,7 +55,7 @@ public struct FileLabOverviewView: View {
                 ""
             case .imageMediaStudio:
                 "Remove backgrounds, batch resize, add camera EXIF frames & watermarks, extract palettes & icons, "
-                    + "compose collages, build video storyboards, or crop & watermark videos offline."
+                    + "compose collages, build storyboards, crop videos, or export looping GIF/APNG clips offline."
             case .fileUtilities:
                 "Create clean archives, peek inside ZIPs, generate/verify folder checksum manifests, "
                     + "scan QR codes, and verify SHA-256/512 hashes offline."
@@ -128,6 +128,11 @@ public struct FileLabOverviewView: View {
             [
                 "reframe", "aspect ratio", "9:16", "1:1", "16:9",
                 "vertical", "reels", "shorts", "tiktok", "watermark", "logo",
+            ]
+        case .videoGIF:
+            [
+                "gif", "apng", "animated", "loop", "boomerang", "ping pong",
+                "github", "slack", "discord", "demo", "clip", "fps",
             ]
         case .archive:
             ["zip", "aar", "vault", "compress", "encrypt", "password", "ds_store", "bundle", "pack", "folder"]
