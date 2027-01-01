@@ -1,5 +1,6 @@
 import AppCore
 import AppServices
+import AppUI
 import AudioTool
 import CleanerTool
 import Convert
@@ -816,7 +817,8 @@ final class IOSShell {
         for preset in ToolSetupPreset.allCases {
             let expectedDisabled: Set<String>
             if let enabledIDs = preset.enabledIDs {
-                expectedDisabled = allIDs
+                expectedDisabled =
+                    allIDs
                     .subtracting(enabledIDs)
                     .subtracting(toolAvailability.protectedToolIDs)
             } else {

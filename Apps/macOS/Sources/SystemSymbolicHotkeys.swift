@@ -59,7 +59,7 @@ enum SystemSymbolicHotkeys: Sendable {
 
         var deadKeyState: UInt32 = 0
         var chars = [UniChar](repeating: 0, count: 4)
-        var actualLength: UniCharCount = 0
+        var actualLength = 0
         let status = withExtendedLifetime(layoutData) {
             let keyboardLayout = UnsafeRawPointer(bytePtr).assumingMemoryBound(to: UCKeyboardLayout.self)
             return UCKeyTranslate(
@@ -70,7 +70,7 @@ enum SystemSymbolicHotkeys: Sendable {
                 UInt32(LMGetKbdType()),
                 OptionBits(kUCKeyTranslateNoDeadKeysMask),
                 &deadKeyState,
-                UniCharCount(chars.count),
+                chars.count,
                 &actualLength,
                 &chars
             )

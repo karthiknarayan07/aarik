@@ -73,9 +73,9 @@ struct IOSToolsCatalogView: View {
     }
 
     private struct CatalogSuiteGroup: Identifiable {
+        let id: String
         let scene: AnyIOSToolScene
         let actions: [CatalogAction]
-        var id: String { scene.id }
     }
 
     private var orderedScenes: [AnyIOSToolScene] {
@@ -97,7 +97,7 @@ struct IOSToolsCatalogView: View {
 
     private var suiteGroups: [CatalogSuiteGroup] {
         orderedScenes.map { scene in
-            CatalogSuiteGroup(scene: scene, actions: actions(for: scene))
+            CatalogSuiteGroup(id: scene.id, scene: scene, actions: actions(for: scene))
         }
     }
 
@@ -109,7 +109,8 @@ struct IOSToolsCatalogView: View {
             scoped = suiteGroups.flatMap(\.actions)
         }
         guard !trimmedQuery.isEmpty else { return scoped }
-        let tokens = trimmedQuery
+        let tokens =
+            trimmedQuery
             .lowercased()
             .split(whereSeparator: \.isWhitespace)
             .map(String.init)

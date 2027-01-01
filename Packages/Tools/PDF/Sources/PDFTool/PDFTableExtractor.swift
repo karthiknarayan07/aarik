@@ -911,7 +911,7 @@ public enum PDFTableExtractor: Sendable {
 
     private static func cgOrientation(forPDFRotation rotation: Int) -> CGImagePropertyOrientation {
         let normalized = ((rotation % 360) + 360) % 360
-        switch normalized {
+        return switch normalized {
         case 90: .right
         case 180: .down
         case 270: .left
@@ -1047,7 +1047,8 @@ public enum PDFTableExtractor: Sendable {
 
     private static func sanitizedFileStem(from baseName: String) -> String {
         let raw = URL(filePath: baseName).deletingPathExtension().lastPathComponent
-        let cleaned = raw
+        let cleaned =
+            raw
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)

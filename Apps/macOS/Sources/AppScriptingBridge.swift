@@ -7,8 +7,8 @@ import Foundation
 @MainActor
 func runAsyncScriptCommand(
     _ command: NSScriptCommand,
-    operation: @escaping @MainActor () async throws -> Any?
-) -> Any? {
+    operation: @escaping @MainActor () async throws -> String?
+) {
     command.suspendExecution()
     Task { @MainActor in
         do {
@@ -20,7 +20,6 @@ func runAsyncScriptCommand(
             command.resumeExecution(withResult: nil)
         }
     }
-    return nil
 }
 
 /// Errors surfaced to AppleScript and `studiocli app` callers.
@@ -62,15 +61,20 @@ extension NSApplication {
             let shell = MacShell.shared
             let activity = shell.services.activity
             let pauseText = shell.services.queuePause.isPaused ? "paused" : "active"
-            return "Queue \(pauseText): \(activity.running) running, \(activity.queued) waiting, "
+            let runningCount = shell.services.jobs.count {
+                if case .running = $0.state { true } else { false }
+            }
+            let queuedCount = shell.services.jobs.count {
+                if case .queued = $0.state { true } else { false }
+            }
+            return "Queue \(pauseText): \(runningCount) running, \(queuedCount) waiting, "
                 + "\(activity.completed) completed, \(activity.failed) failed"
         }
     }
 
     @objc var studioActiveJobCount: Int {
         MainActor.assumeIsolated {
-            let activity = MacShell.shared.services.activity
-            return activity.running + activity.queued
+            MacShell.shared.services.activity.queue
         }
     }
 
@@ -84,8 +88,9 @@ extension NSApplication {
 @objc(StudioPauseQueueCommand)
 final class StudioPauseQueueCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
+        nonisolated(unsafe) let command = self
         MainActor.assumeIsolated {
-            runAsyncScriptCommand(self) {
+            runAsyncScriptCommand(command) {
                 let shell = MacShell.shared
                 await shell.services.waitUntilStarted()
                 if !shell.services.isQueuePaused {
@@ -95,14 +100,16 @@ final class StudioPauseQueueCommand: NSScriptCommand {
                 return "Queue paused"
             }
         }
+        return nil
     }
 }
 
 @objc(StudioResumeQueueCommand)
 final class StudioResumeQueueCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
+        nonisolated(unsafe) let command = self
         MainActor.assumeIsolated {
-            runAsyncScriptCommand(self) {
+            runAsyncScriptCommand(command) {
                 let shell = MacShell.shared
                 await shell.services.waitUntilStarted()
                 if shell.services.isQueuePaused {
@@ -112,14 +119,16 @@ final class StudioResumeQueueCommand: NSScriptCommand {
                 return "Queue resumed"
             }
         }
+        return nil
     }
 }
 
 @objc(StudioListJobsCommand)
 final class StudioListJobsCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
+        nonisolated(unsafe) let command = self
         MainActor.assumeIsolated {
-            runAsyncScriptCommand(self) {
+            runAsyncScriptCommand(command) {
                 let shell = MacShell.shared
                 await shell.services.waitUntilStarted()
                 let summaries = shell.services.jobs.map { job -> ScriptedJobSummary in
@@ -129,7 +138,7 @@ final class StudioListJobsCommand: NSScriptCommand {
                         case .running(let fraction): ("running", fraction)
                         case .completed: ("completed", 1.0)
                         case .failed: ("failed", nil)
-                        case .cancelled: ("cancelled", nil)
+                        case .keptAsIs: ("keptAsIs", 1.0)
                         }
                     return ScriptedJobSummary(
                         id: job.id.uuidString,
@@ -145,6 +154,7 @@ final class StudioListJobsCommand: NSScriptCommand {
                 return String(decoding: data, as: UTF8.self)
             }
         }
+        return nil
     }
 }
 
@@ -152,8 +162,9 @@ final class StudioListJobsCommand: NSScriptCommand {
 final class StudioEnqueueFilesCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
         let rawPaths = (directParameter as? [String]) ?? (directParameter as? String).map { [$0] } ?? []
-        return MainActor.assumeIsolated {
-            runAsyncScriptCommand(self) {
+        nonisolated(unsafe) let command = self
+        MainActor.assumeIsolated {
+            runAsyncScriptCommand(command) {
                 let urls = try Self.validatedURLs(from: rawPaths)
                 let shell = MacShell.shared
                 await shell.services.waitUntilStarted()
@@ -162,6 +173,7 @@ final class StudioEnqueueFilesCommand: NSScriptCommand {
                 return "Queued \(urls.count) \(word)"
             }
         }
+        return nil
     }
 
     private static func validatedURLs(from paths: [String]) throws -> [URL] {
@@ -183,8 +195,9 @@ final class StudioRunRecipeCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
         let recipeName = (directParameter as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawPaths = (evaluatedArguments?["filePaths"] as? [String]) ?? []
-        return MainActor.assumeIsolated {
-            runAsyncScriptCommand(self) {
+        nonisolated(unsafe) let command = self
+        MainActor.assumeIsolated {
+            runAsyncScriptCommand(command) {
                 let cleaned = rawPaths.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
                 guard !cleaned.isEmpty else { throw StudioScriptingError.missingFiles }
@@ -227,5 +240,6 @@ final class StudioRunRecipeCommand: NSScriptCommand {
                 return "Ran “\(recipe.name)”: \(result.outputURLs.count) \(word)"
             }
         }
+        return nil
     }
 }

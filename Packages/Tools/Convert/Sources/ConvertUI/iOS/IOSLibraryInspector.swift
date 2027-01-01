@@ -175,6 +175,26 @@
             return PresetQuickHint.bulkSubtitle(for: preset, sources: videoSources, custom: candidate.spec)
         }
 
+        private func videoDecision(for single: VideoItem?) -> PlanDecision? {
+            guard let single, single.isVideo, model.videoActionOptions.mode == .convert else { return nil }
+            return SavingsCalculator.decision(
+                byteSize: single.savingsSource.byteSize,
+                inventory: single.savingsSource.inventory,
+                preset: model.effectivePreset(for: single),
+                custom: optionsBinding.wrappedValue.spec)
+        }
+
+        private func imageDecision(for single: VideoItem?) -> ImagePlanDecision? {
+            guard let single, single.isImage else { return nil }
+            return ImagePlanner.decide(
+                byteSize: single.byteSize,
+                pixelSize: single.pixelSize,
+                sourceUTI: single.imageSourceUTI,
+                inventory: single.inventory,
+                spec: model.imageAdvanced.spec,
+                isLivePhoto: single.badges.contains(.livePhoto))
+        }
+
         @ViewBuilder private var content: some View {
             let items = selectedItems
             if items.isEmpty {
@@ -187,28 +207,8 @@
                 let single = items.count == 1 ? items[0] : nil
                 let isMixed = !images.isEmpty && !videos.isEmpty
 
-                let videoDecision: PlanDecision? =
-                    if let single, single.isVideo, model.videoActionOptions.mode == .convert {
-                        SavingsCalculator.decision(
-                            byteSize: single.savingsSource.byteSize,
-                            inventory: single.savingsSource.inventory,
-                            preset: model.effectivePreset(for: single),
-                            custom: optionsBinding.wrappedValue.spec)
-                    } else {
-                        nil
-                    }
-                let imageDecision: ImagePlanDecision? =
-                    if let single, single.isImage {
-                        ImagePlanner.decide(
-                            byteSize: single.byteSize,
-                            pixelSize: single.pixelSize,
-                            sourceUTI: single.imageSourceUTI,
-                            inventory: single.inventory,
-                            spec: model.imageAdvanced.spec,
-                            isLivePhoto: single.badges.contains(.livePhoto))
-                    } else {
-                        nil
-                    }
+                let videoDecision = videoDecision(for: single)
+                let imageDecision = imageDecision(for: single)
                 let videoSources = videos.map(model.inspectorSource(for:))
                 let locksFrameRate =
                     videos.contains { $0.badges.contains(.sloMo) }
@@ -257,7 +257,7 @@
                             sectionTitle: isMixed ? "Image Resolution" : "Resolution",
                             previewImageURL: singleImage?.isAvailable == true ? singleImage?.fileURL : nil,
                             onQuickStart: (model.canAddSelectionToQueue && !model.isPreparingToQueue)
-                                ? quickStartNow : nil)
+                                ? { quickStartNow() } : nil)
                     }
 
                     if !videos.isEmpty || model.videoActionOptions.mode != .convert {
@@ -280,7 +280,7 @@
                             IOSVideoTargetSizePills(
                                 options: optionsBinding,
                                 onQuickStart: (model.canAddSelectionToQueue && !model.isPreparingToQueue)
-                                    ? quickStartNow : nil)
+                                    ? { quickStartNow() } : nil)
                         }
                         IOSQualitySections(
                             resolution: optionsBinding.resolution,

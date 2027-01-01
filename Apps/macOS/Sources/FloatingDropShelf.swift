@@ -153,10 +153,10 @@ private struct ShelfActionChip: Identifiable {
 @MainActor
 @Observable
 private final class FloatingDropShelfState {
-    private static let knownAudioExtensions: Set<String> = [
+    nonisolated private static let knownAudioExtensions: Set<String> = [
         "m4a", "mp3", "wav", "aiff", "aif", "caf", "flac", "aac", "opus", "ogg",
     ]
-    private static let knownArchiveExtensions: Set<String> = [
+    nonisolated private static let knownArchiveExtensions: Set<String> = [
         "zip", "aar", "tar", "gz", "tgz", "7z", "rar",
     ]
 

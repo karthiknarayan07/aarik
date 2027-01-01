@@ -188,7 +188,8 @@
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                         .lineLimit(1)
-                    if let saved = ActivityText.saved(target.outcome) {
+                    let saved = ActivityText.saved(target.outcome)
+                    if !saved.isEmpty {
                         Text(saved)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)

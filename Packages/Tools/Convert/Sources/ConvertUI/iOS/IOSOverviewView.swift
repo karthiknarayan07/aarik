@@ -488,7 +488,7 @@
                             openRoute(model.route(to: .files))
                             model.isImporterPresented = true
                         },
-                        onSecondaryAction: secondaryButtonTitle == nil ? nil : performSecondaryAction
+                        onSecondaryAction: secondaryButtonTitle == nil ? nil : { performSecondaryAction() }
                     )
                 }
                 .padding(density.cardPadding)
