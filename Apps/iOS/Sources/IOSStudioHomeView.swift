@@ -12,12 +12,14 @@ struct IOSStudioHomeView: View {
     @Bindable var shell: IOSShell
     let onOpen: (ToolRoute) -> Void
     var onBrowseTools: (() -> Void)? = nil
+    var onOpenOutputs: (() -> Void)? = nil
 
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isImporting = false
+    @State private var isShowingOutputsSheet = false
 
     private struct QuickJumpItem: Identifiable {
         let id: String
@@ -26,6 +28,16 @@ struct IOSStudioHomeView: View {
         let subtitle: String
         let isPinned: Bool
         let badge: String?
+    }
+
+    private var hasLiveActiveWork: Bool {
+        shell.convert.isPreparingToQueue
+            || !shell.convert.queuedJobs.isEmpty
+            || shell.globalActivity.summary.hasActiveWork
+    }
+
+    private var recentOutputsCount: Int {
+        shell.recentOutputs.entries.count + shell.continuityDrop.receivedFiles.count
     }
 
     private var orderedScenes: [AnyIOSToolScene] {
@@ -82,6 +94,10 @@ struct IOSStudioHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 heroDropSection
+                if hasLiveActiveWork {
+                    liveActivityHeroCard
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
                 quickActionDock
                 if !visiblePinnedPresets.isEmpty {
                     quickPresetsSection
@@ -98,8 +114,18 @@ struct IOSStudioHomeView: View {
             }
             .padding(density.cardPadding)
             .padding(.bottom, 16)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: shell.pendingSmartPaste)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: visiblePinnedPresets.map(\.id))
+            .animation(
+                Motion.animation(.smooth(duration: 0.24), reduceMotion: reduceMotion),
+                value: hasLiveActiveWork
+            )
+            .animation(
+                Motion.animation(.smooth(duration: 0.24), reduceMotion: reduceMotion),
+                value: shell.pendingSmartPaste
+            )
+            .animation(
+                Motion.animation(.smooth(duration: 0.22), reduceMotion: reduceMotion),
+                value: visiblePinnedPresets.map(\.id)
+            )
         }
         .studioFileImporter(
             isPresented: $isImporting,
@@ -108,6 +134,20 @@ struct IOSStudioHomeView: View {
         ) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
             shell.presentActionLens(for: urls)
+        }
+        .sheet(isPresented: $isShowingOutputsSheet) {
+            NavigationStack {
+                IOSOutputsVaultView(
+                    shell: shell,
+                    onOpen: { route in
+                        isShowingOutputsSheet = false
+                        onOpen(route)
+                    },
+                    onDismiss: {
+                        isShowingOutputsSheet = false
+                    }
+                )
+            }
         }
     }
 
@@ -127,6 +167,175 @@ struct IOSStudioHomeView: View {
             }
         )
         .accessibilityIdentifier("home.heroDrop")
+    }
+
+    // MARK: - Live Activity Hero Card
+
+    private var liveActivityHeroCard: some View {
+        let hasQueueItems = shell.convert.isPreparingToQueue || !shell.convert.queuedJobs.isEmpty
+        let globalSummary = shell.globalActivity.summary
+        let isPaused = hasQueueItems && shell.convert.queuePause.isPaused && !shell.convert.waitsForStart
+        let rawProgress = shell.convert.activeRunningProgress ?? globalSummary.overallProgress
+        let clampedProgress = rawProgress.map { min(max($0, 0), 1) }
+
+        let activeCount: Int
+        if !shell.convert.queuedJobs.isEmpty {
+            activeCount = shell.convert.queuedJobs.count
+        } else if globalSummary.activeCount + globalSummary.pausedCount > 0 {
+            activeCount = globalSummary.activeCount + globalSummary.pausedCount
+        } else {
+            activeCount = 1
+        }
+
+        let cardTint: Color = isPaused ? .orange : .blue
+
+        let countPillText: String
+        if shell.convert.isPreparingToQueue && shell.convert.queuedJobs.isEmpty {
+            countPillText = "Preparing"
+        } else if isPaused {
+            countPillText = "\(activeCount) Paused"
+        } else if hasQueueItems && shell.convert.waitsForStart {
+            countPillText = "\(activeCount) Queued"
+        } else {
+            countPillText = "\(activeCount) Active"
+        }
+
+        let headline: String
+        if let queueSummary = shell.convert.activeQueueSummaryText {
+            headline = queueSummary
+        } else if shell.convert.isPreparingToQueue {
+            headline = "Preparing Queue…"
+        } else if globalSummary.hasActiveWork {
+            headline = globalSummary.headline
+        } else {
+            headline = "Studio Work Active"
+        }
+
+        let subtitle: String
+        if shell.convert.isPreparingToQueue && shell.convert.queuedJobs.isEmpty {
+            subtitle = "Staging items for offline processing"
+        } else if isPaused {
+            subtitle = shell.convert.queuePause.statusText ?? "Paused · Resume in Queue"
+        } else if hasQueueItems && shell.convert.waitsForStart {
+            subtitle = "Ready to start on device"
+        } else if let clampedProgress {
+            let pct = Int((clampedProgress * 100).rounded())
+            subtitle = "\(pct)% complete · Runs privately offline"
+        } else {
+            subtitle = "Processing privately on device"
+        }
+
+        let showsIndeterminateBar =
+            clampedProgress == nil && !isPaused && !(hasQueueItems && shell.convert.waitsForStart)
+
+        return VStack(alignment: .leading, spacing: density == .compact ? 9 : 11) {
+            HStack(alignment: .center, spacing: 11) {
+                liveActivityRing(progress: clampedProgress, isPaused: isPaused, tint: cardTint)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(headline)
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Text(countPillText)
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(cardTint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                cardTint.opacity(reduceTransparency ? 0.24 : 0.14),
+                                in: Capsule()
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    Text(subtitle)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    StudioHaptics.selection()
+                    if hasQueueItems {
+                        onOpen(ToolRoute(toolID: shell.convert.tool.id, page: IOSPage.queue.rawValue))
+                    } else {
+                        shell.globalActivity.isDrawerPresented = true
+                    }
+                } label: {
+                    Text(hasQueueItems ? "Open Queue" : "Activity")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(cardTint)
+                .controlSize(.small)
+                .accessibilityIdentifier(hasQueueItems ? "home.continue" : "home.liveActivity.drawer")
+            }
+
+            if let clampedProgress {
+                ProgressView(value: clampedProgress)
+                    .progressViewStyle(.linear)
+                    .tint(cardTint)
+                    .accessibilityHidden(true)
+            } else if showsIndeterminateBar {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(cardTint)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: cardTint, interactive: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.liveActivity")
+    }
+
+    private func liveActivityRing(progress: Double?, isPaused: Bool, tint: Color) -> some View {
+        let ringSize: CGFloat = density == .compact ? 36 : 40
+        return ZStack {
+            if let progress {
+                Circle()
+                    .stroke(tint.opacity(reduceTransparency ? 0.28 : 0.18), lineWidth: 3.5)
+
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(
+                        Motion.animation(.easeOut(duration: 0.2), reduceMotion: reduceMotion),
+                        value: progress
+                    )
+
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.system(size: density == .compact ? 9 : 10, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+            } else if isPaused {
+                Circle()
+                    .fill(tint.opacity(reduceTransparency ? 0.24 : 0.15))
+
+                Image(systemName: "pause.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(tint)
+            } else {
+                Circle()
+                    .fill(tint.opacity(reduceTransparency ? 0.24 : 0.15))
+
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(tint)
+            }
+        }
+        .frame(width: ringSize, height: ringSize)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Tactile 4-Tile Quick Action Dock
@@ -465,128 +674,120 @@ struct IOSStudioHomeView: View {
         .accessibilityIdentifier("home.smartPaste")
     }
 
-    // MARK: - Compact Live Studio Pulse Card
+    // MARK: - Storage Saved & Studio Status Card
 
     private var studioPulseCard: some View {
         let activity = shell.convert.activity
-        let globalSummary = shell.globalActivity.summary
-        let hasQueueWork = activity.queue > 0
-        let hasGlobalWork = globalSummary.hasActiveWork
-        let progress = activity.runningProgress ?? globalSummary.overallProgress
+        let outputsCount = recentOutputsCount
+        let hasOutputs = outputsCount > 0
 
-        let tint: Color =
-            if hasQueueWork {
-                shell.convert.queuePause.isPaused && !shell.convert.waitsForStart ? .orange : .blue
-            } else if hasGlobalWork {
-                .blue
-            } else if activity.savedBytes > 0 {
-                .green
-            } else {
-                .accentColor
-            }
+        let tint: Color
+        if activity.savedBytes > 0 {
+            tint = .green
+        } else if hasOutputs {
+            tint = .blue
+        } else {
+            tint = .accentColor
+        }
 
-        let symbol: String =
-            if hasQueueWork {
-                shell.convert.queuePause.isPaused && !shell.convert.waitsForStart
-                    ? "pause.circle.fill" : "arrow.triangle.2.circlepath"
-            } else if hasGlobalWork {
-                "gauge.with.dots.needle.67percent"
-            } else if activity.savedBytes > 0 {
-                "checkmark.seal.fill"
-            } else {
-                "waveform.path.ecg"
-            }
+        let symbol: String
+        if activity.savedBytes > 0 {
+            symbol = "checkmark.seal.fill"
+        } else if hasOutputs {
+            symbol = "tray.full.fill"
+        } else {
+            symbol = "waveform.path.ecg"
+        }
 
-        let headline: String =
-            if hasQueueWork {
-                globalSummary.hasActiveWork ? globalSummary.headline : "Media Queue"
-            } else if hasGlobalWork {
-                globalSummary.headline
-            } else if activity.savedBytes > 0 {
-                "Saved \(ByteFormat.string(activity.savedBytes))"
-            } else if activity.completed > 0 {
-                "\(activity.completed) Completed"
-            } else {
-                "Studio Ready"
-            }
+        let headline: String
+        if activity.savedBytes > 0 {
+            headline = "Saved \(ByteFormat.string(activity.savedBytes))"
+        } else if activity.completed > 0 {
+            headline = "\(activity.completed) Completed"
+        } else if hasOutputs {
+            headline = outputsCount == 1 ? "1 Recent Output" : "\(outputsCount) Recent Outputs"
+        } else {
+            headline = "Studio Ready"
+        }
 
-        let subtitle: String = pulseSubtitle(activity: activity, globalSummary: globalSummary)
-        let actionTitle = hasQueueWork ? "View Queue" : "Open Library"
+        let subtitle = pulseSubtitle(activity: activity, outputsCount: outputsCount)
+        let actionTitle = hasOutputs ? "View Outputs" : "Open Library"
 
-        return VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 34, height: 34)
-                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityHidden(true)
+        return HStack(alignment: .center, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(tint)
+                .frame(width: 34, height: 34)
+                .background(
+                    tint.opacity(reduceTransparency ? 0.24 : 0.14),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
                     Text(headline)
                         .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 6)
-
-                Button {
-                    StudioHaptics.selection()
-                    if hasQueueWork {
-                        onOpen(ToolRoute(toolID: shell.convert.tool.id, page: IOSPage.queue.rawValue))
-                    } else {
-                        onOpen(ToolRoute(toolID: shell.convert.tool.id))
+                    if hasOutputs && (activity.savedBytes > 0 || activity.completed > 0) {
+                        Text("\(outputsCount) \(outputsCount == 1 ? "output" : "outputs")")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                tint.opacity(reduceTransparency ? 0.24 : 0.14),
+                                in: Capsule()
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                } label: {
-                    Text(actionTitle)
-                        .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(tint)
-                .controlSize(.small)
-                .accessibilityIdentifier(hasQueueWork ? "home.continue" : "home.openLibrary")
+
+                Text(subtitle)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            if let progress, hasQueueWork || hasGlobalWork {
-                ProgressView(value: progress)
-                    .progressViewStyle(.linear)
-                    .tint(tint)
+            Spacer(minLength: 6)
+
+            Button {
+                StudioHaptics.selection()
+                if hasOutputs {
+                    if let onOpenOutputs {
+                        onOpenOutputs()
+                    } else {
+                        isShowingOutputsSheet = true
+                    }
+                } else {
+                    onOpen(ToolRoute(toolID: shell.convert.tool.id))
+                }
+            } label: {
+                Text(actionTitle)
+                    .font(.caption.weight(.semibold))
             }
+            .buttonStyle(.borderedProminent)
+            .tint(tint)
+            .controlSize(.small)
+            .accessibilityIdentifier(hasOutputs ? "home.viewOutputs" : "home.openLibrary")
         }
         .padding(density.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint)
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.storagePulse")
     }
 
-    private func pulseSubtitle(
-        activity: ActivitySummary,
-        globalSummary: StudioActivitySummary
-    ) -> String {
-        if activity.queue > 0 {
-            if shell.convert.waitsForStart {
-                return activity.queue == 1 ? "1 item ready to start" : "\(activity.queue) items ready to start"
-            }
-            if let pause = shell.convert.queuePause.statusText {
-                return pause
-            }
-            if let progress = activity.runningProgress {
-                return "In progress · \(Int((progress * 100).rounded()))%"
-            }
-            return activity.queue == 1 ? "1 item waiting" : "\(activity.queue) items waiting"
-        }
-        if globalSummary.hasActiveWork {
-            let activeTotal = globalSummary.activeCount + globalSummary.pausedCount
-            return activeTotal == 1 ? "1 active studio task" : "\(activeTotal) active studio tasks"
-        }
+    private func pulseSubtitle(activity: ActivitySummary, outputsCount: Int) -> String {
         if activity.savedBytes > 0 {
             return "\(activity.completed) finished · Everything stays offline"
+        }
+        if outputsCount > 0 {
+            return "Ready to preview, share, or send nearby"
         }
         if activity.completed > 0 {
             return "All tools ready offline"

@@ -5,11 +5,13 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Unified iOS 26 Outputs & Continuity Vault: segmented filter, inline search, Liquid Glass Continuity Drop banner,
-/// and chronological gallery with Quick Look, ShareLink, drag-out, and cross-tool "Continue in…" chaining.
+/// Unified iOS 26 Outputs & Continuity Vault: segmented filter, inline search, total exports summary strip,
+/// batch selection mode, Liquid Glass Continuity Drop banner, and chronological gallery with Quick Look,
+/// ShareLink, drag-out, and cross-tool "Continue in…" chaining.
 struct IOSOutputsVaultView: View {
     @Bindable var shell: IOSShell
     let onOpen: (ToolRoute) -> Void
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.studioDensity) private var density
     @Environment(\.studioToast) private var studioToast
@@ -19,6 +21,8 @@ struct IOSOutputsVaultView: View {
 
     @State private var selectedFilter: VaultFilter = .all
     @State private var searchText = ""
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<String> = []
     @State private var isImporterPresented = false
     @State private var quickLookURL: URL?
     @State private var quickLookItems: [URL] = []
@@ -119,12 +123,7 @@ struct IOSOutputsVaultView: View {
                 ?? record.outputURLs.first?.lastPathComponent
                 ?? record.actionTitle
             let totalFiles = max(existing.count, record.outputPaths.count)
-            let fileBytes: Int64? =
-                if record.bytesSaved > 0 {
-                    nil
-                } else {
-                    totalByteSize(of: existing)
-                }
+            let fileBytes = totalByteSize(of: existing)
             let route = enabledToolIDs.contains(record.toolID) ? ToolRoute(toolID: record.toolID) : nil
 
             combined.append(
@@ -168,14 +167,70 @@ struct IOSOutputsVaultView: View {
             return item.fileName.localizedCaseInsensitiveContains(trimmedQuery)
                 || item.actionBadge.localizedCaseInsensitiveContains(trimmedQuery)
                 || item.toolID.localizedCaseInsensitiveContains(trimmedQuery)
+                || toolDisplayTitle(for: item.toolID).localizedCaseInsensitiveContains(trimmedQuery)
         }
+    }
+
+    private var totalCombinedBytes: Int64 {
+        allItems.reduce(into: Int64(0)) { sum, item in
+            if let byteSize = item.byteSize, byteSize > 0 {
+                sum += byteSize
+            }
+        }
+    }
+
+    private var totalSavedBytes: Int64 {
+        allItems.reduce(into: Int64(0)) { sum, item in
+            if item.bytesSaved > 0 {
+                sum += item.bytesSaved
+            }
+        }
+    }
+
+    private var selectedItems: [VaultItem] {
+        allItems.filter { selectedIDs.contains($0.id) }
+    }
+
+    private var selectedURLs: [URL] {
+        var seenPaths: Set<String> = []
+        var urls: [URL] = []
+        for item in selectedItems {
+            for url in item.existingURLs {
+                let path = url.standardizedFileURL.path(percentEncoded: false)
+                if seenPaths.insert(path).inserted {
+                    urls.append(url)
+                }
+            }
+        }
+        return urls
+    }
+
+    private var selectedRemovableRecordIDs: [UUID] {
+        selectedItems.compactMap(\.recordID)
+    }
+
+    private var selectedCombinedBytes: Int64 {
+        selectedItems.reduce(into: Int64(0)) { sum, item in
+            if let byteSize = item.byteSize, byteSize > 0 {
+                sum += byteSize
+            }
+        }
+    }
+
+    private var areAllFilteredSelected: Bool {
+        !filteredItems.isEmpty && filteredItems.allSatisfy { selectedIDs.contains($0.id) }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: density.sectionSpacing) {
                 filterControls
-                continuityInboxBanner
+                if !allItems.isEmpty {
+                    exportsSummaryStrip
+                }
+                if !isSelecting {
+                    continuityInboxBanner
+                }
 
                 if allItems.isEmpty {
                     calmEmptyState
@@ -186,41 +241,88 @@ struct IOSOutputsVaultView: View {
                 }
             }
             .padding(density.cardPadding)
-            .padding(.bottom, 24)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: selectedFilter)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: trimmedQuery)
+            .padding(.bottom, isSelecting ? 16 : 24)
+            .animation(
+                Motion.animation(.smooth(duration: 0.22), reduceMotion: reduceMotion),
+                value: selectedFilter
+            )
+            .animation(
+                Motion.animation(.smooth(duration: 0.2), reduceMotion: reduceMotion),
+                value: trimmedQuery
+            )
+            .animation(
+                Motion.animation(.smooth(duration: 0.22), reduceMotion: reduceMotion),
+                value: isSelecting
+            )
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                batchSelectionBar
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onChange(of: allItems.map(\.id)) { _, currentIDs in
+            let validIDs = Set(currentIDs)
+            selectedIDs = selectedIDs.intersection(validIDs)
+            if validIDs.isEmpty && isSelecting {
+                isSelecting = false
+            }
         }
         .navigationTitle("Outputs")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    StudioHaptics.selection()
-                    shell.openSettings()
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
+                if isSelecting {
+                    Button(areAllFilteredSelected ? "Deselect All" : "Select All") {
+                        toggleSelectAllFiltered()
+                    }
+                    .disabled(filteredItems.isEmpty)
+                    .accessibilityIdentifier("outputs.selectAll")
+                } else if let onDismiss {
+                    Button("Done") {
+                        StudioHaptics.selection()
+                        onDismiss()
+                    }
+                    .accessibilityIdentifier("outputs.dismiss")
+                } else {
+                    Button {
+                        StudioHaptics.selection()
+                        shell.openSettings()
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .accessibilityIdentifier("outputs.settings")
                 }
-                .accessibilityIdentifier("outputs.settings")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                if !shell.recentOutputs.entries.isEmpty {
-                    Button {
-                        StudioHaptics.selection()
-                        shell.recentOutputs.clear()
-                        studioToast?.show("Cleared vault history", systemImage: "trash", tint: .secondary)
-                    } label: {
-                        Label("Clear History", systemImage: "trash")
+                if !allItems.isEmpty {
+                    Button(isSelecting ? "Done" : "Select") {
+                        toggleSelectMode()
                     }
-                    .accessibilityIdentifier("outputs.clearHistory")
+                    .fontWeight(isSelecting ? .semibold : .regular)
+                    .accessibilityIdentifier("outputs.toggleSelect")
                 }
 
-                Button {
-                    StudioHaptics.lightImpact()
-                    isImporterPresented = true
-                } label: {
-                    Label("Import Files", systemImage: "plus.circle.fill")
+                if !isSelecting {
+                    if !shell.recentOutputs.entries.isEmpty {
+                        Button {
+                            StudioHaptics.selection()
+                            shell.recentOutputs.clear()
+                            studioToast?.show("Cleared vault history", systemImage: "trash", tint: .secondary)
+                        } label: {
+                            Label("Clear History", systemImage: "trash")
+                        }
+                        .accessibilityIdentifier("outputs.clearHistory")
+                    }
+
+                    Button {
+                        StudioHaptics.lightImpact()
+                        isImporterPresented = true
+                    } label: {
+                        Label("Import Files", systemImage: "plus.circle.fill")
+                    }
+                    .accessibilityIdentifier("outputs.quickImport")
                 }
-                .accessibilityIdentifier("outputs.quickImport")
             }
         }
         .studioFileImporter(
@@ -254,7 +356,7 @@ struct IOSOutputsVaultView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
 
-                TextField("Search outputs or nearby files…", text: $searchText)
+                TextField("Filter outputs by name or tool…", text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.subheadline)
                     .textInputAutocapitalization(.never)
@@ -279,6 +381,168 @@ struct IOSOutputsVaultView: View {
             .padding(.vertical, density.rowVerticalPadding + 4)
             .studioGlassSurface(cornerRadius: density.cardCornerRadius)
         }
+    }
+
+    // MARK: - Total Exports Summary Strip
+
+    private var exportsSummaryStrip: some View {
+        let totalCount = allItems.count
+        let sizeText = totalCombinedBytes > 0 ? ByteFormat.string(totalCombinedBytes) : "0 B"
+        let isFiltered = selectedFilter != .all || !trimmedQuery.isEmpty
+        let countLabel: String
+        if isFiltered {
+            countLabel = "\(filteredItems.count) of \(totalCount) \(totalCount == 1 ? "output" : "outputs")"
+        } else {
+            countLabel = totalCount == 1 ? "1 output" : "\(totalCount) outputs"
+        }
+
+        return HStack(spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "archivebox.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.blue)
+                    .accessibilityHidden(true)
+
+                Text(countLabel)
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+
+            Text("·")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+
+            Text(sizeText)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if totalSavedBytes > 0 {
+                Text("Saved \(ByteFormat.string(totalSavedBytes))")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color.green.opacity(reduceTransparency ? 0.24 : 0.14),
+                        in: Capsule()
+                    )
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density.rowVerticalPadding + 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("outputs.summaryStrip")
+    }
+
+    // MARK: - Floating Batch Selection Action Bar
+
+    private var batchSelectionBar: some View {
+        let count = selectedIDs.count
+        let urls = selectedURLs
+        let removableIDs = selectedRemovableRecordIDs
+        let controlSize: ControlSize = density == .compact ? .small : .regular
+
+        return VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
+            HStack(spacing: 8) {
+                Text("\(count) Selected")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+
+                if selectedCombinedBytes > 0 {
+                    Text(ByteFormat.string(selectedCombinedBytes))
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Color.blue.opacity(reduceTransparency ? 0.24 : 0.14),
+                            in: Capsule()
+                        )
+                }
+
+                Spacer(minLength: 6)
+
+                if !selectedIDs.isEmpty {
+                    Button("Clear") {
+                        StudioHaptics.selection()
+                        selectedIDs.removeAll()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("outputs.batch.clear")
+                }
+            }
+
+            HStack(spacing: 8) {
+                if !urls.isEmpty {
+                    ShareLink(items: urls) {
+                        Label("Share All", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.blue)
+                    .controlSize(controlSize)
+                    .accessibilityIdentifier("outputs.batch.shareAll")
+                } else {
+                    Button {
+                    } label: {
+                        Label("Share All", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.blue)
+                    .controlSize(controlSize)
+                    .disabled(true)
+                    .accessibilityIdentifier("outputs.batch.shareAll")
+                }
+
+                Button {
+                    sendSelectedNearby()
+                } label: {
+                    Label("Send Nearby", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.teal)
+                .controlSize(controlSize)
+                .disabled(urls.isEmpty)
+                .accessibilityIdentifier("outputs.batch.sendNearby")
+
+                Button(role: .destructive) {
+                    removeSelectedRecords()
+                } label: {
+                    Label("Remove", systemImage: "trash")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(controlSize)
+                .disabled(removableIDs.isEmpty)
+                .accessibilityIdentifier("outputs.batch.remove")
+            }
+        }
+        .padding(density.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: .blue)
+        .shadow(color: .black.opacity(reduceTransparency ? 0.08 : 0.14), radius: 12, y: 4)
+        .padding(.horizontal, density.cardPadding)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("outputs.batchBar")
     }
 
     @ViewBuilder
@@ -491,7 +755,30 @@ struct IOSOutputsVaultView: View {
         let chainTargets = item.existingURLs.isEmpty
             ? []
             : StudioOutputChainTarget.targets(for: item.existingURLs)
-        let card = vaultCardSurface(for: item, tint: tint, chainTargets: chainTargets)
+        let isSelected = isSelecting && selectedIDs.contains(item.id)
+
+        if isSelecting {
+            Button {
+                toggleSelection(for: item)
+            } label: {
+                vaultCardSurface(
+                    for: item,
+                    tint: tint,
+                    chainTargets: chainTargets,
+                    isSelected: isSelected
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityLabel("\(item.fileName), \(isSelected ? "selected" : "not selected")")
+            .accessibilityIdentifier("outputs.card.\(item.id)")
+        } else {
+            let card = vaultCardSurface(
+                for: item,
+                tint: tint,
+                chainTargets: chainTargets,
+                isSelected: false
+            )
             .contextMenu {
                 if let firstURL = item.firstURL {
                     Button {
@@ -531,25 +818,44 @@ struct IOSOutputsVaultView: View {
                 }
             }
 
-        if let firstURL = item.firstURL {
-            card.draggable(firstURL) {
-                dragPreview(fileName: item.fileName, tint: tint)
+            if let firstURL = item.firstURL {
+                card.draggable(firstURL) {
+                    dragPreview(fileName: item.fileName, tint: tint)
+                }
+            } else {
+                card
             }
-        } else {
-            card
         }
     }
 
     private func vaultCardSurface(
         for item: VaultItem,
         tint: Color,
-        chainTargets: [StudioOutputChainTarget]
+        chainTargets: [StudioOutputChainTarget],
+        isSelected: Bool
     ) -> some View {
         let isAvailable = !item.existingURLs.isEmpty
         let featuredTarget = featuredContextualTarget(in: chainTargets)
+        let cardShape = RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+        let surfaceTint: Color?
+        if isSelected {
+            surfaceTint = .blue
+        } else if isAvailable {
+            surfaceTint = tint
+        } else {
+            surfaceTint = nil
+        }
 
         return VStack(alignment: .leading, spacing: density == .compact ? 8 : 10) {
             HStack(alignment: .top, spacing: 11) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(isSelected ? Color.blue : Color.secondary)
+                        .frame(width: 24, height: 34)
+                        .accessibilityHidden(true)
+                }
+
                 Image(systemName: symbol(for: item, isAvailable: isAvailable))
                     .font(.body.weight(.semibold))
                     .foregroundStyle(isAvailable ? tint : Color.secondary)
@@ -613,54 +919,56 @@ struct IOSOutputsVaultView: View {
                 }
             }
 
-            if let firstURL = item.firstURL {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Button {
-                            openQuickLook(for: item, startingAt: firstURL)
-                        } label: {
-                            Label("Quick Look", systemImage: "eye")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .accessibilityLabel("Quick Look \(item.fileName)")
-
-                        ShareLink(items: item.existingURLs) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .accessibilityLabel("Share \(item.fileName)")
-
-                        if let featuredTarget {
+            if !isSelecting {
+                if let firstURL = item.firstURL {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
                             Button {
-                                StudioHaptics.selection()
-                                shell.chainOutputs(item.existingURLs, to: featuredTarget)
+                                openQuickLook(for: item, startingAt: firstURL)
                             } label: {
-                                Label(featuredTarget.title, systemImage: featuredTarget.systemImage)
+                                Label("Quick Look", systemImage: "eye")
                                     .font(.caption.weight(.semibold))
                             }
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
-                            .tint(featuredTarget.tint)
                             .controlSize(.small)
-                            .accessibilityIdentifier("outputs.chain.\(featuredTarget.id)")
-                        }
+                            .accessibilityLabel("Quick Look \(item.fileName)")
 
-                        continueInMenu(for: item.existingURLs, targets: chainTargets)
+                            ShareLink(items: item.existingURLs) {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .accessibilityLabel("Share \(item.fileName)")
+
+                            if let featuredTarget {
+                                Button {
+                                    StudioHaptics.selection()
+                                    shell.chainOutputs(item.existingURLs, to: featuredTarget)
+                                } label: {
+                                    Label(featuredTarget.title, systemImage: featuredTarget.systemImage)
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .tint(featuredTarget.tint)
+                                .controlSize(.small)
+                                .accessibilityIdentifier("outputs.chain.\(featuredTarget.id)")
+                            }
+
+                            continueInMenu(for: item.existingURLs, targets: chainTargets)
+                        }
+                        .padding(.vertical, 1)
                     }
-                    .padding(.vertical, 1)
-                }
-            } else {
-                HStack {
-                    Label("Original file moved or deleted", systemImage: "doc.questionmark")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
+                } else {
+                    HStack {
+                        Label("Original file moved or deleted", systemImage: "doc.questionmark")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
                 }
             }
         }
@@ -668,10 +976,19 @@ struct IOSOutputsVaultView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .studioGlassSurface(
             cornerRadius: density.cardCornerRadius,
-            tint: isAvailable ? tint : nil,
-            interactive: isAvailable
+            tint: surfaceTint,
+            interactive: isAvailable || isSelecting
         )
-        .accessibilityElement(children: .contain)
+        .overlay {
+            if isSelected {
+                cardShape.strokeBorder(
+                    Color.blue.opacity(reduceTransparency ? 0.85 : 0.65),
+                    lineWidth: 2
+                )
+            }
+        }
+        .contentShape(cardShape)
+        .accessibilityElement(children: isSelecting ? .combine : .contain)
     }
 
     private func continueInMenu(for urls: [URL], targets: [StudioOutputChainTarget]) -> some View {
@@ -797,6 +1114,71 @@ struct IOSOutputsVaultView: View {
 
     // MARK: - Helpers
 
+    private func toggleSelectMode() {
+        StudioHaptics.selection()
+        if isSelecting {
+            selectedIDs.removeAll()
+            isSelecting = false
+        } else {
+            isSelecting = true
+        }
+    }
+
+    private func toggleSelectAllFiltered() {
+        StudioHaptics.selection()
+        if areAllFilteredSelected {
+            let visibleIDs = Set(filteredItems.map(\.id))
+            selectedIDs.subtract(visibleIDs)
+        } else {
+            selectedIDs.formUnion(filteredItems.map(\.id))
+        }
+    }
+
+    private func toggleSelection(for item: VaultItem) {
+        StudioHaptics.selection()
+        if selectedIDs.contains(item.id) {
+            selectedIDs.remove(item.id)
+        } else {
+            selectedIDs.insert(item.id)
+        }
+    }
+
+    private func sendSelectedNearby() {
+        let urls = selectedURLs
+        guard !urls.isEmpty else { return }
+        StudioHaptics.lightImpact()
+        shell.continuityDrop.addFiles(urls)
+        let count = urls.count
+        selectedIDs.removeAll()
+        isSelecting = false
+        studioToast?.show(
+            count == 1 ? "Staged 1 file for Continuity Drop" : "Staged \(count) files for Continuity Drop",
+            systemImage: "antenna.radiowaves.left.and.right",
+            tint: .teal
+        )
+        shell.openContinuityDrop()
+    }
+
+    private func removeSelectedRecords() {
+        let recordIDs = selectedRemovableRecordIDs
+        guard !recordIDs.isEmpty else { return }
+        StudioHaptics.selection()
+        let removedItemIDs = Set(selectedItems.filter { $0.recordID != nil }.map(\.id))
+        for recordID in recordIDs {
+            shell.recentOutputs.remove(id: recordID)
+        }
+        selectedIDs.subtract(removedItemIDs)
+        if selectedIDs.isEmpty {
+            isSelecting = false
+        }
+        let count = recordIDs.count
+        studioToast?.show(
+            count == 1 ? "Removed 1 item from Vault" : "Removed \(count) items from Vault",
+            systemImage: "trash",
+            tint: .secondary
+        )
+    }
+
     private func openQuickLook(for item: VaultItem, startingAt url: URL) {
         StudioHaptics.selection()
         quickLookItems = item.existingURLs
@@ -808,6 +1190,25 @@ struct IOSOutputsVaultView: View {
             return .teal
         }
         return IOSTint.color(for: toolID)
+    }
+
+    private func toolDisplayTitle(for toolID: String) -> String {
+        switch toolID {
+        case "continuity":
+            return "Continuity Drop Nearby"
+        case "pdf":
+            return "PDF"
+        case "audio":
+            return "Audio"
+        case "metadata":
+            return "Privacy Metadata"
+        case "cleaner":
+            return "Cleaner"
+        case "filelab":
+            return "File Lab"
+        default:
+            return "Media"
+        }
     }
 
     private func symbol(for item: VaultItem, isAvailable: Bool) -> String {

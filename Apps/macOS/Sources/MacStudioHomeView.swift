@@ -1,8 +1,10 @@
 import AppCore
 import AppKit
+import AppServices
 import AppUI
 import AudioTool
 import CleanerTool
+import Convert
 import FileLabTool
 import MetadataTool
 import PDFTool
@@ -10,7 +12,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Cross-tool Studio Home workspace for macOS: Liquid Glass command bar, universal drop canvas,
-/// live storage and queue pulse, pinned-first suite Bento grid, recent quick jumps, and recent outputs.
+/// live active work strip, live storage and queue pulse, pinned-first suite Bento grid, recent quick jumps,
+/// and recent outputs.
 struct MacStudioHomeView: View {
     let shell: MacShell
 
@@ -20,6 +23,12 @@ struct MacStudioHomeView: View {
     @State private var isDropTargeted = false
     @State private var isPickingFiles = false
     @State private var hoveredPresetID: String?
+
+    private var hasLiveActiveWork: Bool {
+        shell.convert.isPreparingToQueue
+            || !shell.convert.queuedJobs.isEmpty
+            || shell.globalActivity.summary.hasActiveWork
+    }
 
     var body: some View {
         ScrollView {
@@ -37,6 +46,11 @@ struct MacStudioHomeView: View {
                     isTargeted: isDropTargeted,
                     onPrimaryAction: { isPickingFiles = true }
                 )
+
+                if hasLiveActiveWork {
+                    liveActivityStrip
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
 
                 if let pending = shell.pendingWindowDrop {
                     windowDropActionBar(pending)
@@ -65,6 +79,10 @@ struct MacStudioHomeView: View {
             .padding(density.cardPadding + 4)
             .frame(maxWidth: 1080, alignment: .leading)
             .frame(maxWidth: .infinity)
+            .animation(
+                Motion.animation(.smooth(duration: 0.24), reduceMotion: reduceMotion),
+                value: hasLiveActiveWork
+            )
         }
         .onPasteCommand(of: [.fileURL, .image, .plainText]) { _ in
             shell.smartPasteFromClipboard()
@@ -87,6 +105,208 @@ struct MacStudioHomeView: View {
                 shell.handleWindowDrop(urls)
             }
         }
+    }
+
+    // MARK: - Live Active Work Strip
+
+    private var liveActivityStrip: some View {
+        let hasQueueJobs = !shell.convert.queuedJobs.isEmpty
+        let hasQueueWork = shell.convert.isPreparingToQueue || hasQueueJobs
+        let globalSummary = shell.globalActivity.summary
+        let isPaused =
+            hasQueueJobs
+            && (shell.services.queuePause.isPaused || shell.convert.isQueuePaused)
+            && !shell.convert.waitsForStart
+        let rawProgress = shell.convert.activeRunningProgress ?? globalSummary.overallProgress
+        let clampedProgress = rawProgress.map { min(max($0, 0), 1) }
+
+        let activeCount: Int
+        if hasQueueJobs {
+            activeCount = shell.convert.queuedJobs.count
+        } else if globalSummary.activeCount + globalSummary.pausedCount > 0 {
+            activeCount = globalSummary.activeCount + globalSummary.pausedCount
+        } else {
+            activeCount = 1
+        }
+
+        let stripTint: Color
+        if isPaused {
+            stripTint = .orange
+        } else if shell.convert.isPreparingToQueue && !hasQueueJobs {
+            stripTint = .indigo
+        } else {
+            stripTint = .blue
+        }
+
+        let headline: String
+        if let queueSummary = shell.convert.activeQueueSummaryText {
+            headline = queueSummary
+        } else if shell.convert.isPreparingToQueue {
+            headline = "Preparing Queue…"
+        } else if globalSummary.hasActiveWork {
+            headline = globalSummary.headline
+        } else {
+            headline = "Studio Work Active"
+        }
+
+        let badgeText: String
+        if shell.convert.isPreparingToQueue && !hasQueueJobs {
+            badgeText = "Preparing"
+        } else if isPaused {
+            badgeText = "Paused"
+        } else if hasQueueJobs && shell.convert.waitsForStart {
+            badgeText = "\(activeCount) Queued"
+        } else {
+            badgeText = "\(activeCount) Active"
+        }
+
+        let detailText: String
+        if shell.convert.isPreparingToQueue && !hasQueueJobs {
+            detailText = "Staging items for offline processing"
+        } else if isPaused {
+            detailText = shell.services.queuePause.statusText ?? "Paused · Resume anytime"
+        } else if hasQueueJobs && shell.convert.waitsForStart {
+            detailText = "\(activeCount) \(activeCount == 1 ? "item" : "items") ready to start"
+        } else if let clampedProgress {
+            let pct = Int((clampedProgress * 100).rounded())
+            detailText = "\(pct)% complete · \(activeCount) active"
+        } else {
+            detailText = "\(activeCount) active studio \(activeCount == 1 ? "task" : "tasks")"
+        }
+
+        let isResumeAction = isPaused || shell.convert.waitsForStart
+        let controlSize: ControlSize = density == .compact ? .small : .regular
+
+        return HStack(spacing: density == .compact ? 10 : 14) {
+            liveActivityIndicator(progress: clampedProgress, isPaused: isPaused, tint: stripTint)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(headline)
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Text(badgeText)
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(stripTint)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            stripTint.opacity(reduceTransparency ? 0.24 : 0.14),
+                            in: Capsule()
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                HStack(spacing: 10) {
+                    if let clampedProgress {
+                        ProgressView(value: clampedProgress)
+                            .progressViewStyle(.linear)
+                            .tint(stripTint)
+                            .frame(maxWidth: 220)
+                            .accessibilityHidden(true)
+                    }
+
+                    Text(detailText)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                if hasQueueJobs {
+                    Button {
+                        StudioHaptics.selection()
+                        shell.services.toggleQueuePaused()
+                    } label: {
+                        Label(
+                            isResumeAction ? "Resume" : "Pause",
+                            systemImage: isResumeAction ? "play.fill" : "pause.fill"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(controlSize)
+                    .help(isResumeAction ? "Resume the queue" : "Pause the queue")
+                }
+
+                if hasQueueWork {
+                    Button {
+                        StudioHaptics.selection()
+                        shell.showQueue()
+                    } label: {
+                        Label("Open Queue", systemImage: "list.bullet.rectangle.portrait")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(stripTint)
+                    .controlSize(controlSize)
+                    .help("Open Queue")
+                } else {
+                    Button {
+                        StudioHaptics.selection()
+                        shell.globalActivity.isDrawerPresented = true
+                    } label: {
+                        Label("View Activity", systemImage: "gauge.with.dots.needle.67percent")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(stripTint)
+                    .controlSize(controlSize)
+                    .help("Open Studio Activity drawer")
+                }
+            }
+        }
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, density == .compact ? 10 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: stripTint)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Live Activity: \(headline)")
+    }
+
+    private func liveActivityIndicator(progress: Double?, isPaused: Bool, tint: Color) -> some View {
+        let ringSize: CGFloat = density == .compact ? 32 : 36
+        return ZStack {
+            if let progress {
+                Circle()
+                    .stroke(tint.opacity(reduceTransparency ? 0.28 : 0.18), lineWidth: 3)
+
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(
+                        Motion.animation(.easeOut(duration: 0.2), reduceMotion: reduceMotion),
+                        value: progress
+                    )
+
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.system(size: density == .compact ? 8 : 9, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+            } else if isPaused {
+                Circle()
+                    .fill(tint.opacity(reduceTransparency ? 0.24 : 0.15))
+
+                Image(systemName: "pause.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(tint)
+            } else {
+                Circle()
+                    .fill(tint.opacity(reduceTransparency ? 0.24 : 0.15))
+
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(tint)
+            }
+        }
+        .frame(width: ringSize, height: ringSize)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Top Studio Command Bar
