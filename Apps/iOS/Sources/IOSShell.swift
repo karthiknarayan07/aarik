@@ -41,6 +41,8 @@ final class IOSShell {
     let storageDirectory: URL
     /// Single root file importer host avoiding iOS SwiftUI sibling `.fileImporter` collisions.
     let fileImporter = FileImporterCoordinator()
+    /// Shared drag session tracking outputs dragged across tabs so unsupported tools gray out in real time.
+    let dragSession = StudioDragSession()
     /// Tracks pinned favorite tools and recently opened tool pages across the Browse launchpad.
     let toolUsage: ToolUsageStore
     /// Persists pinned and recently used quick presets across Studio Home and Tools Catalog.
@@ -170,7 +172,8 @@ final class IOSShell {
         self.selectedWelcomePreset = Self.matchingWelcomePreset(
             toolAvailability: toolAvailability, toolIDs: tools.map(\.id))
         let pdfWorkspace = PDFWorkspace(defaults: defaults, recentOutputs: recentOutputs)
-        let audioWorkspace = AudioWorkspace(assistantClient: services.assistantClient)
+        let audioWorkspace = AudioWorkspace(
+            assistantClient: services.assistantClient, recentOutputs: recentOutputs)
         let metadataWorkspace = MetadataWorkspace(
             assistantClient: services.assistantClient, recentOutputs: recentOutputs)
         let cleanerWorkspace = CleanerWorkspace()
@@ -189,6 +192,11 @@ final class IOSShell {
             AnyIOSToolScene(FileLabIOSScene(workspace: fileLabWorkspace)),
         ].filter {
             offered.contains($0.id)
+        }
+        self.fileImporter.recentOutputsProvider = { [weak self] in
+            guard let self else { return [] }
+            let nearby = self.continuityDrop.receivedFiles.map(\.url)
+            return nearby + self.recentOutputs.allExistingURLs()
         }
         self.backgroundRun = BackgroundRunCoordinator(services: services)
         self.liveActivity = LiveActivityController(services: services)
@@ -778,6 +786,114 @@ final class IOSShell {
         )
     }
 
+    /// Resets transient state of a tool page after the user navigates back out of it on iOS.
+    func resetToolPage(_ route: ToolRoute) {
+        guard route.page != nil, let scene = scenes.first(where: { $0.id == route.toolID }) else { return }
+        scene.reset(page: route.page)
+    }
+
+    /// Validates and delivers dragged output files directly into a specific target tool or sub-action.
+    @discardableResult
+    func deliverDroppedFiles(_ urls: [URL], to route: ToolRoute) -> Bool {
+        let validURLs = urls.filter(\.isFileURL)
+        dragSession.end()
+        guard !validURLs.isEmpty else { return false }
+        guard StudioToolInputCompatibility.supports(urls: validURLs, toolID: route.toolID, page: route.page) else {
+            StudioHaptics.warning()
+            toast.show("This tool doesn’t support that file type", systemImage: "nosign", tint: .orange)
+            return false
+        }
+
+        StudioHaptics.success()
+        Task { [weak self] in
+            let staged = await Task.detached(priority: .userInitiated) {
+                Self.stageImportedFiles(validURLs)
+            }.value
+            let resolved = staged.isEmpty ? validURLs : staged
+            guard let self, !resolved.isEmpty else { return }
+            self.routeValidatedDrop(resolved, to: route)
+        }
+        return true
+    }
+
+    private func routeValidatedDrop(_ files: [URL], to route: ToolRoute) {
+        let targetToolID = route.toolID
+        if targetToolID == convert.tool.id {
+            if route.page == IOSPage.files.rawValue {
+                convert.addFiles(files)
+                stageRoute(route)
+            } else {
+                Task { await routeImportedFiles(files) }
+            }
+            toast.show("Opened in Library", systemImage: "arrow.down.circle.fill", tint: .blue)
+            return
+        }
+
+        if targetToolID == DocumentTool().id {
+            let action: PDFAction
+            if let page = route.page, let matched = PDFAction(rawValue: page) {
+                action = matched
+            } else if files.allSatisfy({
+                StudioToolInputCompatibility.supports(
+                    urls: [$0], toolID: targetToolID, page: PDFAction.imagesToPDF.id
+                )
+            }) {
+                action = .imagesToPDF
+            } else if files.allSatisfy({
+                StudioToolInputCompatibility.supports(
+                    urls: [$0], toolID: targetToolID, page: PDFAction.docToPDF.id
+                )
+            }) {
+                action = .docToPDF
+            } else {
+                action = files.count >= 2 ? .merge : .compress
+            }
+            pdfWorkspace.receive(PDFServiceRequest(action: action, urls: files))
+            stageRoute(ToolRoute(toolID: targetToolID, page: action.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: .orange)
+            return
+        }
+
+        if targetToolID == AudioTool().id {
+            let action = route.page.flatMap(AudioAction.init(rawValue:)) ?? .transcribe
+            audioWorkspace.receive(urls: files, action: action)
+            stageRoute(ToolRoute(toolID: targetToolID, page: action.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: .teal)
+            return
+        }
+
+        if targetToolID == MetadataTool().id {
+            let action = route.page.flatMap(MetadataAction.init(rawValue:)) ?? .scrub
+            metadataWorkspace.receive(urls: files, action: action)
+            stageRoute(ToolRoute(toolID: targetToolID, page: action.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: .green)
+            return
+        }
+
+        if targetToolID == CleanerTool().id {
+            let action = route.page.flatMap { CleanerAction.from(page: $0) } ?? .duplicates
+            cleanerWorkspace.receive(urls: files, action: action)
+            stageRoute(ToolRoute(toolID: targetToolID, page: action.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: .pink)
+            return
+        }
+
+        if targetToolID == FileLabTool().id {
+            let action = route.page.flatMap(FileLabAction.init(rawValue:)) ?? .archive
+            if action == .checksumManifest {
+                receiveChecksumManifestURLs(files)
+            } else if action == .devUtils, let first = files.first,
+                let text = try? String(contentsOf: first, encoding: .utf8)
+            {
+                populateDevUtils(with: text)
+            } else {
+                fileLabWorkspace.receive(urls: files, action: action)
+            }
+            stageRoute(ToolRoute(toolID: targetToolID, page: action.id))
+            toast.show("Opened in \(action.title)", systemImage: action.systemImage, tint: .indigo)
+        }
+    }
+
     private func stageRoute(_ route: ToolRoute) {
         guard scenes.contains(where: { $0.id == route.toolID }) else { return }
         handoff.stage(route)
@@ -1205,6 +1321,7 @@ final class IOSShell {
             consumeQuickLaunchRoute()
             pickUpStaged()
         case .background:
+            dragSession.end()
             StagedPickup.shared.stopWatchingDirectory()
         default:
             break

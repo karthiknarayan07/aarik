@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
 /// pinned suite quick-access pills, and direct adaptive 2-column Bento action cards across every enabled suite.
 struct IOSToolsCatalogView: View {
     @Bindable var shell: IOSShell
+    @Binding var selectedSuiteID: String?
     let onOpen: (ToolRoute) -> Void
 
     @Environment(\.studioDensity) private var density
@@ -22,9 +23,11 @@ struct IOSToolsCatalogView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var suiteStripNamespace
 
-    @State private var selectedSuiteID: String?
     @State private var searchText = ""
     @State private var isImporterPresented = false
+    @State private var targetedActionID: String?
+    @State private var targetedSuiteID: String?
+    @State private var targetedFavoriteID: String?
 
     private struct CatalogAction: Identifiable, Sendable {
         let id: String
@@ -216,7 +219,8 @@ struct IOSToolsCatalogView: View {
                         id: nil,
                         title: "All",
                         systemImage: "square.grid.2x2.fill",
-                        tint: .accentColor
+                        tint: .accentColor,
+                        isSupportedForDrag: true
                     )
                     .id("catalog.strip.all")
 
@@ -225,7 +229,8 @@ struct IOSToolsCatalogView: View {
                             id: scene.id,
                             title: scene.tool.title,
                             systemImage: scene.tool.systemImage,
-                            tint: IOSTint.color(for: scene.id)
+                            tint: IOSTint.color(for: scene.id),
+                            isSupportedForDrag: suiteSupportsDrag(scene)
                         )
                         .id("catalog.strip.\(scene.id)")
                     }
@@ -263,9 +268,14 @@ struct IOSToolsCatalogView: View {
         id: String?,
         title: String,
         systemImage: String,
-        tint: Color
+        tint: Color,
+        isSupportedForDrag: Bool
     ) -> some View {
         let isSelected = selectedSuiteID == id
+        let dragActive = shell.dragSession.isActive
+        let pillKey = id ?? "all"
+        let isTargeted = targetedSuiteID == pillKey && isSupportedForDrag
+
         Button {
             selectSuite(id)
         } label: {
@@ -290,11 +300,36 @@ struct IOSToolsCatalogView: View {
                             Capsule().strokeBorder(tint.opacity(0.42), lineWidth: 1)
                         }
                         .matchedGeometryEffect(id: "catalog.suite.active", in: suiteStripNamespace)
+                } else if isTargeted {
+                    Capsule()
+                        .fill(tint.opacity(0.18))
+                        .overlay {
+                            Capsule().strokeBorder(tint, lineWidth: 1.5)
+                        }
                 }
             }
         }
         .buttonStyle(.plain)
         .contentShape(Capsule())
+        .saturation(dragActive && !isSupportedForDrag ? 0 : 1)
+        .opacity(dragActive && !isSupportedForDrag ? 0.35 : 1)
+        .dropDestination(for: URL.self) { items, _ in
+            targetedSuiteID = nil
+            guard let id else { return false }
+            return shell.deliverDroppedFiles(resolvedDropURLs(from: items), to: ToolRoute(toolID: id))
+        } isTargeted: { targeted in
+            if targeted {
+                shell.dragSession.touch()
+                if isSupportedForDrag {
+                    targetedSuiteID = pillKey
+                    if selectedSuiteID != id {
+                        selectSuite(id)
+                    }
+                }
+            } else if targetedSuiteID == pillKey {
+                targetedSuiteID = nil
+            }
+        }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(id.map { "catalog.suite.\($0)" } ?? "catalog.suite.all")
     }
@@ -308,6 +343,24 @@ struct IOSToolsCatalogView: View {
                 selectedSuiteID = id
             }
         }
+    }
+
+    private func resolvedDropURLs(from urls: [URL]) -> [URL] {
+        let active = shell.dragSession.activeURLs
+        if urls.count == 1, active.count > 1, let first = urls.first, active.contains(first) {
+            return active
+        }
+        return urls
+    }
+
+    private func suiteSupportsDrag(_ scene: AnyIOSToolScene) -> Bool {
+        guard shell.dragSession.isActive else { return true }
+        let pages = actions(for: scene).map(\.route.page)
+        return StudioToolInputCompatibility.supportsAny(
+            urls: shell.dragSession.activeURLs,
+            toolID: scene.id,
+            pages: pages
+        )
     }
 
     // MARK: - Instant Inline Filter Bar
@@ -384,6 +437,17 @@ struct IOSToolsCatalogView: View {
 
     private func pinnedFavoriteCard(for preset: StudioSavedPreset) -> some View {
         let tint = color(for: preset.tint)
+        let route = shell.route(for: preset)
+        let dragActive = shell.dragSession.isActive
+        let isSupportedForDrag =
+            !dragActive
+            || StudioToolInputCompatibility.supports(
+                urls: shell.dragSession.activeURLs,
+                toolID: route.toolID,
+                page: route.page
+            )
+        let isTargeted = targetedFavoriteID == preset.id && isSupportedForDrag
+
         return Button {
             StudioHaptics.selection()
             shell.openPreset(preset)
@@ -417,9 +481,34 @@ struct IOSToolsCatalogView: View {
             .padding(.vertical, density == .compact ? 8 : 10)
             .frame(maxWidth: 224, alignment: .leading)
             .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: tint, interactive: true)
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(tint, lineWidth: 2)
+                } else if dragActive && isSupportedForDrag {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            tint.opacity(0.45),
+                            style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                        )
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .saturation(dragActive && !isSupportedForDrag ? 0 : 1)
+        .opacity(dragActive && !isSupportedForDrag ? 0.32 : 1)
+        .dropDestination(for: URL.self) { items, _ in
+            targetedFavoriteID = nil
+            return shell.deliverDroppedFiles(resolvedDropURLs(from: items), to: route)
+        } isTargeted: { targeted in
+            if targeted {
+                shell.dragSession.touch()
+                targetedFavoriteID = isSupportedForDrag ? preset.id : nil
+            } else if targetedFavoriteID == preset.id {
+                targetedFavoriteID = nil
+            }
+        }
         .contextMenu {
             Button {
                 StudioHaptics.selection()
@@ -473,14 +562,16 @@ struct IOSToolsCatalogView: View {
     private func pinnedSuitePill(for scene: AnyIOSToolScene) -> some View {
         let isPinned = shell.toolUsage.isPinned(scene.id)
         let tint = IOSTint.color(for: scene.id)
+        let dragActive = shell.dragSession.isActive
+        let isSupportedForDrag = suiteSupportsDrag(scene)
+        let isTargeted = targetedSuiteID == "pinned.\(scene.id)" && isSupportedForDrag
         let queueBadge =
             scene.id == shell.convert.tool.id && shell.convert.activity.queue > 0
             ? "\(shell.convert.activity.queue)"
             : nil
 
         return Button {
-            StudioHaptics.selection()
-            onOpen(ToolRoute(toolID: scene.id))
+            selectSuite(scene.id)
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: scene.tool.systemImage)
@@ -512,13 +603,37 @@ struct IOSToolsCatalogView: View {
             .padding(.horizontal, density == .compact ? 11 : 13)
             .padding(.vertical, density == .compact ? 7 : 9)
             .studioGlassSurface(cornerRadius: 20, tint: tint, interactive: true)
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(tint, lineWidth: 2)
+                } else if dragActive && isSupportedForDrag {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(tint.opacity(0.42), lineWidth: 1)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(.plain)
+        .saturation(dragActive && !isSupportedForDrag ? 0 : 1)
+        .opacity(dragActive && !isSupportedForDrag ? 0.35 : 1)
+        .dropDestination(for: URL.self) { items, _ in
+            targetedSuiteID = nil
+            return shell.deliverDroppedFiles(resolvedDropURLs(from: items), to: ToolRoute(toolID: scene.id))
+        } isTargeted: { targeted in
+            let key = "pinned.\(scene.id)"
+            if targeted {
+                shell.dragSession.touch()
+                if isSupportedForDrag {
+                    targetedSuiteID = key
+                }
+            } else if targetedSuiteID == key {
+                targetedSuiteID = nil
+            }
+        }
         .contextMenu {
             Button {
-                StudioHaptics.selection()
-                onOpen(ToolRoute(toolID: scene.id))
+                selectSuite(scene.id)
             } label: {
                 Label("Open Suite", systemImage: "arrow.up.right.square")
             }
@@ -578,10 +693,9 @@ struct IOSToolsCatalogView: View {
             Spacer(minLength: 4)
 
             Button {
-                StudioHaptics.selection()
-                onOpen(ToolRoute(toolID: group.scene.id))
+                selectSuite(group.scene.id)
             } label: {
-                Text("Overview")
+                Text("Show Only")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(tint)
             }
@@ -626,6 +740,15 @@ struct IOSToolsCatalogView: View {
         let isFavorited = isActionFavorited(action)
         let iconSize: CGFloat = density == .compact ? 32 : 38
         let iconCornerRadius: CGFloat = density == .compact ? 9 : 11
+        let dragActive = shell.dragSession.isActive
+        let isSupportedForDrag =
+            !dragActive
+            || StudioToolInputCompatibility.supports(
+                urls: shell.dragSession.activeURLs,
+                toolID: action.route.toolID,
+                page: action.route.page
+            )
+        let isCardTargeted = targetedActionID == action.id && isSupportedForDrag
 
         return Button {
             StudioHaptics.selection()
@@ -684,6 +807,18 @@ struct IOSToolsCatalogView: View {
             .padding(density.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .studioGlassSurface(cornerRadius: density.cardCornerRadius, tint: action.tint, interactive: true)
+            .overlay {
+                if isCardTargeted {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(action.tint, lineWidth: 2)
+                } else if dragActive && isSupportedForDrag {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            action.tint.opacity(0.48),
+                            style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                        )
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -711,6 +846,22 @@ struct IOSToolsCatalogView: View {
                     : "Pin \(action.title) to Studio Home"
             )
             .accessibilityIdentifier("catalog.pin.\(action.route.toolID).\(action.route.page ?? "home")")
+        }
+        .saturation(dragActive && !isSupportedForDrag ? 0 : 1)
+        .opacity(dragActive && !isSupportedForDrag ? 0.32 : 1)
+        .scaleEffect(isCardTargeted && !reduceMotion ? 1.02 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isCardTargeted)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: dragActive)
+        .dropDestination(for: URL.self) { items, _ in
+            targetedActionID = nil
+            return shell.deliverDroppedFiles(resolvedDropURLs(from: items), to: action.route)
+        } isTargeted: { targeted in
+            if targeted {
+                shell.dragSession.touch()
+                targetedActionID = isSupportedForDrag ? action.id : nil
+            } else if targetedActionID == action.id {
+                targetedActionID = nil
+            }
         }
         .contextMenu {
             Button {
@@ -856,6 +1007,7 @@ struct IOSToolsCatalogView: View {
 
         if suiteID == shell.convert.tool.id {
             let queueCount = shell.convert.activity.queue
+            let completedCount = shell.convert.activity.completed
             return [
                 CatalogAction(
                     id: "\(suiteID).\(IOSPage.photos.rawValue)",
@@ -877,7 +1029,7 @@ struct IOSToolsCatalogView: View {
                     suiteTitle: suiteTitle,
                     route: ToolRoute(toolID: suiteID, page: IOSPage.files.rawValue),
                     title: IOSPage.files.title,
-                    subtitle: "Pick local videos and images straight from Files",
+                    subtitle: "Pick local videos and images from Photos or Files",
                     systemImage: IOSPage.files.systemImage,
                     tint: .cyan,
                     sidebarTint: .teal,
@@ -898,6 +1050,20 @@ struct IOSToolsCatalogView: View {
                     badge: queueCount > 0 ? "\(queueCount)" : nil,
                     isPinned: isPinned,
                     keywords: ["queue", "jobs", "batch", "progress", "offline"]
+                ),
+                CatalogAction(
+                    id: "\(suiteID).\(IOSPage.completed.rawValue)",
+                    suiteID: suiteID,
+                    suiteTitle: suiteTitle,
+                    route: ToolRoute(toolID: suiteID, page: IOSPage.completed.rawValue),
+                    title: IOSPage.completed.title,
+                    subtitle: "Review finished conversions and storage saved",
+                    systemImage: IOSPage.completed.systemImage,
+                    tint: .green,
+                    sidebarTint: .green,
+                    badge: completedCount > 0 ? "\(completedCount)" : nil,
+                    isPinned: isPinned,
+                    keywords: ["completed", "finished", "history", "saved"]
                 ),
             ]
         }

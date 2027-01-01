@@ -20,6 +20,9 @@ struct IOSStudioHomeView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isImporting = false
     @State private var isShowingOutputsSheet = false
+    @State private var isHeroDropTargeted = false
+    @State private var targetedPresetID: String?
+    @State private var targetedJumpID: String?
 
     private struct QuickJumpItem: Identifiable {
         let id: String
@@ -160,12 +163,35 @@ struct IOSStudioHomeView: View {
             systemImage: "sparkles.rectangle.stack.fill",
             tint: .blue,
             badges: ["Video", "Photo", "PDF", "Audio", "Archive"],
-            primaryButtonTitle: "Choose Files…",
+            primaryButtonTitle: "Choose Photos or Files…",
+            isTargeted: isHeroDropTargeted || shell.dragSession.isActive,
             onPrimaryAction: {
                 StudioHaptics.lightImpact()
                 isImporting = true
             }
         )
+        .dropDestination(for: URL.self) { urls, _ in
+            let active = shell.dragSession.activeURLs
+            let resolved: [URL]
+            if urls.count == 1, active.count > 1,
+                let first = urls.first,
+                active.contains(where: { $0.standardizedFileURL.path == first.standardizedFileURL.path })
+            {
+                resolved = active
+            } else {
+                resolved = urls.filter(\.isFileURL)
+            }
+            shell.dragSession.end()
+            guard !resolved.isEmpty else { return false }
+            StudioHaptics.success()
+            shell.presentActionLens(for: resolved)
+            return true
+        } isTargeted: { targeted in
+            isHeroDropTargeted = targeted
+            if targeted {
+                shell.dragSession.touch()
+            }
+        }
         .accessibilityIdentifier("home.heroDrop")
     }
 
@@ -517,8 +543,27 @@ struct IOSStudioHomeView: View {
         .accessibilityIdentifier("home.quickPresets")
     }
 
+    private func resolvedDropURLs(from urls: [URL]) -> [URL] {
+        let active = shell.dragSession.activeURLs
+        if urls.count == 1, active.count > 1, let first = urls.first, active.contains(first) {
+            return active
+        }
+        return urls
+    }
+
     private func quickPresetCard(for preset: StudioSavedPreset) -> some View {
         let tint = color(for: preset.tint)
+        let route = shell.route(for: preset)
+        let dragActive = shell.dragSession.isActive
+        let isSupportedForDrag =
+            !dragActive
+            || StudioToolInputCompatibility.supports(
+                urls: shell.dragSession.activeURLs,
+                toolID: route.toolID,
+                page: route.page
+            )
+        let isTargeted = targetedPresetID == preset.id && isSupportedForDrag
+
         return Button {
             StudioHaptics.selection()
             shell.openPreset(preset)
@@ -564,9 +609,36 @@ struct IOSStudioHomeView: View {
                 tint: tint,
                 interactive: true
             )
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(tint, lineWidth: 2)
+                } else if dragActive && isSupportedForDrag {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            tint.opacity(0.45),
+                            style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                        )
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .saturation(dragActive && !isSupportedForDrag ? 0 : 1)
+        .opacity(dragActive && !isSupportedForDrag ? 0.32 : 1)
+        .scaleEffect(isTargeted && !reduceMotion ? 1.02 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isTargeted)
+        .dropDestination(for: URL.self) { items, _ in
+            targetedPresetID = nil
+            return shell.deliverDroppedFiles(resolvedDropURLs(from: items), to: route)
+        } isTargeted: { targeted in
+            if targeted {
+                shell.dragSession.touch()
+                targetedPresetID = isSupportedForDrag ? preset.id : nil
+            } else if targetedPresetID == preset.id {
+                targetedPresetID = nil
+            }
+        }
         .contextMenu {
             Button {
                 StudioHaptics.selection()
@@ -841,6 +913,16 @@ struct IOSStudioHomeView: View {
 
     private func quickJumpCard(for item: QuickJumpItem) -> some View {
         let tint = IOSTint.color(for: item.scene.id)
+        let dragActive = shell.dragSession.isActive
+        let isSupportedForDrag =
+            !dragActive
+            || StudioToolInputCompatibility.supports(
+                urls: shell.dragSession.activeURLs,
+                toolID: item.route.toolID,
+                page: item.route.page
+            )
+        let isTargeted = targetedJumpID == item.id && isSupportedForDrag
+
         return Button {
             StudioHaptics.selection()
             onOpen(item.route)
@@ -893,9 +975,36 @@ struct IOSStudioHomeView: View {
                 tint: tint,
                 interactive: true
             )
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(tint, lineWidth: 2)
+                } else if dragActive && isSupportedForDrag {
+                    RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            tint.opacity(0.45),
+                            style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                        )
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: density.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .saturation(dragActive && !isSupportedForDrag ? 0 : 1)
+        .opacity(dragActive && !isSupportedForDrag ? 0.32 : 1)
+        .scaleEffect(isTargeted && !reduceMotion ? 1.02 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isTargeted)
+        .dropDestination(for: URL.self) { items, _ in
+            targetedJumpID = nil
+            return shell.deliverDroppedFiles(resolvedDropURLs(from: items), to: item.route)
+        } isTargeted: { targeted in
+            if targeted {
+                shell.dragSession.touch()
+                targetedJumpID = isSupportedForDrag ? item.id : nil
+            } else if targetedJumpID == item.id {
+                targetedJumpID = nil
+            }
+        }
         .contextMenu {
             Button {
                 StudioHaptics.selection()

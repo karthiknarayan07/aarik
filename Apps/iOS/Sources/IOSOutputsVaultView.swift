@@ -819,7 +819,10 @@ struct IOSOutputsVaultView: View {
             }
 
             if let firstURL = item.firstURL {
-                card.draggable(firstURL) {
+                card.onDrag {
+                    shell.dragSession.begin(urls: item.existingURLs)
+                    return DragOut.itemProvider(for: firstURL)
+                } preview: {
                     dragPreview(fileName: item.fileName, tint: tint)
                 }
             } else {
@@ -1070,18 +1073,22 @@ struct IOSOutputsVaultView: View {
                         StudioHaptics.lightImpact()
                         isImporterPresented = true
                     } label: {
-                        Label("Import Files", systemImage: "plus.circle.fill")
+                        Label("Import", systemImage: "plus.circle.fill")
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("outputs.empty.import")
 
                     Button {
                         StudioHaptics.selection()
                         shell.openContinuityDrop()
                     } label: {
-                        Label("Open Continuity Drop", systemImage: "antenna.radiowaves.left.and.right")
+                        Label("Continuity Drop", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("outputs.empty.continuity")
                 }
             }

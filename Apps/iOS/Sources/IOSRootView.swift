@@ -19,7 +19,11 @@ struct IOSRootView: View {
     @AppStorage(IOSOnboarding.completedKey) private var hasOnboarded = false
     @State private var tab = IOSTab.home
     @State private var toolsPath: [ToolRoute] = []
+    @State private var outputsPath: [ToolRoute] = []
+    @State private var selectedCatalogSuiteID: String?
     @State private var hasRestored = false
+    @State private var settingsImporter = FileImporterCoordinator()
+    @State private var recipesImporter = FileImporterCoordinator()
 
     private var outputsBadgeCount: Int {
         let nearbyPaths = Set(
@@ -73,13 +77,17 @@ struct IOSRootView: View {
 
             Tab("Tools", systemImage: "square.grid.2x2.fill", value: IOSTab.browse) {
                 NavigationStack(path: $toolsPath) {
-                    IOSToolsCatalogView(shell: shell, onOpen: open)
-                        .routeDestinations(shell.scenes)
+                    IOSToolsCatalogView(
+                        shell: shell,
+                        selectedSuiteID: $selectedCatalogSuiteID,
+                        onOpen: open
+                    )
+                    .routeDestinations(shell.scenes)
                 }
             }
 
             Tab("Outputs", systemImage: "tray.full.fill", value: IOSTab.outputs) {
-                NavigationStack {
+                NavigationStack(path: $outputsPath) {
                     IOSOutputsVaultView(shell: shell, onOpen: open)
                         .routeDestinations(shell.scenes)
                 }
@@ -167,6 +175,7 @@ struct IOSRootView: View {
             IOSSettingsSheet(shell: shell) {
                 shell.isShowingSettings = false
             }
+            .studioFileImporterHost(settingsImporter)
             .preferredColorScheme(shell.appearance.preferredColorScheme)
         }
         .sheet(isPresented: $shell.isShowingWhatsNew) {
@@ -179,6 +188,10 @@ struct IOSRootView: View {
             IOSRecipesView(shell: shell) {
                 shell.isShowingRecipes = false
             }
+            .onAppear {
+                recipesImporter.recentOutputsProvider = shell.fileImporter.recentOutputsProvider
+            }
+            .studioFileImporterHost(recipesImporter)
             .preferredColorScheme(shell.appearance.preferredColorScheme)
         }
         .sheet(isPresented: $shell.isShowingDiagnostics) {
@@ -219,12 +232,20 @@ struct IOSRootView: View {
             }
         }
         .overlay(alignment: .top) {
-            StudioToastOverlay(center: shell.toast)
-                .padding(.top, 4)
-                .allowsHitTesting(shell.toast.currentToast?.actionLabel != nil)
+            VStack(spacing: 6) {
+                StudioToastOverlay(center: shell.toast)
+                    .allowsHitTesting(shell.toast.currentToast?.actionLabel != nil)
+
+                if shell.dragSession.isActive {
+                    activeDragBanner
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .padding(.top, 4)
         }
         .environment(\.studioToast, shell.toast)
         .environment(\.studioChainOutput, outputChainAction)
+        .environment(\.studioDragSession, shell.dragSession)
         .task {
             restore()
             routePending()
@@ -242,12 +263,55 @@ struct IOSRootView: View {
             // The selection moves only when the tab it is on disappears.
             if tab == .ask && !shell.convert.assistant.isAvailable { tab = .home }
         }
+        .onChange(of: selectedCatalogSuiteID) { _, newValue in
+            storedTool = toolsPath.first?.toolID ?? newValue ?? ""
+        }
         .onChange(of: toolsPath) { oldPath, newPath in
-            storedTool = newPath.first?.toolID ?? ""
+            storedTool = newPath.first?.toolID ?? selectedCatalogSuiteID ?? ""
             if newPath.count > oldPath.count, let pushed = newPath.last {
                 shell.toolUsage.recordLaunch(toolID: pushed.toolID, page: pushed.page)
             }
+            let remaining = Set(newPath)
+            for popped in oldPath where !remaining.contains(popped) && popped.page != nil {
+                shell.resetToolPage(popped)
+            }
         }
+        .onChange(of: outputsPath) { oldPath, newPath in
+            let remaining = Set(newPath)
+            for popped in oldPath where !remaining.contains(popped) && popped.page != nil {
+                shell.resetToolPage(popped)
+            }
+        }
+    }
+
+    private var activeDragBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "hand.draw.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.blue)
+                .accessibilityHidden(true)
+
+            Text("Drop “\(shell.dragSession.primaryFileName)” onto a highlighted tool")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Button {
+                StudioHaptics.selection()
+                shell.dragSession.end()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel drag")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .studioGlassSurface(cornerRadius: 18, tint: .blue)
+        .padding(.horizontal, 16)
     }
 
     private var isViewingQueue: Bool {
@@ -281,12 +345,16 @@ struct IOSRootView: View {
         }
     }
 
-    /// Shows a tool's home or page in the Tools tab, whichever tab asked.
+    /// Shows a tool's sub-item directly over the single cards catalog, or filters the catalog to that suite.
     private func open(_ route: ToolRoute) {
-        let home = ToolRoute(toolID: route.toolID)
-        let targetPath = route.page == nil ? [home] : [home, route]
-        if toolsPath != targetPath {
-            toolsPath = targetPath
+        selectedCatalogSuiteID = route.toolID
+        if let page = route.page, !page.isEmpty {
+            let targetPath = [route]
+            if toolsPath != targetPath {
+                toolsPath = targetPath
+            }
+        } else if !toolsPath.isEmpty {
+            toolsPath = []
         }
         if tab != .browse {
             tab = .browse
@@ -312,7 +380,7 @@ struct IOSRootView: View {
             if CommandLine.arguments.contains("-AssistantDemo") { tab = .ask }
         #endif
         if shell.visibleScenes.contains(where: { $0.id == storedTool }) {
-            toolsPath = [ToolRoute(toolID: storedTool)]
+            selectedCatalogSuiteID = storedTool
         }
     }
 }
@@ -767,6 +835,11 @@ private struct IOSSearchTab: View {
         .padding(.vertical, 8)
         .frame(maxWidth: density == .compact ? 220 : 250, alignment: .leading)
         .studioGlassSurface(cornerRadius: 16, tint: existing.isEmpty ? nil : tint, interactive: true)
+        .onDrag {
+            guard let first = existing.first else { return NSItemProvider() }
+            shell.dragSession.begin(urls: existing)
+            return DragOut.itemProvider(for: first)
+        }
     }
 
     private func actions(for scene: AnyIOSToolScene) -> [SearchActionItem] {
@@ -801,6 +874,15 @@ private struct IOSSearchTab: View {
                     systemImage: IOSPage.queue.systemImage,
                     tint: .indigo,
                     route: ToolRoute(toolID: suiteID, page: IOSPage.queue.rawValue)
+                ),
+                SearchActionItem(
+                    id: "\(suiteID).\(IOSPage.completed.rawValue)",
+                    suiteTitle: suiteTitle,
+                    title: IOSPage.completed.title,
+                    subtitle: "Review finished media jobs and storage saved",
+                    systemImage: IOSPage.completed.systemImage,
+                    tint: .green,
+                    route: ToolRoute(toolID: suiteID, page: IOSPage.completed.rawValue)
                 ),
             ]
         }
