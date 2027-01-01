@@ -1,5 +1,6 @@
 import AppCore
 import Foundation
+import os
 import Synchronization
 
 /// Why an original is not moved to Recently Deleted for now. It stays on the list until the user removes it.
@@ -115,7 +116,13 @@ public final class PendingDeletions: Sendable {
         var saved: [SavedCopy]
         /// The file was there but couldn't be read: it is set aside before the first save writes over it.
         var unreadableFileToSetAside: Bool
+        var mustNotSave: Bool
+        var loadError: String?
+        var lastSaveError: String?
     }
+
+    private static let log = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "PhotosLibrary", category: "pending-deletions")
 
     /// The file's content.
     private struct Stored: Codable {
@@ -130,18 +137,38 @@ public final class PendingDeletions: Sendable {
         self.fileURL = fileURL
         var stored = Stored(pending: [], saved: [])
         var unreadable = false
-        if let data = try? Data(contentsOf: fileURL) {
+        var mustNotSave = false
+        var loadError: String?
+        do {
+            let data = try Data(contentsOf: fileURL)
             let decoder = JSONDecoder()
             if let decoded = try? decoder.decode(Stored.self, from: data) {
                 stored = decoded
             } else if let legacy = try? decoder.decode([PendingDeletion].self, from: data) {
                 stored.pending = legacy
             } else {
+                Self.log.error("pending-deletions.json could not be decoded; will set aside before next save")
                 unreadable = true
+                loadError = "Saved pending deletions could not be read."
+            }
+        } catch {
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                Self.log.error("Failed to read pending-deletions.json: \(error.localizedDescription, privacy: .public)")
+                mustNotSave = true
+                loadError = "Saved pending deletions could not be opened: \(error.localizedDescription)"
             }
         }
-        state = Mutex(State(pending: stored.pending, saved: stored.saved, unreadableFileToSetAside: unreadable))
+        state = Mutex(
+            State(
+                pending: stored.pending, saved: stored.saved, unreadableFileToSetAside: unreadable,
+                mustNotSave: mustNotSave, loadError: loadError, lastSaveError: nil))
     }
+
+    /// Error from loading `pending-deletions.json` if it was unreadable or corrupt.
+    public var loadError: String? { state.withLock { $0.loadError } }
+
+    /// Error from the most recent save attempt, or `nil` when persistence is healthy.
+    public var lastSaveError: String? { state.withLock { $0.lastSaveError } }
 
     /// `<directory>/pending-deletions.json`.
     public convenience init(directory: URL) {
@@ -233,16 +260,30 @@ public final class PendingDeletions: Sendable {
     // MARK: - File
 
     private func save(_ state: inout State) {
-        try? FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if state.unreadableFileToSetAside {
-            let aside = fileURL.appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970))")
-            try? FileManager.default.moveItem(at: fileURL, to: aside)
-            state.unreadableFileToSetAside = false
+        guard !state.mustNotSave else { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if state.unreadableFileToSetAside {
+                let aside = fileURL.appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970))")
+                do {
+                    try FileManager.default.moveItem(at: fileURL, to: aside)
+                    state.unreadableFileToSetAside = false
+                } catch {
+                    Self.log.error(
+                        "Failed to set aside corrupt pending-deletions.json: \(error.localizedDescription, privacy: .public)"
+                    )
+                    state.lastSaveError =
+                        "Could not preserve unreadable pending deletions: \(error.localizedDescription)"
+                    return
+                }
+            }
+            let data = try JSONEncoder().encode(Stored(pending: state.pending, saved: state.saved))
+            try data.write(to: fileURL, options: .atomic)
+            state.lastSaveError = nil
+        } catch {
+            Self.log.error("Failed to save pending-deletions.json: \(error.localizedDescription, privacy: .public)")
+            state.lastSaveError = "Could not save pending deletions: \(error.localizedDescription)"
         }
-        guard let data = try? JSONEncoder().encode(Stored(pending: state.pending, saved: state.saved)) else {
-            return
-        }
-        try? data.write(to: fileURL, options: .atomic)
     }
 }

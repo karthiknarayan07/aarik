@@ -13,6 +13,12 @@
             UIDevice.current.isBatteryMonitoringEnabled = true
         }
 
+        isolated deinit {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
         public var snapshot: PowerSnapshot {
             let device = UIDevice.current
             let onBattery = device.batteryState == .unplugged

@@ -220,10 +220,11 @@ import UniformTypeIdentifiers
         )
 
         let state = try await photosRunner.run(job) { _ in }
-        guard case .completed = state else {
+        guard case .completed(let outcome) = state else {
             Issue.record("Expected completed Photos Live Photo job, got \(state)")
             return
         }
+        #expect(outcome.bytesBefore == (asset.originalByteSize ?? 0) + (asset.pairedVideoByteSize ?? 0))
         #expect(store.saves.count == 1)
         let saved = try #require(store.saves.first)
         #expect(saved.request.mediaKind == .image)

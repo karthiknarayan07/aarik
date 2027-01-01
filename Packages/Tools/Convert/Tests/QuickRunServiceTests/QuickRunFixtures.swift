@@ -69,6 +69,7 @@ actor FakeQueue: QuickRunQueue {
     private(set) var items: [Job] = []
     private(set) var resumeCount = 0
     private var paused = false
+    private var stopped = false
     private var continuations: [AsyncStream<[Job]>.Continuation] = []
 
     var jobs: [Job] { items }
@@ -92,14 +93,19 @@ actor FakeQueue: QuickRunQueue {
 
     /// Ends every update stream, as a queue that shut down does.
     func stop() {
+        stopped = true
         for continuation in continuations { continuation.finish() }
         continuations = []
     }
 
     func updates() -> AsyncStream<[Job]> {
         let (stream, continuation) = AsyncStream.makeStream(of: [Job].self, bufferingPolicy: .bufferingNewest(1))
-        continuations.append(continuation)
-        continuation.yield(items)
+        if stopped {
+            continuation.finish()
+        } else {
+            continuations.append(continuation)
+            continuation.yield(items)
+        }
         return stream
     }
 

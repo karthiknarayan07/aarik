@@ -3,9 +3,6 @@
 // bundle ID, Info.plist, entitlements) are set on each target in the project and use the variables below.
 
 #include "Brand.xcconfig"
-// Signing lives in the untracked Config/Signing.local.xcconfig: DEVELOPMENT_TEAM, CODE_SIGN_STYLE, CODE_SIGN_IDENTITY.
-// Simulator builds need none of it.
-#include? "Signing.local.xcconfig"
 
 // Identity. The Mac app is $(APP_BUNDLE_ID_PREFIX).app; iOS is that plus ".ios", extensions are sub-IDs of it,
 // and the App Group is the Mac ID with the "group." prefix.
@@ -14,7 +11,7 @@ APP_IOS_SHARE_BUNDLE_ID = $(APP_IOS_BUNDLE_ID).share
 APP_IOS_WIDGETS_BUNDLE_ID = $(APP_IOS_BUNDLE_ID).widgets
 APP_GROUP_ID = group.$(APP_BUNDLE_ID_PREFIX).app
 PRODUCT_NAME = $(APP_PRODUCT_NAME)
-MARKETING_VERSION = 0.1.0
+MARKETING_VERSION = 0.1.3
 CURRENT_PROJECT_VERSION = 1
 
 // Platform: iOS 26+, iPhone and iPad (the iPhone Duo is a Simulator posture of the iPhone family)
@@ -30,10 +27,11 @@ SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
 SWIFT_EMIT_LOC_STRINGS = YES
 LOCALIZATION_PREFERS_STRING_CATALOGS = YES
 
-// Signing default: ad-hoc, which is all the Simulator needs. Signing.local.xcconfig overrides it for a device.
+// Signing default: ad-hoc, which is all the Simulator needs. Signing.local.xcconfig overrides it below for a device.
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
+#include? "Signing.local.xcconfig"
 
 // Resources and linking
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon

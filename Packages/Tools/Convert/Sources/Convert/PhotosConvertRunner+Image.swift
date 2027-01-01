@@ -30,12 +30,13 @@ extension PhotosConvertRunner {
         let current = input.asset
 
         var pairedVideoURL: URL?
-        if current.isLivePhoto, imageSpec.livePhotoMode == .preserve, destination != .folder(bookmark: Data()) {
-            // Destination folder only receives the still image (or Photos saves a Live Photo when .newAsset/.replace).
-            if case .folder = destination {
+        if current.isLivePhoto, imageSpec.livePhotoMode == .preserve {
+            // Destination folder only receives the still image; Photos saves a Live Photo when .newAsset/.replace.
+            switch destination {
+            case .folder:
                 pairedVideoURL = nil
-            } else {
-                pairedVideoURL = try? await downloads.run(onWait: { phase(Self.waitingPhase) }) {
+            case .newAsset, .replace:
+                pairedVideoURL = try await downloads.run(onWait: { phase(Self.waitingPhase) }) {
                     phase(Self.copyingPhase)
                     return try await fetcher.fetchPairedVideo(
                         id: id, into: jobFolder, asset: current, originalOnly: false
@@ -81,6 +82,7 @@ extension PhotosConvertRunner {
         }
 
         // Optional paired video shrink when preserving Live Photo.
+        let originalPairedSize = pairedVideoURL.flatMap { try? core.sizeOf($0) } ?? 0
         var convertedPairedURL: URL?
         if let pairedURL = pairedVideoURL {
             convertedPairedURL = try await convertPairedVideoIfSmaller(pairedURL, in: jobFolder)
@@ -99,25 +101,32 @@ extension PhotosConvertRunner {
         case .newAsset, .replace:
             return try await saveImageToPhotos(
                 job, id: id, input: input, current: current, converted: converted,
-                pairedVideoURL: convertedPairedURL, replace: destination == .replace,
+                pairedVideoURL: convertedPairedURL, originalPairedSize: originalPairedSize,
+                replace: destination == .replace,
                 jobFolder: jobFolder, fetcher: fetcher, progress: progress, phase: phase)
         }
     }
 
     private func convertPairedVideoIfSmaller(_ pairedURL: URL, in folder: URL) async throws -> URL {
-        // Attempt gentle HEVC 1080p shrink of paired Live Photo video; fall back to original paired video if
-        // already compact or kept as is.
+        try Task.checkCancellation()
+        let origSize = try core.sizeOf(pairedURL)
+        let sourceInventory = try await MediaInspector().inventory(of: pairedURL)
+        let spec = Preset.balanced.spec(for: sourceInventory, byteSize: origSize)
         let outURL = folder.appending(path: "paired-shrunk-\(UUID().uuidString).mov")
-        let spec = DownscaleSpec(
-            targetShortSide: 1080, averageBitRate: 4_000_000, maxFrameRate: nil, codec: .hevcKeepHDR)
         do {
             try await VideoDownscaler().downscale(source: pairedURL, output: outURL, spec: spec) { _ in }
-            let origSize = (try? core.sizeOf(pairedURL)) ?? 0
-            let newSize = (try? core.sizeOf(outURL)) ?? 0
-            if newSize > 0, newSize < origSize {
+            try Task.checkCancellation()
+            let newSize = try core.sizeOf(outURL)
+            let outputInventory = try await MediaInspector().inventory(of: outURL)
+            let report = MetadataDiff.report(source: sourceInventory, output: outputInventory)
+            let warnings = ConvertRunner.warningLines(report, predicted: MetadataReport(), spec: spec)
+            if newSize > 0, newSize * 10 <= origSize * 9, warnings.isEmpty {
                 return outURL
             }
             try? FileManager.default.removeItem(at: outURL)
+        } catch is CancellationError {
+            try? FileManager.default.removeItem(at: outURL)
+            throw CancellationError()
         } catch {
             try? FileManager.default.removeItem(at: outURL)
         }
@@ -131,6 +140,7 @@ extension PhotosConvertRunner {
         current: PhotoAsset,
         converted: ConvertRunner.Conversion,
         pairedVideoURL: URL?,
+        originalPairedSize: Int64,
         replace: Bool,
         jobFolder: URL,
         fetcher: PhotoInputFetcher,
@@ -162,7 +172,7 @@ extension PhotosConvertRunner {
         progress(1)
 
         var outcome = JobOutcome(
-            output: PhotoAssetURL.url(for: newID), bytesBefore: input.bytes,
+            output: PhotoAssetURL.url(for: newID), bytesBefore: input.bytes + originalPairedSize,
             bytesAfter: converted.outputSize + pairedSize,
             report: converted.report, replacedOriginal: false,
             warnings: warnings.map(\.text), warningCodes: warnings.map(\.code),

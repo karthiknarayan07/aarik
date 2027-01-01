@@ -1,5 +1,7 @@
 import AppCore
+import AppleArchive
 import Foundation
+import System
 import Testing
 
 @testable import FileLabTool
@@ -115,6 +117,33 @@ private func makeLabTempDir() throws -> URL {
         let restored = goodOut.appending(path: "payload/notes.txt")
         #expect(try String(contentsOf: restored, encoding: .utf8) == "secret-notes")
         #expect(!FileManager.default.fileExists(atPath: goodOut.appending(path: "payload/.DS_Store").path))
+
+        // Verify scrypt mode and per-archive random salt (identical inputs produce distinct ciphertext).
+        let fileStream = try #require(
+            ArchiveByteStream.fileStream(
+                path: FilePath(vault.path), mode: .readOnly, options: [], permissions: FilePermissions(rawValue: 0o600))
+        )
+        defer { try? fileStream.close() }
+        let header = try #require(ArchiveEncryptionContext(from: fileStream))
+        #expect(header.encryptionMode == .scrypt)
+
+        let secondVault = dir.appending(path: "secure-2.aar")
+        try await ArchiveService.createEncryptedVault(
+            inputs: [srcDir], passphrase: "correct-horse-battery", output: secondVault)
+        #expect(try Data(contentsOf: vault) != Data(contentsOf: secondVault))
+
+        await #expect(throws: FileLabError.passwordRequired) {
+            try await ArchiveService.createEncryptedVault(
+                inputs: [srcDir], passphrase: "   ", output: dir.appending(path: "empty-pw.aar"))
+        }
+        await #expect(throws: FileLabError.passwordTooShort) {
+            try await ArchiveService.createEncryptedVault(
+                inputs: [srcDir], passphrase: "too-short-pass", output: dir.appending(path: "short-pw.aar"))
+        }
+        await #expect(throws: FileLabError.outputExists) {
+            try await ArchiveService.createEncryptedVault(
+                inputs: [srcDir], passphrase: "correct-horse-battery", output: vault)
+        }
     }
 
     @Test func cleanZipExcludesDSStoreFiles() async throws {
@@ -165,7 +194,7 @@ private func makeLabTempDir() throws -> URL {
         #expect(recentOutputs.entries[0].inputCount == 1)
 
         model.archiveMode = .encryptedVault
-        model.archivePassword = "vault-passphrase"
+        model.archivePassword = "vault-passphrase-2026"
         model.createArchive()
         await model.waitForCurrentTask()
 
@@ -176,7 +205,7 @@ private func makeLabTempDir() throws -> URL {
         #expect(recentOutputs.entries[0].inputCount == 1)
 
         model.decryptVaultURL = vaultOutput
-        model.decryptPassword = "vault-passphrase"
+        model.decryptPassword = "vault-passphrase-2026"
         model.decryptVault(to: dir)
         await model.waitForCurrentTask()
 

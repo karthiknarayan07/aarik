@@ -7,6 +7,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import ImageIO
+import MediaEngine
 import System
 import UniformTypeIdentifiers
 import Vision
@@ -176,6 +177,7 @@ public enum FileLabError: LocalizedError, Equatable {
     case emptyInput
     case invalidInput
     case passwordRequired
+    case passwordTooShort
     case wrongPasswordOrCorrupt
     case archiveFailed
     case qrFailed
@@ -186,6 +188,7 @@ public enum FileLabError: LocalizedError, Equatable {
         case .emptyInput: "Provide content or select at least one file."
         case .invalidInput: "The selected file could not be read."
         case .passwordRequired: "Enter a passphrase for an encrypted vault."
+        case .passwordTooShort: "Use a passphrase of at least 20 characters for an encrypted vault."
         case .wrongPasswordOrCorrupt: "Could not open vault. Check the passphrase or file integrity."
         case .archiveFailed: "Could not create or extract the archive."
         case .qrFailed: "Could not generate the QR code image."
@@ -232,8 +235,12 @@ public enum ArchiveService {
             }
             if let coordinationError { throw coordinationError }
             if let copyError { throw copyError }
-            guard link(partial.path, output.path) == 0 else {
-                throw errno == EEXIST ? FileLabError.outputExists : FileLabError.archiveFailed
+            do {
+                try AtomicOutput.moveWithoutReplacing(partial, to: output)
+            } catch let error as POSIXError where error.code == .EEXIST {
+                throw FileLabError.outputExists
+            } catch {
+                throw FileLabError.archiveFailed
             }
         }.value
     }
@@ -262,17 +269,20 @@ public enum ArchiveService {
             let partial = output.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).partial.aar")
             defer { try? FileManager.default.removeItem(at: partial) }
 
-            let key = SymmetricKey(data: SHA256.hash(data: Data(passphrase.utf8)))
             let context = ArchiveEncryptionContext(
-                profile: .hkdf_sha256_aesctr_hmac__symmetric__none, compressionAlgorithm: .lzfse)
-            try context.setSymmetricKey(key)
+                profile: .hkdf_sha256_aesctr_hmac__scrypt__none, compressionAlgorithm: .lzfse)
+            do {
+                try context.setPassword(passphrase)
+            } catch ArchiveError.invalidValue {
+                throw FileLabError.passwordTooShort
+            }
 
             guard
                 let fileStream = ArchiveByteStream.fileStream(
                     path: FilePath(partial.path),
                     mode: .writeOnly,
                     options: [.create, .truncate],
-                    permissions: FilePermissions(rawValue: 0o644)
+                    permissions: FilePermissions(rawValue: 0o600)
                 )
             else { throw FileLabError.archiveFailed }
             defer { try? fileStream.close() }
@@ -290,7 +300,7 @@ public enum ArchiveService {
             }
             defer { try? encodeStream.close() }
 
-            guard let keySet = ArchiveHeader.FieldKeySet("TYP,PAT,LNK,DEV,DAT,UID,GID,MOD,FLG,MTM,BTM,CTM") else {
+            guard let keySet = ArchiveHeader.FieldKeySet("TYP,PAT,DEV,DAT,UID,GID,MOD,FLG,MTM,BTM,CTM") else {
                 throw FileLabError.archiveFailed
             }
             try encodeStream.writeDirectoryContents(archiveFrom: FilePath(stageRoot.path), keySet: keySet)
@@ -298,8 +308,12 @@ public enum ArchiveService {
             try encStream.close()
             try fileStream.close()
 
-            guard link(partial.path, output.path) == 0 else {
-                throw errno == EEXIST ? FileLabError.outputExists : FileLabError.archiveFailed
+            do {
+                try AtomicOutput.moveWithoutReplacing(partial, to: output)
+            } catch let error as POSIXError where error.code == .EEXIST {
+                throw FileLabError.outputExists
+            } catch {
+                throw FileLabError.archiveFailed
             }
         }.value
     }
@@ -319,21 +333,29 @@ public enum ArchiveService {
             try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: stageDir) }
 
-            let key = SymmetricKey(data: SHA256.hash(data: Data(passphrase.utf8)))
             guard
                 let fileStream = ArchiveByteStream.fileStream(
                     path: FilePath(archiveURL.path),
                     mode: .readOnly,
                     options: [],
-                    permissions: FilePermissions(rawValue: 0o644)
+                    permissions: FilePermissions(rawValue: 0o600)
                 )
             else { throw FileLabError.invalidInput }
             defer { try? fileStream.close() }
 
-            guard let context = ArchiveEncryptionContext(from: fileStream) else {
+            guard
+                let context = ArchiveEncryptionContext(from: fileStream),
+                context.encryptionMode == .scrypt
+            else {
                 throw FileLabError.wrongPasswordOrCorrupt
             }
-            try context.setSymmetricKey(key)
+            do {
+                try context.setPassword(passphrase)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw FileLabError.wrongPasswordOrCorrupt
+            }
 
             guard
                 let decStream = ArchiveByteStream.decryptionStream(
@@ -355,6 +377,8 @@ public enum ArchiveService {
 
             do {
                 _ = try ArchiveStream.process(readingFrom: decodeStream, writingTo: extractStream)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 throw FileLabError.wrongPasswordOrCorrupt
             }
