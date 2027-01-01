@@ -22,6 +22,7 @@ public final class FileLabWorkspace {
     public let dataTable: DataTableStudioModel
     public let checksumManifest: BatchChecksumManifestModel
     public let videoGIF: VideoGIFStudioModel
+    public let videoTrim: VideoTrimStudioModel
 
     public init(relaunchGate: RelaunchGate? = nil, recentOutputs: RecentOutputsStore? = nil) {
         self.relaunchGate = relaunchGate
@@ -37,6 +38,7 @@ public final class FileLabWorkspace {
         self.dataTable = DataTableStudioModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.checksumManifest = BatchChecksumManifestModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         self.videoGIF = VideoGIFStudioModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
+        self.videoTrim = VideoTrimStudioModel(relaunchGate: relaunchGate, recentOutputs: recentOutputs)
         let launchCutoff = Date()
         Task.detached(priority: .utility) {
             await FileLabTempCleanup.sweepStaleWorkDirs(createdBefore: launchCutoff)
@@ -67,6 +69,7 @@ public final class FileLabWorkspace {
             || dataTable.isWorking
             || checksumManifest.isWorking
             || videoGIF.isWorking
+            || videoTrim.isExporting
             || models.values.contains(where: \.isWorking)
     }
 
@@ -131,6 +134,12 @@ public final class FileLabWorkspace {
             }
             return
         }
+        if action == .videoTrim {
+            if let first = urls.first {
+                videoTrim.loadVideo(from: first)
+            }
+            return
+        }
         model(for: action).addFiles(urls)
     }
 
@@ -152,6 +161,7 @@ public final class FileLabWorkspace {
         await dataTable.cancelAndWait()
         await checksumManifest.cancelAndWait()
         await videoGIF.cancelAndWait()
+        await videoTrim.cancelAndWait()
         for model in models.values {
             await model.cancelAndWait()
         }
@@ -245,7 +255,8 @@ final class FileLabToolModel {
             action != .devUtils, action != .imageStudio, action != .batchResize,
             action != .videoStoryboard, action != .videoCrop, action != .colorPalette,
             action != .photoCollage, action != .watermarkFrame, action != .archivePeek,
-            action != .dataTable, action != .checksumManifest, action != .videoGIF
+            action != .dataTable, action != .checksumManifest, action != .videoGIF,
+            action != .videoTrim
         else { return }
         error = nil
         if action == .checksum || action == .qrStudio {

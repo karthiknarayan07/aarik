@@ -43,6 +43,8 @@ public struct FileLabActionView: View {
             BatchChecksumManifestView(model: workspace.checksumManifest)
         case .videoGIF:
             VideoGIFStudioView(model: workspace.videoGIF)
+        case .videoTrim:
+            VideoTrimStudioView(model: workspace.videoTrim)
         case .archive, .qrStudio, .checksum:
             FileLabActionContent(model: workspace.model(for: action))
         }
@@ -72,8 +74,8 @@ private struct FileLabActionContent: View {
                 qrSection
             case .checksum:
                 checksumSection
-            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .videoGIF, .colorPalette,
-                .photoCollage, .watermarkFrame, .archivePeek, .dataTable, .checksumManifest:
+            case .devUtils, .imageStudio, .batchResize, .videoStoryboard, .videoCrop, .videoGIF, .videoTrim,
+                .colorPalette, .photoCollage, .watermarkFrame, .archivePeek, .dataTable, .checksumManifest:
                 EmptyView()
             }
             if let error = model.error {
