@@ -26,17 +26,20 @@ public final class AudioWorkspace {
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let transcriber: any AudioTranscribing
     @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [AudioAction: AudioToolModel] = [:]
 
     public init(
         relaunchGate: RelaunchGate? = nil,
         transcriber: any AudioTranscribing = SystemAudioTranscriber(),
-        assistantClient: (any LanguageModelClient)? = nil
+        assistantClient: (any LanguageModelClient)? = nil,
+        recentOutputs: RecentOutputsStore? = nil
     ) {
         self.store = AudioTemporaryStore()
         self.relaunchGate = relaunchGate
         self.transcriber = transcriber
         self.assistantClient = assistantClient
+        self.recentOutputs = recentOutputs
         self.store.sweep()
         build()
     }
@@ -45,12 +48,14 @@ public final class AudioWorkspace {
         store: AudioTemporaryStore,
         relaunchGate: RelaunchGate? = nil,
         transcriber: any AudioTranscribing = SystemAudioTranscriber(),
-        assistantClient: (any LanguageModelClient)? = nil
+        assistantClient: (any LanguageModelClient)? = nil,
+        recentOutputs: RecentOutputsStore? = nil
     ) {
         self.store = store
         self.relaunchGate = relaunchGate
         self.transcriber = transcriber
         self.assistantClient = assistantClient
+        self.recentOutputs = recentOutputs
         self.store.sweep()
         build()
     }
@@ -59,7 +64,8 @@ public final class AudioWorkspace {
         for action in AudioAction.allCases {
             models[action] = AudioToolModel(
                 action: action, store: store, relaunchGate: relaunchGate,
-                transcriber: transcriber, assistantClient: assistantClient)
+                transcriber: transcriber, assistantClient: assistantClient,
+                recentOutputs: recentOutputs)
         }
     }
 
@@ -74,8 +80,17 @@ public final class AudioWorkspace {
 
     public func receive(urls: [URL], action: AudioAction = .transcribe) {
         let model = model(for: action)
-        guard !model.isWorking, model.result == nil, let first = urls.first(where: Self.isSupported) else { return }
+        guard !model.isWorking, let first = urls.first(where: Self.isSupported) else { return }
+        if model.result != nil {
+            model.prepareForNextRun()
+        }
         model.setSource(first)
+    }
+
+    /// Resets transient UI state for a specific audio action when navigating back on iOS.
+    public func reset(page: String?) {
+        guard let page, let action = AudioAction(rawValue: page) else { return }
+        models[action]?.resetForReentry()
     }
 
     public func cancelAllAndWait() async {
@@ -116,6 +131,7 @@ final class AudioToolModel {
     @ObservationIgnored private let relaunchGate: RelaunchGate?
     @ObservationIgnored private let transcriber: any AudioTranscribing
     @ObservationIgnored private let assistantClient: (any LanguageModelClient)?
+    @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var readTask: Task<Void, Never>?
     @ObservationIgnored private var workTask: Task<Void, Never>?
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
@@ -126,13 +142,15 @@ final class AudioToolModel {
         store: AudioTemporaryStore,
         relaunchGate: RelaunchGate?,
         transcriber: any AudioTranscribing,
-        assistantClient: (any LanguageModelClient)?
+        assistantClient: (any LanguageModelClient)?,
+        recentOutputs: RecentOutputsStore? = nil
     ) {
         self.action = action
         self.store = store
         self.relaunchGate = relaunchGate
         self.transcriber = transcriber
         self.assistantClient = assistantClient
+        self.recentOutputs = recentOutputs
     }
 
     var canStart: Bool {
@@ -151,7 +169,10 @@ final class AudioToolModel {
     }
 
     func setSource(_ url: URL) {
-        guard !isWorking, result == nil else { return }
+        guard !isWorking else { return }
+        if result != nil {
+            prepareForNextRun()
+        }
         readTask?.cancel()
         cleanupStagedSource()
         error = nil
@@ -299,6 +320,14 @@ final class AudioToolModel {
                 progressFraction = nil
                 isWorking = false
                 workTask = nil
+                if let fileURL = finished.fileURL {
+                    recentOutputs?.record(
+                        toolID: AudioTool().id,
+                        actionTitle: action.title,
+                        outputs: [fileURL],
+                        inputCount: 1
+                    )
+                }
                 if let gateToken { gate?.endIndependentWork(gateToken) }
             } catch {
                 guard let self else {
@@ -357,6 +386,12 @@ final class AudioToolModel {
                             transcript: transcript,
                             summary: self.result?.summary
                         )
+                        self.recentOutputs?.record(
+                            toolID: AudioTool().id,
+                            actionTitle: "Burn Captions",
+                            outputs: [destination],
+                            inputCount: 1
+                        )
                         self.statusText = ""
                         self.progressFraction = nil
                         self.isWorking = false
@@ -413,7 +448,7 @@ final class AudioToolModel {
     }
 
     func discardResult() {
-        if let url = result?.fileURL {
+        if let url = result?.fileURL, recentOutputs?.contains(url: url) != true {
             store.discard(url)
         }
         result = nil
@@ -424,6 +459,38 @@ final class AudioToolModel {
         readTask?.cancel()
         isReading = false
         discardResult()
+        cleanupStagedSource()
+        source = nil
+        error = nil
+        statusText = ""
+        progressFraction = nil
+    }
+
+    func prepareForNextRun() {
+        guard !isWorking, !isSummarizing, let old = result else { return }
+        if let url = old.fileURL, recentOutputs?.contains(url: url) != true {
+            store.discard(url)
+        }
+        result = nil
+        error = nil
+        statusText = ""
+        progressFraction = nil
+    }
+
+    func resetForReentry() {
+        readTask?.cancel()
+        readTask = nil
+        workTask?.cancel()
+        workTask = nil
+        summaryTask?.cancel()
+        summaryTask = nil
+        isReading = false
+        isWorking = false
+        isSummarizing = false
+        if let url = result?.fileURL, recentOutputs?.contains(url: url) != true {
+            store.discard(url)
+        }
+        result = nil
         cleanupStagedSource()
         source = nil
         error = nil

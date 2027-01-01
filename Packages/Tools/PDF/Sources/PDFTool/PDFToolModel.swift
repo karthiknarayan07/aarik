@@ -170,6 +170,9 @@ public final class PDFWorkspace {
             return
         }
         let model = model(for: request.action)
+        if !model.isWorking && model.result != nil {
+            model.prepareForNextRun()
+        }
         guard model.canTakeFiles else {
             model.error = "Start over or wait for this PDF to finish, then choose the files again."
             return
@@ -177,6 +180,31 @@ public final class PDFWorkspace {
         model.add(request.urls)
         if request.action == .organize, let firstPDF = request.urls.first, !organizerModel.isExporting {
             organizerModel.loadPDF(firstPDF)
+        }
+    }
+
+    /// Resets transient UI state for a specific PDF action page when navigating back on iOS, preserving any finished
+    /// output files recorded in `recentOutputs`.
+    public func reset(page: String?) {
+        guard let page, let action = PDFAction(rawValue: page) else { return }
+        switch action {
+        case .organize:
+            organizerModel.resetForReentry()
+            models[.organize]?.resetForReentry()
+        case .compare:
+            compareModel.resetForReentry()
+        case .fillForm:
+            formFillerModel.resetForReentry()
+        case .batchOCR:
+            batchOCRModel.resetForReentry()
+        case .extractTables:
+            tableExtractorModel.clear()
+        case .outlineEditor:
+            outlineEditorModel.clear()
+        case .pageLayout:
+            pageLayoutModel.clear()
+        default:
+            models[action]?.resetForReentry()
         }
     }
 
@@ -250,6 +278,7 @@ final class PDFToolModel {
     private(set) var progress: PDFProgress?
     private(set) var result: PDFResult?
     private(set) var replacedOriginal: String?
+    private(set) var isWorking = false
     private(set) var isReplacing = false
     private(set) var passwordCheck = PDFPasswordCheck.idle
     var error: String?
@@ -261,7 +290,14 @@ final class PDFToolModel {
     @ObservationIgnored private let coordinator: PDFWorkCoordinator
     @ObservationIgnored private let session: PDFOutputSession
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
-    @ObservationIgnored private var processingID: UUID?
+    @ObservationIgnored private var processingID: UUID? {
+        didSet {
+            let working = processingID != nil
+            if isWorking != working {
+                isWorking = working
+            }
+        }
+    }
     @ObservationIgnored private var readTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var checkTask: Task<Void, Never>?
     @ObservationIgnored private var signatureLoadTask: Task<Void, Never>?
@@ -293,8 +329,6 @@ final class PDFToolModel {
             }
         }
     }
-
-    var isWorking: Bool { processingID != nil }
 
     // MARK: Derived state
 
@@ -483,12 +517,14 @@ final class PDFToolModel {
     }
 
     func removeImage(at offsets: IndexSet) {
-        guard !isWorking, result == nil else { return }
+        guard !isWorking else { return }
+        if result != nil { prepareForNextRun() }
         imageInputs.remove(atOffsets: offsets)
     }
 
     func moveImages(from source: IndexSet, to destination: Int) {
-        guard !isWorking, result == nil else { return }
+        guard !isWorking else { return }
+        if result != nil { prepareForNextRun() }
         imageInputs.move(fromOffsets: source, toOffset: destination)
     }
 
@@ -504,7 +540,8 @@ final class PDFToolModel {
     }
 
     func move(from source: IndexSet, to destination: Int) {
-        guard !isWorking, result == nil else { return }
+        guard !isWorking else { return }
+        if result != nil { prepareForNextRun() }
         documents.move(fromOffsets: source, toOffset: destination)
     }
 
@@ -815,18 +852,55 @@ final class PDFToolModel {
         let old = result
         result = nil
         if let old {
-            if let batchDir = old.batchDirectory {
-                Task.detached(priority: .utility) {
-                    try? FileManager.default.removeItem(at: batchDir)
-                }
-            }
-            let session = session
-            Task { await session.discard(old.url) }
+            discardTemporaryOutputs(of: old, preserveRecordedOutputs: true)
         }
         removeAll()
         replacedOriginal = nil
         error = nil
         progress = nil
+    }
+
+    /// Clears a finished result so the user can immediately pick new inputs or run again without closing the tool,
+    /// keeping any output files already recorded in the Outputs Vault intact on disk.
+    func prepareForNextRun() {
+        guard !isWorking, let old = result else { return }
+        result = nil
+        discardTemporaryOutputs(of: old, preserveRecordedOutputs: true)
+        replacedOriginal = nil
+        error = nil
+        progress = nil
+    }
+
+    /// Resets transient tool state when navigating back out of a PDF action on iOS, preserving recorded outputs.
+    func resetForReentry() {
+        cancel()
+        stopReading()
+        if let old = result {
+            result = nil
+            discardTemporaryOutputs(of: old, preserveRecordedOutputs: true)
+        }
+        removeAll()
+        replacedOriginal = nil
+        error = nil
+        progress = nil
+        isReplacing = false
+        processingID = nil
+        isShowingConsent = false
+        startsAfterConsent = false
+    }
+
+    private func discardTemporaryOutputs(of old: PDFResult, preserveRecordedOutputs: Bool) {
+        if let batchDir = old.batchDirectory {
+            if !preserveRecordedOutputs || recentOutputs?.containsAnyFile(in: batchDir) != true {
+                Task.detached(priority: .utility) {
+                    try? FileManager.default.removeItem(at: batchDir)
+                }
+            }
+        }
+        if !preserveRecordedOutputs || recentOutputs?.contains(url: old.url) != true {
+            let session = session
+            Task { await session.discard(old.url) }
+        }
     }
 
     func showAbout() {

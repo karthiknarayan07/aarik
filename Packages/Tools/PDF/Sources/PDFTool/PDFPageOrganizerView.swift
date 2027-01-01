@@ -353,6 +353,31 @@ final class PDFPageOrganizerViewModel {
         Task { await cache.dropAll() }
     }
 
+    func resetForReentry() {
+        loadTask?.cancel()
+        loadTask = nil
+        cancelExport()
+        if let dir = exportResult?.temporaryDirectory, recentOutputs?.containsAnyFile(in: dir) != true {
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+        exportResult = nil
+        sourceURL = nil
+        sourceByteSize = 0
+        originalPageCount = 0
+        pages = []
+        selectedIDs = []
+        thumbnails = [:]
+        isLoadingPages = false
+        isExporting = false
+        exportKind = nil
+        exportProgress = nil
+        errorMessage = nil
+        let cache = thumbnailCache
+        Task { await cache.dropAll() }
+    }
+
     private func startExport(kind: PDFOrganizerExportKind, specs: [PDFPageSpec], outputDirectory: URL?) {
         guard let source = sourceURL, !specs.isEmpty, !isExporting, !isLoadingPages else { return }
         clearTemporaryExport()

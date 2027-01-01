@@ -520,5 +520,12 @@ public struct PDFOverviewView: View {
             let action: PDFAction = urls.count >= 2 ? .merge : .compress
             workspace.receive(PDFServiceRequest(action: action, urls: urls))
         }
+        public func reset(page: String?) {
+            if page == "scan" {
+                scanner.resetForReentry()
+            } else {
+                workspace.reset(page: page)
+            }
+        }
     }
 #endif

@@ -1,9 +1,12 @@
 import AppCore
 import SwiftUI
 
+/// Visual Bento card gallery for the Audio actions on Mac and iPhone.
 public struct AudioOverviewView: View {
     private let open: (AudioAction) -> Void
     private let onDropFiles: (([URL]) -> Void)?
+
+    @Environment(\.studioDensity) private var density
     @State private var isDropTargeted = false
 
     public init(open: @escaping (AudioAction) -> Void = { _ in }, onDropFiles: (([URL]) -> Void)? = nil) {
@@ -11,39 +14,63 @@ public struct AudioOverviewView: View {
         self.onDropFiles = onDropFiles
     }
 
+    private var gridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 220), spacing: density.gridSpacing)]
+    }
+
     public var body: some View {
-        Form {
-            #if os(macOS)
-                if onDropFiles != nil {
-                    Section {
-                        HStack(spacing: 12) {
-                            Image(systemName: "waveform.badge.plus")
-                                .font(.title2)
-                                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.teal)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Drop Audio or Video to Start")
-                                    .font(.headline)
-                                Text("Opens offline transcription immediately; switch actions anytime.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
+        ScrollView {
+            VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                #if os(macOS)
+                    if onDropFiles != nil {
+                        StudioHeroDropCanvas(
+                            title: "Drop Audio or Video to Start",
+                            subtitle: "Opens offline transcription immediately; switch actions anytime.",
+                            systemImage: "waveform.badge.plus",
+                            tint: .teal,
+                            badges: ["M4A", "MP3", "WAV", "MP4"],
+                            primaryButtonTitle: "Transcribe Audio",
+                            isTargeted: isDropTargeted,
+                            onPrimaryAction: { open(.transcribe) }
+                        )
+                    }
+                #endif
+
+                VStack(alignment: .leading, spacing: density.gridSpacing) {
+                    HStack(spacing: 8) {
+                        Text("Audio Actions")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text("\(AudioAction.allCases.count)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(.quaternary.opacity(0.6), in: Capsule())
+                    }
+
+                    LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
+                        ForEach(AudioAction.allCases) { action in
+                            actionTile(action)
                         }
-                        .padding(.vertical, 4)
                     }
                 }
-            #endif
-            Section {
-                ForEach(AudioAction.allCases) { action in
-                    row(action)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("Audio and video stay on this device. Every result is a new copy or transcript.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-            } header: {
-                Text("Audio Actions")
-            } footer: {
-                Text("Audio and video stay on this device. Every result is a new copy or transcript.")
+                .padding(.top, 4)
             }
+            .padding(density.cardPadding)
+            .frame(maxWidth: 1120, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .formStyle(.grouped)
         #if os(iOS)
             .navigationTitle("Audio")
         #endif
@@ -58,47 +85,35 @@ public struct AudioOverviewView: View {
         }
     }
 
-    @ViewBuilder private func row(_ action: AudioAction) -> some View {
+    @ViewBuilder private func actionTile(_ action: AudioAction) -> some View {
         #if os(iOS)
             NavigationLink(value: ToolRoute(toolID: AudioTool().id, page: action.id)) {
-                AudioActionRow(action: action)
+                StudioBentoCard(
+                    title: action.title,
+                    subtitle: action.summary,
+                    systemImage: action.systemImage,
+                    tint: action.color
+                )
+                .frame(maxHeight: .infinity, alignment: .top)
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("audio.action.\(action.id)")
         #else
             Button {
+                StudioHaptics.selection()
                 open(action)
             } label: {
-                HStack {
-                    AudioActionRow(action: action)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
-                }
-                .contentShape(.rect)
+                StudioBentoCard(
+                    title: action.title,
+                    subtitle: action.summary,
+                    systemImage: action.systemImage,
+                    tint: action.color
+                )
+                .frame(maxHeight: .infinity, alignment: .top)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("audio.action.\(action.id)")
         #endif
-    }
-}
-
-struct AudioActionRow: View {
-    let action: AudioAction
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: action.systemImage)
-                .font(.title3)
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(action.color.gradient, in: .rect(cornerRadius: 9))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(action.title).font(.headline)
-                Text(action.summary).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -153,6 +168,9 @@ struct AudioActionRow: View {
             }
             guard !urls.isEmpty else { return }
             workspace.receive(urls: urls, action: .transcribe)
+        }
+        public func reset(page: String?) {
+            workspace.reset(page: page)
         }
     }
 #endif

@@ -360,7 +360,9 @@ public final class ColorPaletteAndSlicerModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            FileLabTempCleanup.removeInBackground(dir)
+            if recentOutputs?.containsAnyFile(in: dir) != true {
+                FileLabTempCleanup.removeInBackground(dir)
+            }
             temporaryExportDir = nil
         }
     }

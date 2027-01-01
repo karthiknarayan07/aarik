@@ -76,6 +76,19 @@
             self.result = nil
             Task { await session.discard(result.url) }
         }
+
+        func resetForReentry() {
+            task?.cancel()
+            task = nil
+            isWorking = false
+            completedPages = 0
+            totalPages = 0
+            error = nil
+            if let result {
+                self.result = nil
+                Task { await session.discard(result.url) }
+            }
+        }
     }
 
     private extension UIImage.Orientation {

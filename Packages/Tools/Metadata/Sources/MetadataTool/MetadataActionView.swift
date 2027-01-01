@@ -174,7 +174,7 @@ private struct MetadataActionContent: View {
                     systemImage: model.action.systemImage,
                     tint: model.action.color,
                     badges: ["EXIF", "GPS", "PDF", "MP4"],
-                    primaryButtonTitle: "Choose Files…",
+                    primaryButtonTitle: "Choose Photos or Files…",
                     isTargeted: isTargeted,
                     onPrimaryAction: { isImporting = true }
                 )

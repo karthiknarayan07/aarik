@@ -65,33 +65,48 @@
         }
     }
 
-    /// Convert's home: the pages in a grouped list, with counts as badges and the running queue's progress on its row.
+    /// Convert's home: a single card grid of its pages with live item count badges and active queue banner.
     struct IOSConvertHome: View {
         @Bindable var scene: ConvertIOSScene
         @Bindable var model: ConvertModel
         @Environment(\.studioDensity) private var density
 
+        private var gridColumns: [GridItem] {
+            [GridItem(.adaptive(minimum: 158), spacing: density.gridSpacing)]
+        }
+
         var body: some View {
-            List {
-                if model.isPreparingToQueue || !model.queuedJobs.isEmpty {
-                    Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                    if model.isPreparingToQueue || !model.queuedJobs.isEmpty {
                         IOSActiveQueueBanner(model: model, showsOuterPadding: false)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
+
+                    LazyVGrid(columns: gridColumns, spacing: density.gridSpacing) {
+                        IOSPageCard(
+                            page: .photos,
+                            subtitle: "Browse 4K videos and photos from your Photos library",
+                            model: model
+                        )
+                        IOSPageCard(
+                            page: .files,
+                            subtitle: "Pick local videos and images straight from Files",
+                            model: model
+                        )
+                        IOSPageCard(
+                            page: .queue,
+                            subtitle: "Inspect, pause, and run queued media jobs offline",
+                            model: model
+                        )
+                        IOSPageCard(
+                            page: .completed,
+                            subtitle: "Review finished conversions and storage saved",
+                            model: model
+                        )
+                    }
                 }
-                Section("Library") {
-                    IOSPageRow(page: .photos, model: model)
-                    IOSPageRow(page: .files, model: model)
-                }
-                Section("Activity") {
-                    IOSPageRow(page: .queue, model: model)
-                    IOSPageRow(page: .completed, model: model)
-                }
+                .padding(density.cardPadding)
             }
-            .listStyle(.insetGrouped)
-            .listRowSpacing(density == .compact ? 2 : 4)
             .navigationTitle(scene.tool.title)
             .onAppear { model.selection = .overview }
             .toolbar {
@@ -108,10 +123,10 @@
         }
     }
 
-    private struct IOSPageRow: View {
+    private struct IOSPageCard: View {
         let page: IOSPage
+        let subtitle: String
         let model: ConvertModel
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.studioToast) private var toast
 
         private var count: Int? {
@@ -126,39 +141,28 @@
 
         private var progress: Double? { page == .queue ? model.activity.runningProgress : nil }
 
+        private var badgeText: String? {
+            if let progress {
+                return "\(Int((progress * 100).rounded()))%"
+            }
+            if let count, count > 0 {
+                return count.formatted(.number)
+            }
+            return nil
+        }
+
         var body: some View {
             NavigationLink(value: model.route(to: page)) {
-                HStack {
-                    Label {
-                        Text(page.title)
-                    } icon: {
-                        Image(systemName: page.systemImage)
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(page.tint)
-                            .symbolEffect(
-                                .bounce,
-                                value: Motion.bounceTrigger(
-                                    page == .completed ? model.activity.completed : 0, reduceMotion: reduceMotion))
-                    }
-                    if progress != nil || (count ?? 0) > 0 {
-                        Spacer()
-                        HStack(spacing: 8) {
-                            if let progress {
-                                ProgressView(value: progress)
-                                    .progressViewStyle(.circular)
-                                    .controlSize(.mini)
-                                    .accessibilityHidden(true)
-                            }
-                            if let count, count > 0 {
-                                Text(count, format: .number)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                    }
-                }
+                StudioBentoCard(
+                    title: page.title,
+                    subtitle: subtitle,
+                    systemImage: page.systemImage,
+                    tint: page.tint,
+                    badge: badgeText
+                )
+                .frame(maxHeight: .infinity, alignment: .top)
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("page.\(page.rawValue)")
             .accessibilityLabel(page.title)
             .accessibilityValue(value)

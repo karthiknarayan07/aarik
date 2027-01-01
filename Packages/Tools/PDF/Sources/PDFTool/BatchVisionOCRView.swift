@@ -474,6 +474,22 @@ final class BatchVisionOCRViewModel {
         copyResetTask = nil
     }
 
+    func resetForReentry() {
+        cancelAndCleanUp()
+        isRunning = false
+        isExportingFolder = false
+        runTaskID = nil
+        exportTaskID = nil
+        progress = nil
+        inputURLs = []
+        results = []
+        searchQuery = ""
+        activeEntityFilter = nil
+        expandedResultIDs = []
+        lastExportSummary = nil
+        notice = nil
+    }
+
     private func applyProgress(_ update: BatchOCRProgress) {
         guard isRunning else { return }
         if let current = progress {

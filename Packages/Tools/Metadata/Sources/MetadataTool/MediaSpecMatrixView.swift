@@ -87,7 +87,7 @@ struct MediaSpecMatrixView: View {
                     systemImage: model.action.systemImage,
                     tint: .green,
                     badges: ["Up to 10 Files", "Video", "Image", "PDF", "CSV / MD"],
-                    primaryButtonTitle: "Choose Files…",
+                    primaryButtonTitle: "Choose Photos or Files…",
                     isTargeted: isDropTargeted,
                     onPrimaryAction: { isImporting = true }
                 )

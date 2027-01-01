@@ -55,7 +55,7 @@ struct PDFDocumentHeader: View {
             Spacer(minLength: 8)
             Button("Replace…", action: replace)
                 .keyboardShortcut("o")
-                .disabled(model.isWorking || model.result != nil)
+                .disabled(model.isWorking)
         }
         .accessibilityElement(children: .contain)
     }
@@ -500,7 +500,9 @@ struct PDFProgressBar: View {
                 ProgressView(
                     value: Double(model.progress?.completed ?? 0), total: Double(max(model.progress?.total ?? 1, 1)))
             }
-            Button("Cancel") { model.cancel() }
+            Button("Cancel", role: .cancel) { model.cancel() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .keyboardShortcut(.cancelAction)
         }
         .accessibilityElement(children: .contain)

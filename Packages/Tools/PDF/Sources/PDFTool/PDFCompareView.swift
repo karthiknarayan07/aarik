@@ -230,6 +230,20 @@ final class PDFCompareViewModel {
         rightThumbnails = [:]
     }
 
+    func resetForReentry() {
+        cancelAndCleanUp()
+        leftURL = nil
+        rightURL = nil
+        leftByteSize = 0
+        rightByteSize = 0
+        report = nil
+        completedPages = 0
+        totalPages = 0
+        didCopyMarkdown = false
+        onlyChangedPages = false
+        errorMessage = nil
+    }
+
     private func loadByteSize(for url: URL, side: PDFCompareSide) {
         switch side {
         case .left:

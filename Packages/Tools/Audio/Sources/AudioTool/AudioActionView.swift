@@ -50,6 +50,18 @@ struct AudioActionContent: View {
         }
         #if os(iOS)
             .navigationTitle(model.action.title)
+            .toolbar {
+                if model.result != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Start Over", systemImage: "arrow.counterclockwise") {
+                            StudioHaptics.selection()
+                            model.prepareForNextRun()
+                            model.startOver()
+                        }
+                        .disabled(model.isWorking)
+                    }
+                }
+            }
         #endif
         .studioFileImporter(
             isPresented: $isImporting,
@@ -147,7 +159,7 @@ struct AudioActionContent: View {
                         Spacer(minLength: 8)
                         Button("Replace…") { isImporting = true }
                             .keyboardShortcut("o")
-                            .disabled(model.isWorking || model.result != nil)
+                            .disabled(model.isWorking)
                     }
                 }
             }
@@ -191,7 +203,7 @@ struct AudioActionContent: View {
                 } footer: {
                     Text("Creates a separate verified audio file. Your original file is unchanged.")
                 }
-                .disabled(model.isWorking || model.result != nil)
+                .disabled(model.isWorking)
 
             case .trim:
                 Section {
@@ -227,7 +239,7 @@ struct AudioActionContent: View {
                 } footer: {
                     Text("Outputs an M4A copy and keeps your original file untouched.")
                 }
-                .disabled(model.isWorking || model.result != nil)
+                .disabled(model.isWorking)
             }
         }
         .formStyle(.grouped)
@@ -245,7 +257,9 @@ struct AudioActionContent: View {
                             .progressViewStyle(.linear)
                     }
                 }
-                Button("Cancel") { model.cancel() }
+                Button("Cancel", role: .cancel) { model.cancel() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
         } else if let result = model.result {
@@ -284,9 +298,41 @@ struct AudioResultCard: View {
     var saveAudio: () -> Void
     var saveTranscript: () -> Void
     var preview: () -> Void
+    @Environment(\.studioDragSession) private var dragSession
     @State private var didCopy = false
 
     var body: some View {
+        Group {
+            if let url = result.fileURL {
+                cardContent
+                    .onDrag {
+                        dragSession?.begin(urls: [url])
+                        return DragOut.itemProvider(for: url)
+                    } preview: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "waveform")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(model.action.color)
+                            Text(url.lastPathComponent)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .studioGlassSurface(cornerRadius: 12, tint: model.action.color)
+                    }
+            } else {
+                cardContent
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("audio.result")
+        .onChange(of: model.exportFormat) { _, _ in
+            didCopy = false
+        }
+    }
+
+    private var cardContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let transcript = result.transcript {
                 HStack {
@@ -322,38 +368,45 @@ struct AudioResultCard: View {
                     .background(.purple.opacity(0.08), in: .rect(cornerRadius: 8))
                 }
 
-                HStack {
-                    Button(
-                        "Save \(model.exportFormat.fileExtension.uppercased())…", systemImage: "square.and.arrow.down",
-                        action: saveTranscript
-                    )
-                    .buttonStyle(.borderedProminent)
-                    Button(didCopy ? "Copied" : "Copy Text", systemImage: didCopy ? "checkmark" : "doc.on.clipboard") {
-                        SystemPasteboard().copy(text: model.renderedTranscript())
-                        didCopy = true
-                    }
-                    .buttonStyle(.bordered)
-                    if model.canSummarize {
-                        Button("Summarize", systemImage: "sparkles") { model.summarizeTranscript() }
-                            .buttonStyle(.bordered)
-                    } else if model.isSummarizing {
-                        ProgressView().controlSize(.small)
-                    }
-                    if let videoURL = result.fileURL {
-                        Button("Save Video…", systemImage: "film", action: saveAudio)
-                            .buttonStyle(.bordered)
-                        ShareLink(item: videoURL) { Label("Share Video", systemImage: "square.and.arrow.up") }
-                            .buttonStyle(.bordered)
-                    } else if model.canBurnSubtitles {
-                        Button("Burn Captions", systemImage: "captions.bubble") { model.burnSubtitlesIntoVideo() }
-                            .buttonStyle(.bordered)
-                    }
-                    Spacer()
-                    Button("Start Over", systemImage: "arrow.counterclockwise") { model.startOver() }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        Button(
+                            "Save \(model.exportFormat.fileExtension.uppercased())…",
+                            systemImage: "square.and.arrow.down",
+                            action: saveTranscript
+                        )
+                        .buttonStyle(.borderedProminent)
+                        Button(
+                            didCopy ? "Copied" : "Copy Text",
+                            systemImage: didCopy ? "checkmark" : "doc.on.clipboard"
+                        ) {
+                            SystemPasteboard().copy(text: model.renderedTranscript())
+                            didCopy = true
+                        }
                         .buttonStyle(.bordered)
+                        if model.canSummarize {
+                            Button("Summarize", systemImage: "sparkles") { model.summarizeTranscript() }
+                                .buttonStyle(.bordered)
+                        } else if model.isSummarizing {
+                            ProgressView().controlSize(.small)
+                        }
+                        if let videoURL = result.fileURL {
+                            Button("Save Video…", systemImage: "film", action: saveAudio)
+                                .buttonStyle(.bordered)
+                            ShareLink(item: videoURL) { Label("Share Video", systemImage: "square.and.arrow.up") }
+                                .buttonStyle(.bordered)
+                        } else if model.canBurnSubtitles {
+                            Button("Burn Captions", systemImage: "captions.bubble") { model.burnSubtitlesIntoVideo() }
+                                .buttonStyle(.bordered)
+                        }
+                        Button("Run Again", systemImage: "arrow.clockwise") { model.prepareForNextRun() }
+                            .buttonStyle(.bordered)
+                        Button("Start Over", systemImage: "arrow.counterclockwise") { model.startOver() }
+                            .buttonStyle(.bordered)
+                    }
                 }
             } else if let url = result.fileURL {
-                HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(url.lastPathComponent).font(.headline).lineLimit(1)
                         Text(audioDetail(duration: result.durationSeconds ?? 0, byteSize: result.byteSize ?? 0))
@@ -366,22 +419,22 @@ struct AudioResultCard: View {
                                 .foregroundStyle(.orange)
                         }
                     }
-                    Spacer()
-                    Button("Save…", systemImage: "square.and.arrow.down", action: saveAudio)
-                        .buttonStyle(.borderedProminent)
-                    ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(.bordered)
-                    Button("Quick Look", systemImage: "eye", action: preview)
-                        .buttonStyle(.bordered)
-                    Button("Start Over", systemImage: "arrow.counterclockwise") { model.startOver() }
-                        .buttonStyle(.bordered)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Button("Save…", systemImage: "square.and.arrow.down", action: saveAudio)
+                                .buttonStyle(.borderedProminent)
+                            ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                                .buttonStyle(.bordered)
+                            Button("Quick Look", systemImage: "eye", action: preview)
+                                .buttonStyle(.bordered)
+                            Button("Run Again", systemImage: "arrow.clockwise") { model.prepareForNextRun() }
+                                .buttonStyle(.bordered)
+                            Button("Start Over", systemImage: "arrow.counterclockwise") { model.startOver() }
+                                .buttonStyle(.bordered)
+                        }
+                    }
                 }
             }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("audio.result")
-        .onChange(of: model.exportFormat) { _, _ in
-            didCopy = false
         }
     }
 }

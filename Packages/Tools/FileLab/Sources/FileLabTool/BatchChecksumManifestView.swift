@@ -445,7 +445,9 @@ public final class BatchChecksumManifestModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            if recentOutputs?.containsAnyFile(in: dir) != true {
+                try? FileManager.default.removeItem(at: dir)
+            }
             temporaryExportDir = nil
         }
     }

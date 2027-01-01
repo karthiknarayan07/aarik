@@ -63,6 +63,21 @@ public final class CleanerWorkspace {
         return model
     }
 
+    /// Resets transient UI state for a specific Clean & Dedupe page when navigating back on iOS.
+    public func reset(page: String?) {
+        guard let page, let action = CleanerAction.from(page: page) else { return }
+        switch action {
+        case .folderDiff:
+            folderDiffModel.clearAll()
+        case .organizeFolder:
+            organizerModel.clearAll()
+        case .photosDeepHygiene:
+            photosDeepHygieneModel.clear()
+        case .duplicates, .clutter, .photosAudit:
+            models[action]?.clearAll()
+        }
+    }
+
     public func cancelAllAndWait() async {
         await folderDiffModel.cancelAndWait()
         await organizerModel.cancelAndWait()

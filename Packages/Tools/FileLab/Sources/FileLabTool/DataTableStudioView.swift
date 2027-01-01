@@ -274,7 +274,9 @@ public final class DataTableStudioModel {
 
     private func cleanupTemporaryExportDir() {
         if let dir = temporaryExportDir {
-            try? FileManager.default.removeItem(at: dir)
+            if recentOutputs?.containsAnyFile(in: dir) != true {
+                try? FileManager.default.removeItem(at: dir)
+            }
             temporaryExportDir = nil
         }
     }

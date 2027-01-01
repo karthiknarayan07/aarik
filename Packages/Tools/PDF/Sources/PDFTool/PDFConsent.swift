@@ -60,13 +60,42 @@ struct PDFConsentSheet: View {
                     }
                 }
             }
-            HStack {
-                Spacer()
-                if startsCopy { Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction) }
-                Button("Continue", action: onContinue)
+            #if os(macOS)
+                HStack(spacing: 10) {
+                    Spacer()
+                    if startsCopy {
+                        Button("Cancel", role: .cancel, action: onCancel)
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                            .keyboardShortcut(.cancelAction)
+                    }
+                    Button("Continue", action: onContinue)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                        .keyboardShortcut(.defaultAction)
+                }
+            #else
+                HStack(spacing: 12) {
+                    if startsCopy {
+                        Button(role: .cancel, action: onCancel) {
+                            Text("Cancel")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.large)
+                        .keyboardShortcut(.cancelAction)
+                    }
+                    Button(action: onContinue) {
+                        Text("Continue")
+                            .frame(maxWidth: .infinity)
+                    }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
-            }
+                }
+            #endif
         }
         .padding(24)
         #if os(macOS)

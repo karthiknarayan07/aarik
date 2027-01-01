@@ -102,6 +102,12 @@ public final class MetadataWorkspace {
         model(for: .scrub).replaceFiles([url])
     }
 
+    /// Resets transient UI state for a specific metadata action page when navigating back on iOS.
+    public func reset(page: String?) {
+        guard let page, let action = MetadataAction(rawValue: page) else { return }
+        models[action]?.resetForReentry()
+    }
+
     public func cancelAllAndWait() async {
         for model in models.values {
             await model.cancelAndWait()
@@ -315,6 +321,48 @@ final class MetadataToolModel {
         copiedMatrixExportFormat = nil
         datePreviews = []
         renamePlan = []
+        error = nil
+        dateStatusMessage = nil
+        renameStatusMessage = nil
+        isWorking = false
+    }
+
+    /// Resets transient UI state when navigating back on iOS, preserving scrubbed output files recorded in the vault.
+    func resetForReentry() {
+        currentTask?.cancel()
+        currentTask = nil
+        scrubAuditTask?.cancel()
+        scrubAuditTask = nil
+        exportCopyTask?.cancel()
+        exportCopyTask = nil
+        let dirsToRemove = scrubResults
+            .map { $0.outputURL.deletingLastPathComponent() }
+            .filter { recentOutputs?.containsAnyFile(in: $0) != true }
+        if !dirsToRemove.isEmpty {
+            let tempStore = store
+            Task.detached(priority: .utility) {
+                for dir in dirsToRemove {
+                    tempStore.removeItem(at: dir)
+                }
+            }
+        }
+        scrubResults = []
+        scrubAuditReport = nil
+        isAuditingScrubInputs = false
+        inputURLs = []
+        inspectedInventory = nil
+        inspectedAuditReport = nil
+        copiedExportFormat = nil
+        compareSecondURL = nil
+        comparison = nil
+        specMatrixReport = nil
+        specMatrixOnlyDifferences = false
+        copiedMatrixExportFormat = nil
+        datePreviews = []
+        lastDateUndoReceipt = nil
+        renamePlan = []
+        smartStemOverrides = [:]
+        lastRenameUndoReceipt = nil
         error = nil
         dateStatusMessage = nil
         renameStatusMessage = nil

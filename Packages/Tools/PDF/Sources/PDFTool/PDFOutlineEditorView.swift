@@ -949,6 +949,8 @@ public struct PDFOutlineEditorView: View {
             Button("Cancel", role: .cancel) {
                 model.cancelActiveExport()
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 14)

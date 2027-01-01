@@ -148,6 +148,28 @@ public final class FileLabWorkspace {
         return model
     }
 
+    /// Resets transient UI state for a specific File & Dev Lab action page when navigating back on iOS.
+    public func reset(page: String?) {
+        guard let page, let action = FileLabAction(rawValue: page) else { return }
+        switch action {
+        case .devUtils: devUtils.clear()
+        case .imageStudio: imageStudio.clear()
+        case .batchResize: batchResize.clear()
+        case .videoStoryboard: videoStoryboard.clear()
+        case .videoCrop: videoCrop.clear()
+        case .colorPalette: colorPalette.clear()
+        case .photoCollage: photoCollage.clear()
+        case .watermarkFrame: watermarkFrame.clear()
+        case .archivePeek: archiveInspector.clear()
+        case .dataTable: dataTable.clear()
+        case .checksumManifest: checksumManifest.clear()
+        case .videoGIF: videoGIF.clear()
+        case .videoTrim: videoTrim.clear()
+        case .archive, .qrStudio, .checksum:
+            models[action]?.resetForReentry()
+        }
+    }
+
     public func cancelAllAndWait() async {
         await devUtils.cancelAndWait()
         await imageStudio.cancelAndWait()
@@ -298,6 +320,30 @@ final class FileLabToolModel {
         currentTask?.cancel()
         currentTask = nil
         cleanupArchiveWorkDir()
+        archiveOutputURL = nil
+        archiveOutputSize = nil
+        decryptVaultURL = nil
+        decryptPassword = ""
+        decryptedOutputDirectory = nil
+        inputURLs = []
+        archivePassword = ""
+        qrText = ""
+        generatedQRData = nil
+        generatedQRImage = nil
+        decodedBarcodes = []
+        expectedHash = ""
+        checksumReport = nil
+        statusText = nil
+        error = nil
+        isWorking = false
+    }
+
+    func resetForReentry() {
+        currentTask?.cancel()
+        currentTask = nil
+        if let dir = takeArchiveWorkDir(), recentOutputs?.containsAnyFile(in: dir) != true {
+            FileLabTempCleanup.removeInBackground(dir)
+        }
         archiveOutputURL = nil
         archiveOutputSize = nil
         decryptVaultURL = nil

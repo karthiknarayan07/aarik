@@ -64,7 +64,7 @@ struct PDFActionContent: View {
                 emptyState
             } else {
                 content
-                    .disabled(model.isWorking || model.result != nil)
+                    .disabled(model.isWorking)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,8 +74,12 @@ struct PDFActionContent: View {
         }
         .overlay { dropHighlight }
         .dropDestination(for: URL.self) { urls, _ in
+            guard !urls.isEmpty, !model.isWorking else { return false }
+            if model.result != nil {
+                model.prepareForNextRun()
+            }
             model.add(urls)
-            return !urls.isEmpty
+            return true
         } isTargeted: {
             isTargeted = $0
         }
@@ -90,7 +94,11 @@ struct PDFActionContent: View {
             allowsMultipleSelection: model.action.takesSeveralFiles
         ) {
             switch $0 {
-            case .success(let urls): model.add(urls)
+            case .success(let urls):
+                if model.result != nil {
+                    model.prepareForNextRun()
+                }
+                model.add(urls)
             case .failure(let failure): model.error = failure.localizedDescription
             }
         }
@@ -258,7 +266,8 @@ struct PDFActionContent: View {
                         .foregroundStyle(.secondary)
                         Spacer()
                         Button("Revert") { model.flattenUnsupportedCopy = false }
-                            .font(.footnote)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                     }
                     .padding(10)
                     .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 10))
@@ -267,6 +276,7 @@ struct PDFActionContent: View {
                         model.flattenUnsupportedCopy = true
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
         }
@@ -615,6 +625,14 @@ struct PDFActionContent: View {
             }
         }
 
+        Button("Run Again", systemImage: "arrow.clockwise") {
+            StudioHaptics.selection()
+            didCopyText = false
+            model.prepareForNextRun()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+
         Button("Start Over", systemImage: "arrow.counterclockwise") {
             StudioHaptics.selection()
             didCopyText = false
@@ -727,6 +745,16 @@ struct PDFActionContent: View {
                         Button("Reverse Order") { model.reverseOrganizedOrder() }
                         Button("Restore All") { model.restoreAllOrganized() }
                             .disabled(!model.hasOrganizeChanges)
+                    }
+                    .disabled(model.isWorking)
+                }
+            } else if model.result != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Start Over", systemImage: "arrow.counterclockwise") {
+                        StudioHaptics.selection()
+                        didCopyText = false
+                        model.prepareForNextRun()
+                        model.startOver()
                     }
                     .disabled(model.isWorking)
                 }

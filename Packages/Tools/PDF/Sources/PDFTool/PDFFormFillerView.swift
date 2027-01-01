@@ -297,6 +297,28 @@ final class PDFFormFillerViewModel {
         saveResult = nil
     }
 
+    func resetForReentry() {
+        loadTask?.cancel()
+        loadTask = nil
+        cancelSave()
+        if let dir = saveResult?.temporaryDirectory, recentOutputs?.containsAnyFile(in: dir) != true {
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+        saveResult = nil
+        sourceURL = nil
+        sourceByteSize = 0
+        pageCount = 0
+        fields = []
+        values = [:]
+        searchQuery = ""
+        flattenOutput = false
+        isLoading = false
+        isSaving = false
+        errorMessage = nil
+    }
+
     private nonisolated static func resolveOutputDirectory(
         explicit: URL?, source: URL
     ) -> (directory: URL, temporaryDirectory: URL?) {

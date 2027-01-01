@@ -520,5 +520,8 @@ public struct FileLabOverviewView: View {
         }
         public func summary() -> some View { EmptyView() }
         public func search(query: String) -> some View { EmptyView() }
+        public func reset(page: String?) {
+            workspace.reset(page: page)
+        }
     }
 #endif
