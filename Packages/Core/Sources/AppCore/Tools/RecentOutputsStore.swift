@@ -99,6 +99,38 @@ public final class RecentOutputsStore {
         record.outputURLs.filter { fileManager.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 
+    public func allExistingURLs(fileManager: FileManager = .default) -> [URL] {
+        var seen: Set<String> = []
+        var result: [URL] = []
+        for record in entries {
+            for url in existingURLs(for: record, fileManager: fileManager) {
+                let path = url.standardizedFileURL.path(percentEncoded: false)
+                if seen.insert(path).inserted {
+                    result.append(url)
+                }
+            }
+        }
+        return result
+    }
+
+    public func contains(url: URL) -> Bool {
+        let target = url.standardizedFileURL.path(percentEncoded: false)
+        return entries.contains { record in
+            record.outputURLs.contains { $0.standardizedFileURL.path(percentEncoded: false) == target }
+        }
+    }
+
+    public func containsAnyFile(in directory: URL) -> Bool {
+        let base = directory.standardizedFileURL.path(percentEncoded: false)
+        let prefix = base.hasSuffix("/") ? base : base + "/"
+        return entries.contains { record in
+            record.outputURLs.contains {
+                let path = $0.standardizedFileURL.path(percentEncoded: false)
+                return path == base || path.hasPrefix(prefix)
+            }
+        }
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(entries) {
             defaults.set(data, forKey: Keys.entries)

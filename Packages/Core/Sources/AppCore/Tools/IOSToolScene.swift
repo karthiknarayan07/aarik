@@ -40,6 +40,9 @@
         /// The inputs an App Intent or the share extension handed over, staged by the app. The scene shows what it
         /// needs to; it never encodes in an extension.
         func receive(_ inputs: [MediaInput])
+
+        /// Resets transient UI state for a specific page when the user navigates back out of it on iOS.
+        func reset(page: String?)
     }
 
     extension IOSToolScene where Sheets == EmptyModifier {
@@ -48,6 +51,7 @@
 
     extension IOSToolScene {
         public func receive(_ inputs: [MediaInput]) {}
+        public func reset(page: String?) {}
     }
 
     private struct OpenToolRouteKey: EnvironmentKey {
@@ -75,6 +79,7 @@
         private let makeSearch: (String) -> AnyView
         private let wrapSheets: (AnyView) -> AnyView
         private let deliver: ([MediaInput]) -> Void
+        private let resetPage: (String?) -> Void
 
         public init<Scene: IOSToolScene>(_ scene: Scene) {
             tool = scene.tool
@@ -84,6 +89,7 @@
             makeSearch = { AnyView(scene.search(query: $0)) }
             wrapSheets = { AnyView($0.modifier(scene.sheets)) }
             deliver = { scene.receive($0) }
+            resetPage = { scene.reset(page: $0) }
         }
 
         public func destination(page: String?) -> AnyView { makeDestination(page) }
@@ -91,5 +97,6 @@
         public func search(query: String) -> AnyView { makeSearch(query) }
         public func sheets(around content: AnyView) -> AnyView { wrapSheets(content) }
         public func receive(_ inputs: [MediaInput]) { deliver(inputs) }
+        public func reset(page: String?) { resetPage(page) }
     }
 #endif

@@ -616,6 +616,7 @@ public struct StudioResultBar<Actions: View>: View {
     @Environment(\.studioDensity) private var density
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.studioChainOutput) private var chainOutput
+    @Environment(\.studioDragSession) private var dragSession
     @Environment(\.studioToast) private var toast
     #if !os(macOS)
         @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -648,7 +649,10 @@ public struct StudioResultBar<Actions: View>: View {
         Group {
             if let firstURL = outputURLs.first {
                 resultBarSurface(firstURL: firstURL)
-                    .draggable(firstURL) {
+                    .onDrag {
+                        dragSession?.begin(urls: outputURLs)
+                        return DragOut.itemProvider(for: firstURL)
+                    } preview: {
                         dragPreviewPill(for: firstURL)
                     }
             } else {
