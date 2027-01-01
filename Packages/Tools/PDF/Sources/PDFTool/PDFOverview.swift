@@ -42,7 +42,7 @@ public struct PDFOverviewView: View {
             case .inspectOrganize:
                 [.compare, .organize, .outlineEditor, .compress, .ocr, .batchOCR, .extractTables, .extract]
             case .combineSplit:
-                [.merge, .split, .rotate]
+                [.merge, .split, .rotate, .pageLayout]
             case .convert:
                 [.imagesToPDF, .pdfToImages, .docToPDF]
             case .protectMark:
@@ -116,6 +116,11 @@ public struct PDFOverviewView: View {
             ["divide", "break", "separate", "ranges", "burst", "chunk", "slice"]
         case .rotate:
             ["turn", "flip", "orientation", "landscape", "portrait", "sideways", "upside down", "90"]
+        case .pageLayout:
+            [
+                "nup", "n-up", "2-up", "4-up", "6-up", "handout", "booklet",
+                "crop", "margins", "trim", "header", "footer", "print", "slides",
+            ]
         case .imagesToPDF:
             ["jpg", "jpeg", "png", "heic", "photos", "pictures", "a4", "letter", "combine", "album"]
         case .pdfToImages:

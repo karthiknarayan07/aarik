@@ -63,6 +63,7 @@ public final class PDFWorkspace {
     @ObservationIgnored let batchOCRModel: BatchVisionOCRViewModel
     @ObservationIgnored let tableExtractorModel: PDFTableExtractorViewModel
     @ObservationIgnored let outlineEditorModel: PDFOutlineEditorViewModel
+    @ObservationIgnored let pageLayoutModel: PDFPageLayoutStudioViewModel
     @ObservationIgnored private let recentOutputs: RecentOutputsStore?
     @ObservationIgnored private var models: [PDFAction: PDFToolModel] = [:]
 
@@ -82,6 +83,8 @@ public final class PDFWorkspace {
         self.tableExtractorModel = PDFTableExtractorViewModel(
             coordinator: coordinator, recentOutputs: recentOutputs)
         self.outlineEditorModel = PDFOutlineEditorViewModel(
+            coordinator: coordinator, recentOutputs: recentOutputs)
+        self.pageLayoutModel = PDFPageLayoutStudioViewModel(
             coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = PDFOutputSession.shared
         build()
@@ -103,6 +106,8 @@ public final class PDFWorkspace {
         self.tableExtractorModel = PDFTableExtractorViewModel(
             coordinator: coordinator, recentOutputs: recentOutputs)
         self.outlineEditorModel = PDFOutlineEditorViewModel(
+            coordinator: coordinator, recentOutputs: recentOutputs)
+        self.pageLayoutModel = PDFPageLayoutStudioViewModel(
             coordinator: coordinator, recentOutputs: recentOutputs)
         self.session = session
         build()
@@ -158,6 +163,12 @@ public final class PDFWorkspace {
             }
             return
         }
+        if request.action == .pageLayout {
+            if let firstPDF = request.urls.first {
+                pageLayoutModel.loadPDF(firstPDF)
+            }
+            return
+        }
         let model = model(for: request.action)
         guard model.canTakeFiles else {
             model.error = "Start over or wait for this PDF to finish, then choose the files again."
@@ -183,6 +194,7 @@ public final class PDFWorkspace {
         batchOCRModel.cancelAndCleanUp()
         tableExtractorModel.cancelAndCleanUp()
         outlineEditorModel.cancelAndCleanUp()
+        pageLayoutModel.cancelAndCleanUp()
         await coordinator.cancelAllAndWait()
         for model in models.values { await model.removeResult() }
     }
@@ -428,7 +440,7 @@ final class PDFToolModel {
                 ? splitEveryNPages >= 1 : !splitRangesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .imagesToPDF, .docToPDF: return true
         case .compare: return documents.count >= 2
-        case .fillForm, .batchOCR, .extractTables, .outlineEditor: return !documents.isEmpty
+        case .fillForm, .batchOCR, .extractTables, .outlineEditor, .pageLayout: return !documents.isEmpty
         }
     }
 
@@ -880,7 +892,7 @@ final class PDFToolModel {
         case .redact:
             operation = .redact(redactionOptions)
         case .split, .imagesToPDF, .pdfToImages, .docToPDF, .compare, .fillForm, .batchOCR,
-            .extractTables, .outlineEditor:
+            .extractTables, .outlineEditor, .pageLayout:
             preconditionFailure("Handled above")
         }
         let inputs = documents.map(\.url)

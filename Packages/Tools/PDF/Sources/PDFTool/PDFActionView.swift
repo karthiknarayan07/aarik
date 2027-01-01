@@ -28,6 +28,8 @@ public struct PDFActionView: View {
             PDFTableExtractorView(workspace: workspace)
         } else if action == .outlineEditor {
             PDFOutlineEditorView(workspace: workspace)
+        } else if action == .pageLayout {
+            PDFPageLayoutStudioView(workspace: workspace)
         } else {
             PDFActionContent(model: workspace.model(for: action))
         }
@@ -223,7 +225,7 @@ struct PDFActionContent: View {
         case .pageNumbers: pageNumbersForm
         case .sign: signForm
         case .redact: redactForm
-        case .compare, .fillForm, .batchOCR, .extractTables, .outlineEditor: EmptyView()
+        case .compare, .fillForm, .batchOCR, .extractTables, .outlineEditor, .pageLayout: EmptyView()
         }
     }
 

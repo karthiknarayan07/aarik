@@ -35,7 +35,7 @@ struct DocumentToolTests {
             PDFAction.allCases.map(\.id) == [
                 "lock", "unlock", "merge", "extract", "rotate", "compress", "ocr", "organize",
                 "split", "imagesToPDF", "pdfToImages", "docToPDF", "watermark", "pageNumbers", "sign", "redact",
-                "compare", "fillForm", "batchOCR", "extractTables", "outlineEditor",
+                "compare", "fillForm", "batchOCR", "extractTables", "outlineEditor", "pageLayout",
             ])
         #expect(
             PDFAction.allCases.map(\.systemImage) == [
@@ -44,14 +44,14 @@ struct DocumentToolTests {
                 "rectangle.split.2x1.fill", "photo.on.rectangle.angled", "photo.stack.fill",
                 "doc.richtext.fill", "drop.triangle.fill", "number.square.fill", "signature", "eye.slash.fill",
                 "doc.on.doc.fill", "list.bullet.clipboard.fill", "text.viewfinder", "tablecells.fill",
-                "list.bullet.indent",
+                "list.bullet.indent", "rectangle.grid.2x2.fill",
             ])
         #expect(
             PDFAction.allCases.map(\.title) == [
                 "Lock", "Unlock", "Merge", "Extract Pages", "Rotate Pages", "Compress", "OCR & Text", "Organize Pages",
                 "Split PDF", "Images to PDF", "PDF to Images", "Docs to PDF", "Watermark", "Page Numbers",
                 "Sign & Stamp", "Redact Text", "Compare PDFs", "Fill Form", "Batch Vision OCR", "Extract Tables",
-                "Outline & Chapters",
+                "Outline & Chapters", "N-Up & Auto-Crop",
             ])
         #expect(PDFAction.extract.sidebarPage.id == "extract")
         #expect(PDFAction.compare.sidebarPage.id == "compare")
@@ -59,6 +59,7 @@ struct DocumentToolTests {
         #expect(PDFAction.batchOCR.sidebarPage.id == "batchOCR")
         #expect(PDFAction.extractTables.sidebarPage.id == "extractTables")
         #expect(PDFAction.outlineEditor.sidebarPage.id == "outlineEditor")
+        #expect(PDFAction.pageLayout.sidebarPage.id == "pageLayout")
         #expect(PDFAction.extract.primaryTitle(documents: 1, pages: 1) == "Extract 1 Page")
         #expect(PDFAction.merge.primaryTitle(documents: 3, pages: 0) == "Merge 3 PDFs")
         #expect(PDFAction.compress.primaryTitle(documents: 1, pages: 0) == "Compress PDF")
@@ -69,5 +70,6 @@ struct DocumentToolTests {
         #expect(PDFAction.batchOCR.primaryTitle(documents: 2, pages: 0) == "Run Batch OCR")
         #expect(PDFAction.extractTables.primaryTitle(documents: 1, pages: 0) == "Extract Tables")
         #expect(PDFAction.outlineEditor.primaryTitle(documents: 1, pages: 0) == "Save Outline")
+        #expect(PDFAction.pageLayout.primaryTitle(documents: 1, pages: 0) == "Export Layout PDF")
     }
 }

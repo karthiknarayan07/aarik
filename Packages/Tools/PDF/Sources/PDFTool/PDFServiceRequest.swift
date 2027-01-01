@@ -111,6 +111,7 @@ extension PDFAction {
         case .batchOCR: "Batch Vision OCR"
         case .extractTables: "Extract PDF Tables"
         case .outlineEditor: "Edit PDF Outline"
+        case .pageLayout: "PDF N-Up & Auto-Crop"
         }
     }
 }
